@@ -340,6 +340,7 @@ function restorePreImportSnapshot(){
  confirmAction('Restore pre-import snapshot?',`This restores the local Swole Cat data saved before your last successful import${box.savedAt?` on ${new Date(box.savedAt).toLocaleString()}`:''}. Your current local state will be replaced.`,()=>{
    try{
      const restored=normalizeState(JSON.parse(box.raw));
+     syncAssertWorkspaceUnit(restored.profile.unit);
      const current=state;
      state=restored;storageWriteBlocked=false;
      if(!save()){state=current;throw new Error(lastStorageError||'Local storage write failed.')}
