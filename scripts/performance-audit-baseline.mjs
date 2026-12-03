@@ -229,6 +229,36 @@ try {
   assert.equal(JSON.stringify(w.previousExercise(benchId,pid,benchConfig)),expected);
   measure(1000,'prior_lookup_reference_25',()=>{for(let i=0;i<25;i++)referencePrior()},20);
   measure(1000,'prior_lookup_indexed_25',()=>{for(let i=0;i<25;i++)w.previousExercise(benchId,pid,benchConfig)},20);
+  // Same history and compatibility rules, comparing the old repeated-sort
+  // strategy against the new single-pass aggregation and warm cache.
+  const recordReference=()=>{
+    const ids=[...new Set(w.eval('state.sessions').flatMap(s=>(s.exercises||[]).flatMap(e=>w.progressionSets(e).length?[e.exerciseId]:[])))];
+    return ids.map(id=>{
+      const all=w.exerciseHistory(id),type=w.exerciseLoadType(id,all.at(-1)||null),measurement=w.exerciseMeasurementType(id,all.at(-1)||null);
+      const history=all.filter(h=>h.loadType===type&&h.measurementType===measurement);
+      const rows=history.flatMap(h=>h.sets.filter(set=>w.exerciseMetricValue(set,measurement)>0).map(set=>({set,date:h.date})));
+      if(!rows.length)return null;
+      const byLoad=[...rows].sort((a,b)=>(Number(b.set.weight)||0)-(Number(a.set.weight)||0)||(Number(b.set.reps)||0)-(Number(a.set.reps)||0))[0];
+      const byAssistance=type==='assistance'?[...rows].sort((a,b)=>(Number(a.set.weight)||0)-(Number(b.set.weight)||0)||(Number(b.set.reps)||0)-(Number(a.set.reps)||0))[0]:null;
+      const byE1=[...rows].sort((a,b)=>w.estimated1RM(b.set.weight,b.set.reps)-w.estimated1RM(a.set.weight,a.set.reps))[0];
+      const byReps=[...rows].sort((a,b)=>(Number(b.set.reps)||0)-(Number(a.set.reps)||0))[0];
+      const prs=rows.filter(x=>x.set.pr);
+      return {id,type,measurement,bestMetric:measurement==='reps'?0:Math.max(0,...rows.map(x=>w.exerciseMetricValue(x.set,measurement))),
+        bestWeight:type==='external'?Number(byLoad.set.weight)||0:0,bestWeightReps:Number(byLoad.set.reps)||0,
+        bestAssistance:byAssistance?Number(byAssistance.set.weight)||0:null,bestAssistanceReps:Number(byAssistance?.set.reps)||0,
+        bestReps:Number(byReps.set.reps)||0,bestE1:measurement==='reps'&&type==='external'?w.estimated1RM(byE1.set.weight,byE1.set.reps):0,
+        sessions:history.length,lastDate:history.at(-1)?.date||'',lastPRDate:prs.at(-1)?.date||''};
+    }).filter(Boolean);
+  };
+  const comparableRecords=records=>records.map(({ex,history,...record})=>record);
+  const expectedRecords=recordReference();
+  assert.deepEqual(JSON.parse(JSON.stringify(comparableRecords(w.lifetimeExerciseRecords()))).map(x=>Object.fromEntries(Object.entries(x).sort())),expectedRecords.map(x=>Object.fromEntries(Object.entries(x).sort())));
+  measure(1000,'records_reference_sort',()=>recordReference(),20);
+  measure(1000,'records_single_pass',()=>{
+    w.eval('analyticsRecordsCache=null');
+    w.lifetimeExerciseRecords();
+  },20);
+  measure(1000,'records_cached',()=>w.lifetimeExerciseRecords(),20);
   measure(1000,'state_save',()=>{
     assert.equal(w.save({syncRelevant:false}),true);
   },3);
