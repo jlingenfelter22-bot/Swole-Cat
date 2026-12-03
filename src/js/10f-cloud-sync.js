@@ -372,9 +372,10 @@ function syncRecordLabel(type){
 function syncQueueMutation(local,record,expectedVersion,deleted=false){
   const key=syncKey(record.type,record.id);
   const existing=local.queue.find(item=>item.key===key);
+  const same=existing&&existing.hash===(deleted?null:record.hash)&&existing.deleted===!!deleted&&existing.expectedVersion===(expectedVersion==null?null:Number(expectedVersion));
   const mutation={
     key,
-    mutationId:existing?.mutationId||globalThis.crypto?.randomUUID?.()||uid(),
+    mutationId:(same?existing.mutationId:null)||globalThis.crypto?.randomUUID?.()||uid(),
     type:record.type,
     id:record.id,
     payload:deleted?null:syncClone(record.payload),
@@ -386,8 +387,10 @@ function syncQueueMutation(local,record,expectedVersion,deleted=false){
   local.queue=[...local.queue.filter(item=>item.key!==key),mutation];
   return mutation;
 }
-async function syncCaptureLocalChanges(){
-  if(swoleCatSyncApplyingRemote)return syncPublicSnapshot();
+async function syncCaptureLocalChanges(duringSync=false){
+  // One writer owns sync metadata while a network operation is outstanding.
+  // The final capture inside Sync Now picks up edits made during requests.
+  if(swoleCatSyncApplyingRemote||(swoleCatSyncInFlight&&!duringSync))return syncPublicSnapshot();
   const user=syncIdentityUser();
   if(!user?.id||syncLoadLocal().pausedAfterErase||syncForeignAccountBlocked(user.id))return syncPublicSnapshot();
   const local=syncEnsureOwner(user.id);
@@ -454,26 +457,37 @@ async function syncRegisterCurrentDevice(ownerId,local){
   throw new Error('Could not establish a unique sync identity for this installation.');
 }
 async function syncPullRemote(ownerId,local){
-  const freshLocal=Number(local.lastCursor||0)===0&&
-    Object.keys(local.manifest).length===0&&syncLocalTrainingIsFresh();
-  let projection=null;
   let applied=0,conflictCount=0,changedState=false;
-  let pageCount=0;
+  let pageCount=0,downloadCursor=Number(local.lastCursor)||0;
+  const staged=[];
 
   while(pageCount<100){
     const rows=await swoleCatSyncProvider.pullChanges({
       ownerId,
-      afterSeq:Number(local.lastCursor)||0,
+      afterSeq:downloadCursor,
       limit:SWOLE_CAT_SYNC_PULL_LIMIT
     });
     syncAssertAccount(ownerId);
-    if(!Array.isArray(rows)||!rows.length)break;
+    if(!Array.isArray(rows))throw new Error('Invalid cloud sync page.');
+    if(!rows.length)break;
     pageCount++;
-    if(!projection)projection=await syncProjectionWithHashes();
-
     for(const raw of rows){
-    const remote=syncNormalizeRemoteRow(raw);
-    if(!remote?.type||!remote.id)continue;
+      const remote=syncNormalizeRemoteRow(raw);
+      if(!remote?.type||!remote.id||remote.ownerId!==ownerId||!Number.isSafeInteger(remote.changeSeq)||remote.changeSeq<=downloadCursor||!Number.isSafeInteger(remote.version)||remote.version<1)throw new Error('Invalid or mismatched cloud sync record.');
+      staged.push(remote);downloadCursor=remote.changeSeq;
+    }
+    if(rows.length<SWOLE_CAT_SYNC_PULL_LIMIT)break;
+  }
+  if(pageCount>=100)throw new Error('Sync pull exceeded the safety page limit.');
+  // No state changes until every page arrives. Re-read local edits after all I/O.
+  const projection=await syncProjectionWithHashes();
+  syncAssertAccount(ownerId);
+  const freshLocal=Number(local.lastCursor||0)===0&&Object.keys(local.manifest).length===0&&syncLocalTrainingIsFresh();
+  const previousState=state;
+  state={...state};
+  swoleCatSyncApplyingRemote=true;
+  try{
+    for(const remote of staged){
     const key=syncKey(remote.type,remote.id);
     const localRecord=projection.get(key)||null;
     const manifest=local.manifest[key]||null;
@@ -483,6 +497,14 @@ async function syncPullRemote(ownerId,local){
     // must not conflict with edits made since the acknowledged upload.
     if(manifest&&manifest.serverVersion===remote.version&&manifest.hash===remoteHash&&manifest.deleted===!!remote.deletedAt){
       if(remote.changeSeq>Number(local.lastCursor||0))local.lastCursor=remote.changeSeq;
+      continue;
+    }
+    // A server commit whose response was lost can be acknowledged by a later pull.
+    const pending=local.queue.find(item=>item.key===key&&item.mutationId===remote.lastMutationId&&item.hash===remoteHash&&item.deleted===!!remote.deletedAt);
+    if(pending){
+      local.manifest[key]=syncManifestEntry(remote,remoteHash);
+      local.queue=local.queue.filter(item=>item.mutationId!==pending.mutationId);
+      local.lastCursor=remote.changeSeq;
       continue;
     }
     let localDirty=false;
@@ -516,24 +538,15 @@ async function syncPullRemote(ownerId,local){
       if(remote.changeSeq>Number(local.lastCursor||0))local.lastCursor=remote.changeSeq;
     }
 
-    if(rows.length<SWOLE_CAT_SYNC_PULL_LIMIT)break;
-  }
-
-  if(pageCount>=100)throw new Error('Sync pull exceeded the safety page limit.');
-
-  if(changedState){
-    swoleCatSyncApplyingRemote=true;
-    try{
+    if(changedState){
       state=normalizeState(state);
       if(!save())throw new Error(lastStorageError||'Could not save synchronized data locally.');
-      renderHome();
-      populateMuscles();
-      updateActiveWorkoutChrome();
-    }finally{
-      swoleCatSyncApplyingRemote=false;
-    }
-  }
+    }else state=previousState;
+  }catch(error){state=previousState;throw error;}
+  finally{swoleCatSyncApplyingRemote=false;}
+  // Persist the cursor only after the local data is durable.
   syncSaveLocal(local);
+  if(changedState){renderHome();populateMuscles();updateActiveWorkoutChrome();}
   syncEmitChange();
   return {applied,conflicts:conflictCount};
 }
@@ -606,13 +619,14 @@ async function cloudSyncNow(){
       syncAssertAccount(user.id);
       const deviceId=await syncRegisterCurrentDevice(user.id,syncEnsureOwner(user.id));
       syncAssertAccount(user.id);
-      await syncCaptureLocalChanges();
+      await syncCaptureLocalChanges(true);
       const refreshed=syncEnsureOwner(user.id);
       const pushResult=await syncPushQueue(user.id,refreshed,deviceId);
       syncAssertAccount(user.id);
       const afterPush=syncEnsureOwner(user.id);
       await syncPullRemote(user.id,afterPush);
       syncAssertAccount(user.id);
+      await syncCaptureLocalChanges(true);
       const finalLocal=syncEnsureOwner(user.id);
       finalLocal.lastSyncAt=new Date().toISOString();
       syncSaveLocal(finalLocal);
@@ -621,6 +635,7 @@ async function cloudSyncNow(){
         lastError:'',
         lastSyncAt:finalLocal.lastSyncAt
       });
+      if(finalLocal.queue.length)syncScheduleAuto('edits_during_sync',SWOLE_CAT_SYNC_AUTO_DELAY_MS,true);
       return {...syncPublicSnapshot(),pushed:pushResult.pushed};
     }catch(error){
       syncSetState({status:'error',lastError:error?.message||String(error)});
@@ -775,6 +790,7 @@ function cloudSyncResetLocalMetadata(){
 }
 
 async function cloudSyncResolveConflict(key,choice){
+  if(swoleCatSyncInFlight)throw new Error('Wait for the current sync to finish before resolving conflicts.');
   const user=syncIdentityUser();
   if(!user?.id)throw new Error('Sign in before resolving sync conflicts.');
   const local=syncEnsureOwner(user.id);
@@ -807,11 +823,12 @@ async function cloudSyncResolveConflict(key,choice){
     );
     const split=key.indexOf(':');
     const type=key.slice(0,split),id=key.slice(split+1);
-    if(conflict.localDeleted){
+    const current=syncProjectState().get(key);
+    if(!current){
       syncQueueMutation(local,{type,id,payload:null,hash:null},remote.version,true);
     }else{
-      const hash=syncHashPayload(conflict.localPayload);
-      syncQueueMutation(local,{type,id,payload:conflict.localPayload,hash},remote.version,false);
+      const hash=syncHashPayload(current.payload);
+      syncQueueMutation(local,{type,id,payload:current.payload,hash},remote.version,false);
     }
     delete local.conflicts[key];
     syncSaveLocal(local);
