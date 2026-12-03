@@ -297,6 +297,7 @@ async function cloudPrepareRestore(backupId){
 function cloudApplyPreparedRestore(){
   if(!swoleCatCloudRestoreCandidate?.state)throw new Error('No verified cloud backup is ready to restore.');
   cloudBackupAssertOwner(swoleCatCloudRestoreCandidate.ownerId,swoleCatCloudRestoreCandidate.epoch);
+  syncAssertWorkspaceUnit(swoleCatCloudRestoreCandidate.state.profile.unit);
   if(!createPreImportSnapshot())throw new Error('Restore canceled because Swole Cat could not create the required local safety snapshot.');
   const oldState=state,oldBlocked=storageWriteBlocked;
   try{
