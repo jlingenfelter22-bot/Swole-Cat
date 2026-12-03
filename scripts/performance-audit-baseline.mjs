@@ -93,12 +93,15 @@ try {
     },4);
     // First-paint cost, then cumulative append cost; physical scrolling still needs Android.
     measure(count,'history_render',()=>{
-      w.eval('historyRenderedCount=0');
+      w.eval('historyRenderedCount=0;historyRenderedHost=null');
       w.renderHistory();
       assert.equal(doc.getElementById('historyList').querySelectorAll('.history-entry').length,Math.min(count,24),
         'first History render should be bounded to preserve navigation responsiveness');
     },3);
     if(count===300){
+      w.renderHistory();
+      const historyFirst=doc.getElementById('historyList').firstElementChild;
+      measure(count,'history_unchanged_refresh',()=>{w.renderHistory();assert.equal(doc.getElementById('historyList').firstElementChild,historyFirst)},20);
       w.eval('historyRenderedCount=0');w.renderHistory();
       measure(count,'history_append_to_all',()=>{
         while(w.historyRenderNextBatch()){}
@@ -114,7 +117,7 @@ try {
         get(){return markup},set(value){markup=String(value)}});
       try{
         measure(count,'history_markup_only',()=>{
-          w.eval('historyRenderedCount=0');
+          w.eval('historyRenderedCount=0;historyRenderedHost=null');
           w.renderHistory();
           assert(markup.includes('history-entry'),'existing History markup is generated');
         },3);
@@ -135,11 +138,13 @@ try {
         assert(doc.getElementById('workoutArea').querySelector('.focus-session-strip'),'live workout canvas must render');
       },3);
       measure(count,'exercise_render',()=>{
-        w.eval('exerciseLibraryRenderedCount=0');
+        w.eval('exerciseLibraryRenderedCount=0;exerciseLibraryRenderedHost=null');
         w.renderExercises();
         const rendered=doc.getElementById('exerciseList').querySelectorAll('.list-item').length;
         assert.equal(rendered,Math.min(w.allExercises().length,32),'first exercise catalog DOM render should be bounded');
       },3);
+      const exerciseFirst=doc.getElementById('exerciseList').firstElementChild;
+      measure(count,'exercise_unchanged_refresh',()=>{w.renderExercises();assert.equal(doc.getElementById('exerciseList').firstElementChild,exerciseFirst)},20);
       measure(count,'exercise_catalog_append_all',()=>{
         while(w.exerciseLibraryAppendNextBatch()){}
         assert.equal(doc.getElementById('exerciseList').querySelectorAll('.list-item').length,w.allExercises().length);
