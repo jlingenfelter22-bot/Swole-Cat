@@ -85,6 +85,7 @@ function syncDefaultLocal(){
     lastCursor:0,
     manifest:{},
     queue:[],
+    attempted:{}, // durable acknowledgements for requests with uncertain outcomes
     conflicts:{},
     lastSyncAt:null,
     pausedAfterErase:false
@@ -101,6 +102,7 @@ function syncLoadLocal(){
     version:SWOLE_CAT_SYNC_LOCAL_VERSION,
     manifest:parsed.manifest&&typeof parsed.manifest==='object'&&!Array.isArray(parsed.manifest)?parsed.manifest:{},
     queue:Array.isArray(parsed.queue)?parsed.queue:[],
+    attempted:parsed.attempted&&typeof parsed.attempted==='object'&&!Array.isArray(parsed.attempted)?parsed.attempted:{},
     conflicts:parsed.conflicts&&typeof parsed.conflicts==='object'&&!Array.isArray(parsed.conflicts)?parsed.conflicts:{}
   };
 }
@@ -500,13 +502,16 @@ async function syncPullRemote(ownerId,local){
       continue;
     }
     // A server commit whose response was lost can be acknowledged by a later pull.
-    const pending=local.queue.find(item=>item.key===key&&item.mutationId===remote.lastMutationId&&item.hash===remoteHash&&item.deleted===!!remote.deletedAt);
+    const attempted=local.attempted[key];
+    const pending=[attempted,...local.queue].find(item=>item?.key===key&&item.mutationId===remote.lastMutationId&&item.hash===remoteHash&&item.deleted===!!remote.deletedAt);
     if(pending){
       local.manifest[key]=syncManifestEntry(remote,remoteHash);
-      local.queue=local.queue.filter(item=>item.mutationId!==pending.mutationId);
+      local.queue=local.queue.filter(item=>item.key!==key);
+      delete local.attempted[key];
       local.lastCursor=remote.changeSeq;
       continue;
     }
+    delete local.attempted[key];
     let localDirty=false;
 
     if(manifest){
@@ -555,6 +560,8 @@ async function syncPushQueue(ownerId,local,deviceId){
   const queue=[...local.queue];
   for(const mutation of queue){
     syncAssertAccount(ownerId);
+    local.attempted[mutation.key]={key:mutation.key,mutationId:mutation.mutationId,hash:mutation.hash,deleted:mutation.deleted};
+    syncSaveLocal(local); // record intent before any request can reach the server
     let result;
     if(mutation.expectedVersion==null){
       result=await swoleCatSyncProvider.insertRecord({
@@ -569,6 +576,8 @@ async function syncPushQueue(ownerId,local,deviceId){
     syncAssertAccount(ownerId);
     if(result?.conflict){
       const remote=syncNormalizeRemoteRow(result.current);
+      if(remote&&(remote.ownerId!==ownerId||remote.type!==mutation.type||remote.id!==mutation.id))throw new Error('Mismatched cloud conflict record.');
+      delete local.attempted[mutation.key];
       local.conflicts[mutation.key]={
         key:mutation.key,
         type:mutation.type,
@@ -585,7 +594,8 @@ async function syncPushQueue(ownerId,local,deviceId){
     }
 
     const remote=syncNormalizeRemoteRow(result?.row||result);
-    if(!remote?.version)throw new Error('Sync server did not return the saved record version.');
+    if(!remote?.version||remote.ownerId!==ownerId||remote.type!==mutation.type||remote.id!==mutation.id||remote.lastMutationId!==mutation.mutationId||(remote.deletedAt?null:syncHashPayload(remote.payload))!==mutation.hash||!!remote.deletedAt!==mutation.deleted)throw new Error('Sync server did not return the expected saved record.');
+    delete local.attempted[mutation.key];
     local.manifest[mutation.key]=syncManifestEntry(remote,mutation.hash);
     local.queue=local.queue.filter(item=>item.mutationId!==mutation.mutationId);
     // Only a sequential pull can advance the cursor. A write acknowledgement
@@ -799,7 +809,10 @@ async function cloudSyncResolveConflict(key,choice){
   const remote=syncNormalizeRemoteRow(conflict.remote);
   if(!remote)throw new Error('The cloud version of this conflict is unavailable.');
 
+  if(remote.ownerId!==user.id||syncKey(remote.type,remote.id)!==key)throw new Error('Mismatched cloud conflict record.');
   if(choice==='cloud'){
+    const previousState=state;
+    state={...state};
     syncApplyRemoteToState(remote);
     const hash=remote.deletedAt?null:syncHashPayload(remote.payload);
     local.manifest[key]=syncManifestEntry(remote,hash);
@@ -809,8 +822,9 @@ async function cloudSyncResolveConflict(key,choice){
     try{
       state=normalizeState(state);
       if(!save())throw new Error(lastStorageError||'Could not save the cloud version locally.');
-      renderHome();populateMuscles();updateActiveWorkoutChrome();
-    }finally{swoleCatSyncApplyingRemote=false}
+    }catch(error){state=previousState;throw error;}
+    finally{swoleCatSyncApplyingRemote=false}
+    renderHome();populateMuscles();updateActiveWorkoutChrome();
     syncSaveLocal(local);
     syncEmitChange();
     return {ok:true,choice};
