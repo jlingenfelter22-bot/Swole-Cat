@@ -977,6 +977,10 @@ function syncActiveWorkoutStructureToRoutine(options={}){
   showToast('Deload set counts are temporary. Edit the saved routine separately.');return false;
  }
  const r=state.routines.find(x=>x.id===w.routineId);if(!r)return false;
+ const persist=options.persist!==false;
+ const previousRoutine=persist?cloneData(r):null;
+ const previousWorkout=persist?cloneData(w):null;
+ const previousMeta=persist?cloneData(state.meta):null;
  r.name=w.routineName||r.name;
  r.exercises=w.exercises.map(routineExerciseFromWorkout);
  cleanupRoutineSupersets(r);
@@ -986,7 +990,15 @@ function syncActiveWorkoutStructureToRoutine(options={}){
    e.supersetId=r.exercises[i]?.supersetGroup||null;
  });
  w.structureDirty=false;
- if(options.persist!==false){saveActiveWorkout();renderRoutines();renderHome();}
+ if(persist){
+   if(!saveActiveWorkout()){
+     state.routines=state.routines.map(item=>item===r?previousRoutine:item);
+     state.activeWorkout=previousWorkout;state.meta=previousMeta;
+     showToast('Routine not saved. Your workout changes are still available.');
+     return false;
+   }
+   renderRoutines();renderHome();
+ }
  return true;
 }
 function workoutStructureRowsHtml(){
@@ -1716,10 +1728,12 @@ function applyFirstExerciseWeightAutofill(ei,sourceSi){
 function scheduleFirstExerciseWeightAutofill(ei,si,delay=250){
  const e=state.activeWorkout?.exercises?.[ei],set=e?.sets?.[si];
  if(!e||!set||e.firstWeightAutofillDone||exerciseHasLoggedWeightHistory(e.exerciseId)||!isProgressionSet(set))return;
- const key=String(ei);
+ const workout=state.activeWorkout,key=String(ei);
  clearTimeout(firstExerciseWeightSeedTimers.get(key));
  firstExerciseWeightSeedTimers.set(key,setTimeout(()=>{
    firstExerciseWeightSeedTimers.delete(key);
+   // A delayed input event must never seed a replacement exercise or workout.
+   if(state.activeWorkout!==workout||workout.exercises[ei]!==e||e.sets[si]!==set)return;
    const card=document.querySelector(`#workoutExercise-${ei} .set-card[data-set-index="${si}"]`);
    const input=card?.querySelector('input[aria-label="weight"]');
    if(input&&document.activeElement===input)return;
@@ -1733,7 +1747,8 @@ function commitFirstExerciseWeightAutofill(ei,si){
  return applyFirstExerciseWeightAutofill(ei,si);
 }
 function updateSet(ei,si,k,v){
- const edit=workoutSetEditTarget(ei,si),s=edit?edit.draft:state.activeWorkout.exercises[ei].sets[si];
+ const edit=workoutSetEditTarget(ei,si),s=edit?edit.draft:state.activeWorkout?.exercises?.[ei]?.sets?.[si];
+ if(!s)return;
  if(k==='durationSeconds'&&workoutHoldClock)stopWorkoutHoldTimer(false);
  if(k==='rir')s[k]=(v===''?'':Math.max(0,+v||0));
  else if(k==='distanceMeters')s[k]=v===''?0:Math.max(0,distanceToMeters(Number(v)||0));
@@ -1746,7 +1761,8 @@ function updateSet(ei,si,k,v){
  if(k==='weight')scheduleFirstExerciseWeightAutofill(ei,si);
 }
 function toggleSet(ei,si){
- const w=state.activeWorkout,e=w.exercises[ei],set=e.sets[si];
+ const w=state.activeWorkout,e=w?.exercises?.[ei],set=e?.sets?.[si];
+ if(!set)return;
  const measurement=exerciseMeasurementType(e.exerciseId,e.config);
  if(!set.done&&measurement==='duration'&&workoutHoldTimerMatches(ei,si))stopWorkoutHoldTimer(true);
  if(!set.done&&actualMetricValue(e,set)<=0){
@@ -1899,7 +1915,22 @@ function stopRestTimer(){
  const box=document.getElementById('restTimer');box?.classList.remove('show','expanded','rest-notch-obstructed');
  syncRestTrayControls();
 }
-function cancelWorkout(){confirmAction('Cancel active workout?','This deletes the autosaved active workout draft. Completed workout history is not affected.',()=>{stopRestTimer();stopWorkoutHoldTimer(false);state.activeWorkout=null;save();updateActiveWorkoutChrome();releaseWakeLock();go('home',{resetHistory:true});showToast('Active workout cancelled');});}
+function cancelWorkout(){
+ const w=state.activeWorkout;if(!w)return;
+ confirmAction('Cancel active workout?','This deletes the autosaved active workout draft. Completed workout history is not affected.',()=>{
+   if(state.activeWorkout!==w)return;
+   const previousMeta=cloneData(state.meta);
+   state.activeWorkout=null;
+   if(!save()){
+     state.activeWorkout=w;state.meta=previousMeta;
+     updateActiveWorkoutChrome();renderWorkout();
+     openModal('Workout not cancelled','<div class="notice">Local storage could not save this cancellation. Your workout is still active.</div><div class="actions"><button class="btn danger" onclick="cancelWorkout()">Retry cancellation</button><button class="btn secondary" onclick="closeModal()">Keep working out</button></div>');
+     return;
+   }
+   stopRestTimer();stopWorkoutHoldTimer(false);workoutSetEditSession=null;
+   updateActiveWorkoutChrome();releaseWakeLock();go('home',{resetHistory:true});showToast('Active workout cancelled');
+ });
+}
 
 function unfinishedWorkoutExercises(w){
  w=w||state.activeWorkout;if(!w)return [];
@@ -1993,6 +2024,7 @@ function finalizeWorkout(updateRoutine=false){
     '<div class="actions"><button class="btn green" onclick="finalizeWorkout('+String(updateRoutine)+')">Retry finish</button><button class="btn secondary" onclick="closeModal()">Keep working out</button></div>');
    return;
  }
+ workoutSetEditSession=null;
  updateActiveWorkoutChrome();releaseWakeLock();haptic([40,45,100]);renderHome();go('home',{resetHistory:true});
  openModal('Workout complete',workoutRecapHtml(session,{updateRoutine,progressHighlights}));
 }
