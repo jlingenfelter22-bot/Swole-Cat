@@ -58,9 +58,11 @@ try{
  w.eval('state.sessions=[];save()');
  compare(req,7);
  assert(optimizedCalls<referenceCalls,'representative prompts must reduce base scoring work');
- const longReq=w.coachParsePrompt('75 minute full body strength workout at the gym','strength');
+ const parsedLong=w.coachParsePrompt('75 minute full body strength workout at the gym','strength');
+ const equipment=w.coachBrainApplyEquipmentChoice(parsedLong,'gym');
+ assert(equipment.ok);
+ const longReq=equipment.request;
  longReq.referenceDate=new Date(now).toISOString();
- longReq.brainEquipment=longReq.brainEquipment||{choice:'gym'};
  const defaults=w.coachProgrammingDefaults('strength',75);
  const chosen=w.coachSelectExercises(longReq,6);
  assert(chosen.length>=3);
