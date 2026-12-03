@@ -355,6 +355,35 @@ assert(!bLocalAfterCreateDelete.queue.some(item=>item.key==='routine:never-synce
 await b.sync.syncNow();
 assert(!backend.records.has(recordKey('sync-user-1','routine','never-synced')),'deleted unsynced record must never be resurrected remotely');
 
+
+ // Reproduce a remote write landing between our initial pull and our own push.
+ // The local upload has a higher sequence, but must not skip the intervening row.
+ const raceProvider=backendProvider();
+ const baseUpdate=raceProvider.updateRecord;
+ let injected=false;
+ raceProvider.updateRecord=async args=>{
+  if(!injected&&args.mutation.type==='profile'){
+   injected=true;
+   const remote={owner_id:args.ownerId,record_type:'routine',record_id:'interleaved-routine',
+    payload_json:{id:'interleaved-routine',name:'Concurrent other-device routine',description:'',trainingMode:'guided',archivedAt:null,exercises:[]},
+    record_version:1,server_change_seq:++backend.seq,source_device_id:'other-device',
+    server_updated_at:new Date().toISOString(),deleted_at:null,schema_version:1,last_mutation_id:'interleaved-insert'};
+   backend.records.set(recordKey(args.ownerId,'routine',remote.record_id),remote);
+  }
+  return baseUpdate(args);
+ };
+ await b.sync.registerProvider(raceProvider);
+ b.w.eval("state.profile.name='Local concurrent edit';save()");
+ await b.sync.captureLocalChanges();
+ await b.sync.syncNow();
+ assert(injected,'fixture must insert an intervening remote change');
+ const raceState=JSON.parse(b.w.localStorage.getItem('overload_v3'));
+ assert.equal(raceState.profile.name,'Local concurrent edit');
+ assert(raceState.routines.some(r=>r.id==='interleaved-routine'),'own upload must not skip a lower-sequence unseen remote write');
+ assert.equal(b.sync.snapshot().conflicts,0,'acknowledged own write must not create a conflict');
+ assert.equal(b.sync.snapshot().queued,0);
+ console.log('V095_SYNC_CURSOR_PASS: interleaved remote write remains visible after own upload');
+
 a.dom.window.close();
 b.dom.window.close();
 
