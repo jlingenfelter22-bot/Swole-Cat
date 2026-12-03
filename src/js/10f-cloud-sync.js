@@ -38,6 +38,22 @@ function syncCanUse(){
   const user=syncIdentityUser();
   return !!(swoleCatSyncProvider&&syncIdentity()?.canUseCloud?.()&&user?.id&&!syncForeignAccountBlocked(user.id));
 }
+// Legacy clients store raw weights in the account's selected unit. Until the
+// canonical-load migration is complete, never convert a linked workspace in place.
+function syncUnitChangeLocked(){
+  return !!(syncIdentityUser()?.id||syncLoadLocal().ownerId||syncReadAccountExitPending());
+}
+function syncAssertWorkspaceUnit(candidateUnit){
+  if(!['lb','kg'].includes(candidateUnit))throw new Error('Invalid workout weight unit.');
+  if(syncUnitChangeLocked()&&candidateUnit!==state.profile.unit)throw new Error('Weight units are locked for cloud-linked workspaces until safe cross-device conversion is available. Your local data is unchanged.');
+}
+function syncAssertRemoteUnit(remote,{fresh=false}={}){
+  if(remote?.type!=='profile')return;
+  const unit=remote.deletedAt?freshState().profile.unit:remote.payload?.unit;
+  // Old payloads without a unit cannot prove a conversion. Do not infer one.
+  if(!['lb','kg'].includes(unit))throw new Error('Cloud profile has an unknown weight unit. Sync stopped before applying changes.');
+  if(!fresh&&unit!==state.profile.unit)throw new Error('Cloud weight units differ from this device. Sync stopped to protect workout history. Keep your existing units and export a safety backup before review.');
+}
 function syncForeignAccountBlocked(ownerId){
   if(!ownerId)return false;
   const local=syncLoadLocal();
@@ -485,6 +501,8 @@ async function syncPullRemote(ownerId,local){
   const projection=await syncProjectionWithHashes();
   syncAssertAccount(ownerId);
   const freshLocal=Number(local.lastCursor||0)===0&&Object.keys(local.manifest).length===0&&syncLocalTrainingIsFresh();
+  // Validate the entire batch before applying anything, even when profile is last.
+  for(const remote of staged)syncAssertRemoteUnit(remote,{fresh:freshLocal});
   const previousState=state;
   state={...state};
   swoleCatSyncApplyingRemote=true;
@@ -631,6 +649,14 @@ async function cloudSyncNow(){
       syncAssertAccount(user.id);
       await syncCaptureLocalChanges(true);
       const refreshed=syncEnsureOwner(user.id);
+      // Recheck the current cloud profile before uploading; older clients may
+      // have changed the account unit since our last pull.
+      const cloudProfile=syncNormalizeRemoteRow(await swoleCatSyncProvider.getRecord({ownerId:user.id,type:'profile',id:'singleton'}));
+      syncAssertAccount(user.id);
+      if(cloudProfile){
+        if(cloudProfile.ownerId!==user.id||cloudProfile.type!=='profile'||cloudProfile.id!=='singleton')throw new Error('Mismatched cloud profile record.');
+        syncAssertRemoteUnit(cloudProfile);
+      }
       const pushResult=await syncPushQueue(user.id,refreshed,deviceId);
       syncAssertAccount(user.id);
       const afterPush=syncEnsureOwner(user.id);
@@ -810,6 +836,7 @@ async function cloudSyncResolveConflict(key,choice){
   if(!remote)throw new Error('The cloud version of this conflict is unavailable.');
 
   if(remote.ownerId!==user.id||syncKey(remote.type,remote.id)!==key)throw new Error('Mismatched cloud conflict record.');
+  syncAssertRemoteUnit(remote);
   if(choice==='cloud'){
     const previousState=state;
     state={...state};
