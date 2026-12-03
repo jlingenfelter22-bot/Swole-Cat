@@ -64,13 +64,13 @@ try {
     }
     const sorted=times.slice().sort((a,b)=>a-b),mid=Math.floor(sorted.length/2);
     const median=sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2;
-    return {runs:repetitions,medianMs:Number(median.toFixed(3)),maxMs:sorted.at(-1),samplesMs:times};
+    return {runs:repetitions,medianMs:Number(median.toFixed(3)),p95Ms:sorted[Math.ceil(.95*sorted.length)-1],maxMs:sorted.at(-1),samplesMs:times};
   };
   const metrics=[];
   function measure(sessions,operation,fn,runs){
     const timing=sample(fn,runs);
     metrics.push({sessions,operation,...timing});
-    console.log('BASELINE '+String(sessions).padStart(4)+' sessions  '+operation.padEnd(23)+' median '+timing.medianMs.toFixed(1)+' ms  max '+timing.maxMs.toFixed(1)+' ms');
+    console.log('BASELINE '+String(sessions).padStart(4)+' sessions  '+operation.padEnd(23)+' median '+timing.medianMs.toFixed(1)+' ms  p95 '+timing.p95Ms.toFixed(1)+' ms  max '+timing.maxMs.toFixed(1)+' ms');
   }
   function install(count){
     const data=makeHistory(count);
@@ -216,6 +216,19 @@ try {
     w.eval('state.sessions=state.sessions.slice()');
     assert.equal(w.derivedSessionData().sessionsDesc.length,1000);
   },3);
+  const benchId=workout.exercises[0].exerciseId,benchConfig=workout.exercises[0].config;
+  const referencePrior=()=>{
+    const sessions=w.eval('state.sessions').filter(s=>s.programPhase!=='deload').sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+    const type=w.exerciseLoadType(benchId,benchConfig),measurement=w.exerciseMeasurementType(benchId,benchConfig);
+    const eligible=s=>(s.exercises||[]).find(e=>e.exerciseId===benchId&&!e.skipped&&w.comparableProgressionSets(e,benchId,benchConfig).some(set=>type!=='external'||measurement!=='reps'||Number(set.weight)>0));
+    const found=sessions.filter(s=>s.programId===pid).find(eligible)||sessions.find(eligible);
+    const exercise=found&&eligible(found);
+    return exercise?{...exercise,date:found.date}:null;
+  };
+  const expected=JSON.stringify(referencePrior());
+  assert.equal(JSON.stringify(w.previousExercise(benchId,pid,benchConfig)),expected);
+  measure(1000,'prior_lookup_reference_25',()=>{for(let i=0;i<25;i++)referencePrior()},20);
+  measure(1000,'prior_lookup_indexed_25',()=>{for(let i=0;i<25;i++)w.previousExercise(benchId,pid,benchConfig)},20);
   measure(1000,'state_save',()=>{
     assert.equal(w.save({syncRelevant:false}),true);
   },3);
@@ -245,10 +258,10 @@ try {
     bundleBytes:report.bundleBytes,stateBytesAt1000:stateBytes
   }));
   if(process.env.GITHUB_STEP_SUMMARY){
-    const rows=metrics.map(x=>'| '+x.sessions+' | '+x.operation+' | '+x.medianMs+' | '+x.maxMs+' |').join('\n');
+    const rows=metrics.map(x=>'| '+x.sessions+' | '+x.operation+' | '+x.medianMs+' | '+x.p95Ms+' | '+x.maxMs+' |').join('\n');
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       '\n## Synthetic Swole Cat CPU/DOM baseline (NOT Android FPS)\n\n'+
-      '| Sessions | Operation | Median ms | Max ms |\n|---:|---|---:|---:|\n'+rows+'\n\n'+
+      '| Sessions | Operation | Median ms | p95 ms | Max ms |\n|---:|---|---:|---:|---:|\n'+rows+'\n\n'+
       'Built JS '+appJsBytes+' bytes, CSS '+appCssBytes+' bytes. Synthetic 1,000-session state '+stateBytes+' bytes. No real account data used.\n');
   }
 } finally {
