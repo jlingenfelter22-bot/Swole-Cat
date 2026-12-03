@@ -222,4 +222,32 @@ for(const [id,expected] of [['lib_0',profileStatuses[0]],['lib_41',profileStatus
 }
 
 console.log('Coach Swolecat v0.60.1 adaptive progression PASS: time-aware recent plateaus, adaptive top/backoff holds, persistence, editing coherence, and no invented starting loads');
+
+ // Two top sets must both meet the goal before a heavier shared top load.
+ const twoTop={...benchRoutine,sets:4,adaptiveProgression:false,increment:5,targetRIR:2,
+  setStructure:{type:'top_backoff',topSets:2,backoffSets:2,topMinReps:3,topMaxReps:5,backoffMinReps:6,backoffMaxReps:8,backoffPercent:90}};
+ const top=(weight,reps,rir=2)=>({weight,reps,rir,done:true,type:'working',role:'top'});
+ const back=(weight,reps)=>({weight,reps,rir:2,done:true,type:'working',role:'backoff'});
+ const evaluate=(sets,cfg=twoTop)=>w.buildRecommendation(cfg,{exerciseId:'lib_0',sets},'lib_0');
+ assert.notEqual(evaluate([top(100,5),top(100,3),back(90,8)]).status,'load','second top set missed the ceiling');
+ assert.notEqual(evaluate([top(100,5),back(90,8),back(90,8)]).status,'load','missing top set cannot earn a load increase');
+ assert.notEqual(evaluate([top(100,5),top(100,5,0)]).status,'load','second top set effort also matters');
+ assert.notEqual(evaluate([top(100,5),top(90,5)]).status,'load','mixed top loads cannot earn a uniform load increase');
+ assert.notEqual(evaluate([top(20,5),top(20,5)]).status,'load','top/backoff respects conservative load increment cap');
+ const earned=evaluate([top(100,5),top(100,5),back(90,8),back(90,8)]);
+ assert.equal(earned.status,'load');
+ assert.deepEqual(Array.from(earned.weights),[105,105,94.5,94.5]);
+ assert.deepEqual(Array.from(earned.targetReps),[3,3,6,6]);
+ // Non-comparable historical rows must not manufacture a plateau or a strength trend.
+ const extra=[
+ {id:'override-assist',date:isoDaysAgo(2),exercises:[{exerciseId:'lib_0',config:{loadType:'assistance'},sets:working(500,5)}]},
+ {id:'override-hold',date:isoDaysAgo(1),exercises:[{exerciseId:'lib_0',config:{measurementType:'duration'},sets:[{...top(500,0),durationSeconds:45}]}]},
+ {id:'zero-load',date:isoDaysAgo(0),exercises:[{exerciseId:'lib_0',sets:working(0,10)}]}
+ ];
+ const beforeRows=w.coachProgressionExposureRows('lib_0',now);
+ w.eval('state.sessions=[...state.sessions,...'+JSON.stringify(extra)+'];save()');
+ const afterRows=w.coachProgressionExposureRows('lib_0',now);
+ assert.equal(JSON.stringify(afterRows),JSON.stringify(beforeRows),'incompatible rows and zero load must not affect adaptive profile');
+ console.log('V095_ADAPTIVE_TOP_PASS: all top sets, effort, bounded increments and compatible exposures');
+
 dom.window.close();
