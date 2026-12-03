@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 
 const updater=fs.readFileSync('src/js/09a-app-updater.js','utf8');
 const settings=fs.readFileSync('src/js/09-settings-ui-bootstrap.js','utf8');
@@ -67,3 +68,26 @@ assert.doesNotMatch(workflow,/updates\/beta\.json/,'ordinary Testing builds must
 assert.match(workflow,/sha256sum/,'published APK must get an explicit SHA-256');
 
 console.log('Swole Cat updater foundation PASS: explicit Android approval, signed/hash/package validation, active-workout deferral, Testing-only feed, and versioned release publication');
+
+// Exercise the actual JavaScript route selector, not a duplicate implementation.
+const context=vm.createContext({SwoleCatRuntime:{registerService(){}}});
+vm.runInContext(updater,context);
+const manifestUrlFor=(native)=>vm.runInContext('appUpdaterState.native='+JSON.stringify(native)+'; appUpdaterManifestUrl()',context);
+for(const [channel,branch,packageId] of [
+ ['testing','main','com.jlingenfelter.swolecat.testing'],
+ ['beta','beta','com.jlingenfelter.swolecat']
+]){
+ const url=new URL(manifestUrlFor({channel,packageId}));
+ assert.equal(url.origin,'https://raw.githubusercontent.com');
+ assert.equal(url.pathname,'/jlingenfelter22-bot/Swole-Cat/'+branch+'/updates/'+channel+'.json');
+ assert.match(url.search,/^\?ts=\d+$/);
+}
+for(const native of [null,{channel:'unknown',packageId:'com.jlingenfelter.swolecat'},{channel:'beta',packageId:'com.jlingenfelter.swolecat.testing'},{channel:'testing',packageId:'com.jlingenfelter.swolecat'},{channel:'testing'}]){
+ assert.throws(()=>manifestUrlFor(native),/Android update channel identity is invalid/);
+}
+assert.match(plugin,/String channel = currentChannel\(\);/);
+assert.match(plugin,/String branch = "beta"\.equals\(channel\) \? "beta" : "main";/);
+assert.match(plugin,/manifestUrl\.equals\(trustedManifestUrl\)/);
+assert.match(plugin,/manifestUrl\.startsWith\(trustedManifestUrl \+ "\?"\)/);
+assert.doesNotMatch(plugin,/String trustedPrefix = "https:\/\/raw\.githubusercontent\.com\/" \+ GITHUB_REPO \+ "\/main\/updates\/";/);
+console.log('Channel routing regression PASS: both routes and unknown/mismatched identities; native exact path contract');
