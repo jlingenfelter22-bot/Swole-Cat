@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
 import {JSDOM} from 'jsdom';
-import {coachSelectionReferenceSource} from './fixtures/coach-selection-reference.mjs';
+import {coachSelectionReferenceSource,coachDurationReferenceSource} from './fixtures/coach-selection-reference.mjs';
 
 const source='/tmp/swole-cat-test.html';
 assert(fs.existsSync(source),'Generate bundled DOM fixture before benchmarking');
@@ -205,7 +205,7 @@ try {
         assert(list.length>0,'one-day candidate selection must remain feasible');
       },3);
       if(count===300){
-        w.eval(coachSelectionReferenceSource);
+        w.eval(coachSelectionReferenceSource);w.eval(coachDurationReferenceSource);
         const ids=rows=>Array.from(rows,x=>x.id);
         const ref=()=>w.coachSelectExercisesReference(day.request,day.defaults.exerciseCount);
         const fast=()=>w.coachSelectExercises(day.request,day.defaults.exerciseCount);
@@ -223,6 +223,14 @@ try {
         measure(count,'coach_selection_optimized',fast,20);
       }
       const seed=w.coachSelectExercises(day.request,day.defaults.exerciseCount);
+      if(count===300){
+        const shortReq={...day.request,duration:15,brainEquipment:day.request.brainEquipment||{choice:'gym'}};
+        const oldTrim=()=>w.coachBrainTrimToTimeReference(seed,shortReq,day.defaults);
+        const newTrim=()=>w.coachBrainTrimToTime(seed,shortReq,day.defaults);
+        assert.equal(JSON.stringify(newTrim()),JSON.stringify(oldTrim()));
+        measure(count,'coach_duration_reference',oldTrim,20);
+        measure(count,'coach_duration_optimized',newTrim,20);
+      }
       measure(count,'coach_duration_one_day',()=>{
         const result=w.coachBrainTrimToTime(seed,day.request,day.defaults);
         assert(result?.exercises?.length>0,'one-day time budgeting retains a feasible workout');
