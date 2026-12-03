@@ -25,3 +25,13 @@ Make existing core functionality dependable before expanding UI/features. Commer
 
 ## Release gates
 Do not advance Testing until exact-head validation is green, source version/build is deliberately bumped for release, and signed artifact verification completes. Keep existing Testing package and signing identity; no Beta promotion or account/data mutations. Document device acceptance separately from CI. Do not uninstall/reset for update testing. This first checkpoint is not a completed comprehensive audit or published v0.95 release.
+
+
+## Pass 7: deload guidance and unit conversion
+
+- Pass 6 head 7e368138 passed application validation (126 steps, run 47222600468) and synthetic performance (11 steps, run 47222600448).
+- Use one deload recommendation for initial sets, live targets, guidance, added sets, clearing overrides, and today-only exercise changes. Keep existing reduced-volume approach; suppress ordinary progression and stall guidance during deload. Permanent exercise add/substitution during a deload is rejected; edit normal routine separately.
+- Local unit conversion also converts historical configuration increments and preserves explicitly configured zero increment. New regression tests check load roundtrip and invariance of logged distance, duration and reps.
+- **Outstanding release gate: synchronized units.** Existing records contain unit-dependent load numbers while the profile unit is an independently synchronized singleton. A bulk unit conversion can be observed partially or conflict with concurrent edits on another device. Do not infer per-record units from mixed data or silently rewrite live history. Before certifying cross-device conversion, design backward-compatible explicit units or canonical load storage, versioned migration, and mixed-client compatibility. Test two-device offline edits, interruption, conflict resolution, backup/share import and old clients; require verified safety snapshots and a controlled rollout. This pass does not claim to solve that architecture issue.
+- Live Supabase policy metadata verification remains blocked by prior connection timeouts. No live database changes were made.
+- Pass 7 requires exact-head CI before release; physical Android acceptance remains outstanding.
