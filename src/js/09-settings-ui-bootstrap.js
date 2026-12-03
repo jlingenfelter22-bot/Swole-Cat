@@ -90,7 +90,7 @@ function openCloudSettings(){
 function openSettings(){
  openModal('Settings',`
  <div class="field"><label>Your name</label><input id="pName" value="${escAttr(state.profile.name||'')}" placeholder="Jake"></div>
- <div class="field"><label>Units</label><select id="pUnit"><option value="lb" ${state.profile.unit==='lb'?'selected':''}>Pounds (lb)</option><option value="kg" ${state.profile.unit==='kg'?'selected':''}>Kilograms (kg)</option></select><div class="native-note" style="margin-top:6px">Changing units converts your stored workout weights, bodyweight entries, and progression increments.</div></div>
+ <div class="field"><label>Units</label><select id="pUnit"><option value="lb" ${state.profile.unit==='lb'?'selected':''}>Pounds (lb)</option><option value="kg" ${state.profile.unit==='kg'?'selected':''}>Kilograms (kg)</option></select><div class="native-note" style="margin-top:6px">${syncUnitChangeLocked()?'Weight units are temporarily locked for cloud-linked workspaces to protect synchronized workout history. Local-only workspaces can still convert units.':'Changing units converts your stored workout weights, bodyweight entries, and progression increments.'}</div></div>
  <div class="form-grid three">
    <div><label>Default sets</label><input type="number" id="dSets" value="${state.settings.defaultSets}"></div>
    <div><label>Min reps</label><input type="number" id="dMin" value="${state.settings.defaultMin}"></div>
@@ -123,6 +123,7 @@ function saveSettings(){
  const before=cloneData(state);
  const oldUnit=state.profile.unit;
  const newUnit=document.getElementById('pUnit').value;
+ try{syncAssertWorkspaceUnit(newUnit)}catch(error){alert(error.message);return;}
  state.profile.name=document.getElementById('pName').value.trim();
  state.settings.defaultSets=Math.max(1,+document.getElementById('dSets').value||3);
  state.settings.defaultMin=Math.max(1,+document.getElementById('dMin').value||8);
@@ -182,7 +183,7 @@ function importBackup(file,input=null){
  r.onerror=()=>{if(input)input.value='';alert('That backup file could not be read.');};
  r.onload=()=>{
    let candidate;
-   try{candidate=parseBackupText(String(r.result||''))}
+   try{candidate=parseBackupText(String(r.result||''));syncAssertWorkspaceUnit(candidate.profile.unit)}
    catch(e){if(input)input.value='';alert('Backup not imported: '+(e?.message||e));return}
    if(!createPreImportSnapshot()){
      if(input)input.value='';
