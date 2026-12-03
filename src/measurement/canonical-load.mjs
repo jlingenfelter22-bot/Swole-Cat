@@ -41,8 +41,17 @@ function each(o,key,path,visit,required=false){
  if(!has(o,key)&&!required)return;
  list(o[key],path+'.'+key).forEach((v,i)=>visit(obj(v,path+'.'+key+'['+i+']'),path+'.'+key+'['+i+']'));
 }
+function cloneTree(value,ancestors=new Set()){
+ // Persisted JSON is a tree. Clone each occurrence independently, even if
+ // a caller constructed a synthetic object with shared nested references.
+ if(value===null||typeof value!=='object')return value;
+ if(ancestors.has(value))throw Error('Cyclic source payload');
+ ancestors.add(value);
+ try{return Array.isArray(value)?value.map(v=>cloneTree(v,ancestors)):Object.fromEntries(Object.entries(value).map(([k,v])=>[k,cloneTree(v,ancestors)]));}
+ finally{ancestors.delete(value);}
+}
 function transform(kind,input,convert){
- const out=structuredClone(obj(input,kind));
+ const out=cloneTree(obj(input,kind));
  const config=(o,p)=>field(o,'increment',p,convert);
  const routine=(o,p)=>each(o,'exercises',p,config,true);
  const exercise=(o,p)=>{
