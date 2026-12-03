@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
 import {JSDOM} from 'jsdom';
+import {coachSelectionReferenceSource} from './fixtures/coach-selection-reference.mjs';
 
 const source='/tmp/swole-cat-test.html';
 assert(fs.existsSync(source),'Generate bundled DOM fixture before benchmarking');
@@ -203,6 +204,24 @@ try {
         const list=w.coachSelectExercises(day.request,day.defaults.exerciseCount);
         assert(list.length>0,'one-day candidate selection must remain feasible');
       },3);
+      if(count===300){
+        w.eval(coachSelectionReferenceSource);
+        const ids=rows=>Array.from(rows,x=>x.id);
+        const ref=()=>w.coachSelectExercisesReference(day.request,day.defaults.exerciseCount);
+        const fast=()=>w.coachSelectExercises(day.request,day.defaults.exerciseCount);
+        assert.deepEqual(ids(fast()),ids(ref()));
+        const base=w.coachCandidateBaseScore;
+        let calls=0;
+        w.coachCandidateBaseScore=function(...args){calls++;return base.apply(this,args)};
+        try{
+          calls=0;ref();const referenceCalls=calls;
+          calls=0;fast();const optimizedCalls=calls;
+          console.log('COACH_SELECTION_WORK '+JSON.stringify({sessions:count,referenceCalls,optimizedCalls}));
+          assert(optimizedCalls<=referenceCalls);
+        }finally{w.coachCandidateBaseScore=base;}
+        measure(count,'coach_selection_reference',ref,20);
+        measure(count,'coach_selection_optimized',fast,20);
+      }
       const seed=w.coachSelectExercises(day.request,day.defaults.exerciseCount);
       measure(count,'coach_duration_one_day',()=>{
         const result=w.coachBrainTrimToTime(seed,day.request,day.defaults);
