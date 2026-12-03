@@ -5,7 +5,10 @@ function convertStoredUnits(fromUnit,toUnit){
  const cv=v=>Math.round((Number(v)||0)*factor*100)/100;
  state.settings.defaultIncrement=cv(state.settings.defaultIncrement);
  state.routines.forEach(r=>r.exercises.forEach(e=>{e.increment=cv(e.increment)}));
- state.sessions.forEach(s=>s.exercises.forEach(e=>e.sets.forEach(set=>{set.weight=cv(set.weight)})));
+ state.sessions.forEach(s=>s.exercises.forEach(e=>{
+   if(e.config&&Number.isFinite(e.config.increment))e.config.increment=cv(e.config.increment);
+   e.sets.forEach(set=>{set.weight=cv(set.weight)});
+ }));
  state.sessions=[...state.sessions];
  (state.bodyweight||[]).forEach(x=>{x.value=cv(x.value)});
  if(state.activeWorkout){
@@ -124,7 +127,8 @@ function saveSettings(){
  state.settings.defaultSets=Math.max(1,+document.getElementById('dSets').value||3);
  state.settings.defaultMin=Math.max(1,+document.getElementById('dMin').value||8);
  state.settings.defaultMax=Math.max(state.settings.defaultMin,+document.getElementById('dMax').value||12);
- state.settings.defaultIncrement=Math.max(0,+document.getElementById('dInc').value||5);
+ const incrementInput=document.getElementById('dInc').value;
+ state.settings.defaultIncrement=incrementInput.trim()===''?5:Math.max(0,finiteNumber(incrementInput,5));
  state.ui.haptics=document.getElementById('hapticToggle').classList.contains('on');
  state.ui.keepAwake=document.getElementById('awakeToggle').classList.contains('on');
  if(newUnit!==oldUnit)convertStoredUnits(oldUnit,newUnit);
