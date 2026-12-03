@@ -1646,7 +1646,7 @@ function focusedExerciseCanvasHtml(w,ei,workoutCoach=null,counts=null){
   '</div></div>';
 }
 
-let workoutKeyboardAnchorBound=false;
+let workoutKeyboardAnchorBound=false,workoutKeyboardAnchorTimer=null;
 let workoutKeyboardDockBound=false;
 function bindWorkoutKeyboardDock(){
  if(workoutKeyboardDockBound)return;
@@ -1675,16 +1675,20 @@ function bindWorkoutKeyboardAnchor(){
  if(workoutKeyboardAnchorBound||!window.visualViewport)return;
  workoutKeyboardAnchorBound=true;
  window.visualViewport.addEventListener('resize',function(){
-   const active=document.activeElement;
-   if(!active||!active.closest||!active.closest('.focus-set-card'))return;
-   setTimeout(function(){anchorFocusedWorkoutSet('auto')},70);
+   if(workoutKeyboardAnchorTimer!==null){clearTimeout(workoutKeyboardAnchorTimer);workoutKeyboardAnchorTimer=null;}
+   const active=document.activeElement,workout=state.activeWorkout;
+   if(!active||!active.closest||!active.closest('.focus-set-card')||activeViewId()!=='workout')return;
+   workoutKeyboardAnchorTimer=setTimeout(function(){
+     workoutKeyboardAnchorTimer=null;
+     if(active.isConnected&&document.activeElement===active&&state.activeWorkout===workout&&activeViewId()==='workout')anchorFocusedWorkoutSet('auto');
+   },70);
  });
 }
 function workoutNumberFocus(el){
  document.documentElement.classList.add('workout-keyboard-active');
  smartNumberFocus(el);
  setTimeout(function(){
-   if(document.activeElement!==el)return;
+   if(!el.isConnected||document.activeElement!==el||activeViewId()!=='workout')return;
    anchorFocusedWorkoutSet('smooth');
  },220);
 }
