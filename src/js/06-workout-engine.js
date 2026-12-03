@@ -130,16 +130,18 @@ function progressionLoadSets(prev,type){
 
 function previousExercise(exerciseId,programId=state.activeWorkout?.programId||null,config=null){
  // Deload performances are genuine history, but not evidence of normal training capacity.
- const candidates=(state.sessions||[]).filter(s=>s.programPhase!=='deload')
-  .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+ const candidates=derivedSessionData().entriesByExercise.get(exerciseId)||[];
  const type=exerciseLoadType(exerciseId,config);
  const measure=exerciseMeasurementType(exerciseId,config);
- const eligible=s=>((s.exercises||[]).find(e=>e.exerciseId===exerciseId&&!e.skipped&&comparableProgressionSets(e,exerciseId,config).some(set=>
-    (type!=='external'||measure!=='reps'||Number(set.weight)>0))));
- const selected=(programId?candidates.filter(s=>s.programId===programId):candidates).find(eligible)
-    ||candidates.find(eligible);
- const exercise=selected&&eligible(selected);
- return exercise?{...exercise,date:selected.date}:null;
+ const eligible=({session,exercise:e})=>session.programPhase!=='deload'&&!e.skipped&&comparableProgressionSets(e,exerciseId,config).some(set=>
+    (type!=='external'||measure!=='reps'||Number(set.weight)>0));
+ let fallback=null;
+ for(const entry of candidates){
+   if(!eligible(entry))continue;
+   if(!programId||entry.session.programId===programId)return {...entry.exercise,date:entry.session.date};
+   if(!fallback)fallback=entry;
+ }
+ return fallback?{...fallback.exercise,date:fallback.session.date}:null;
 }
 function setType(set){return ['working','warmup','drop','failure'].includes(set?.type)?set.type:'working'}
 function isProgressionSet(set){return setType(set)==='working'}
@@ -620,9 +622,9 @@ function detectPR(exerciseId,set){
  if(!isProgressionSet(set))return '';
  const current=state.activeWorkout?.exercises.find(e=>e.exerciseId===exerciseId&&e.sets.includes(set))||state.activeWorkout?.exercises.find(e=>e.exerciseId===exerciseId);
  const prior=[];
- state.sessions.forEach(s=>(s.exercises||[]).forEach(e=>{
-   if(e.exerciseId===exerciseId)comparableProgressionSets(e,exerciseId,current?.config).forEach(x=>prior.push(x));
- }));
+ for(const {exercise:e} of derivedSessionData().entriesByExercise.get(exerciseId)||[]){
+   for(const x of comparableProgressionSets(e,exerciseId,current?.config))prior.push(x);
+ }
  if(state.activeWorkout){
    state.activeWorkout.exercises.forEach(e=>{
      if(e.exerciseId===exerciseId)comparableProgressionSets(e,exerciseId,current?.config).forEach(x=>{if(x!==set)prior.push(x)});
