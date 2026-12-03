@@ -9,6 +9,7 @@ const dom=new JSDOM(html,{
  beforeParse(w){
   w.localStorage.setItem('overload_v3',JSON.stringify({ui:{onboardingDone:true,haptics:false,keepAwake:false}}));
   w.alert=()=>{};w.confirm=()=>true;w.scrollTo=args=>scrolls.push(args);
+  Object.defineProperty(w,'visualViewport',{configurable:true,value:new w.EventTarget()});
  }
 });
 const w=dom.window,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -86,5 +87,38 @@ w.HTMLElement.prototype.getBoundingClientRect=function(){
 };
 w.focusWorkoutViewportAfterAdvance();
 assert.equal(scrolls.length,beforeNormalRender,'already-visible controls must not trigger scroll jitter');
+// Rapid keyboard viewport resize events must collapse into a single anchor,
+// and a delayed callback must not scroll a different view or replacement set.
+const input=w.document.querySelector('#workout .focus-set-card input.direct-number');
+assert(input,'focused numeric field exists');
+input.focus();
+await wait(260);
+const beforeResize=scrolls.length;
+for(let i=0;i<10;i++)w.visualViewport.dispatchEvent(new w.Event('resize'));
+await wait(100);
+assert.equal(scrolls.length,beforeResize+1,'resize burst coalesces to one anchor');
+w.visualViewport.dispatchEvent(new w.Event('resize'));
+w.go('home');
+const afterNavigation=scrolls.length;
+await wait(100);
+assert.equal(scrolls.length,afterNavigation,'stale keyboard callback never scrolls another view');
+// Replacing a modal must close its select overlay, and detached selections
+// must never dispatch a stale change to a previous dialog.
+w.openModal('Old dialog','<select id="oldSelect"><option>A</option><option>B</option></select>');
+const select=w.document.getElementById('oldSelect'),trigger=select.closest('.app-select-wrap').querySelector('.app-select-trigger');
+let oldChanges=0;select.addEventListener('change',()=>oldChanges++);
+w.openAppSelect(select,trigger);
+w.openModal('New dialog','<div>New content</div>');
+assert(!w.document.getElementById('appSelectOverlay').classList.contains('open'));
+w.chooseAppSelect(1);
+assert.equal(oldChanges,0);
+w.openModal('Detached select','<select id="detached"><option>A</option><option>B</option></select>');
+const detached=w.document.getElementById('detached'),detachedTrigger=detached.closest('.app-select-wrap').querySelector('.app-select-trigger');
+w.openAppSelect(detached,detachedTrigger);
+detached.closest('.app-select-wrap').remove();
+w.chooseAppSelect(1);
+assert.equal(detached.selectedIndex,0);
+assert(!w.document.getElementById('appSelectOverlay').classList.contains('open'));
+console.log('V095_UI_CALLBACK_PASS: coalesced keyboard resize, stale view and detached modal guard');
 dom.window.close();
 console.log('PASS v0.86: first-set smart focus, stable repeat button, accessible sticky progress and session note, no redundant scroll.');
