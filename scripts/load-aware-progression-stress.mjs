@@ -162,4 +162,29 @@ console.log('PASS: assistance decreases; bodyweight reps only; weighted loads in
  assert.equal(w.coachSignal('lib_258',carryConfig),null,'distance exercises should not receive rep-based estimated-strength plateau advice');
  console.log('V095_PROGRESSION_PASS: comparable history, mixed loads, manual override, bounded increments and metric safeguards');
 
+
+ // Local unit conversion must preserve dimensionless reps and physical distance/time.
+ w.eval(`state.profile.unit='lb';
+ state.settings.defaultIncrement=0;
+ state.routines[0].exercises[0].increment=5;
+ state.sessions=[{id:'unit-fixture',date:new Date().toISOString(),routineName:'Units',exercises:[
+ {exerciseId:'lib_258',config:{increment:5},sets:[{weight:100,reps:0,distanceMeters:12.192,durationSeconds:0,done:true,type:'working'}]},
+ {exerciseId:'lib_307',config:{increment:0},sets:[{weight:0,reps:0,durationSeconds:35,distanceMeters:0,done:true,type:'working'}]}
+ ]}];
+ state.activeWorkout=null;state.bodyweight=[{id:'unit-bodyweight',value:150,date:new Date().toISOString()}];save()`);
+ assert.equal(w.exerciseDefaultRoutineConfig('lib_116').increment,0,'explicit zero is not a missing default');
+ w.convertStoredUnits('lb','kg');w.eval("state.profile.unit='kg';save()");
+ let converted=read();
+ assert.equal(converted.sessions[0].exercises[0].sets[0].weight,45.36);
+ assert.equal(converted.sessions[0].exercises[0].config.increment,2.27);
+ assert.equal(converted.sessions[0].exercises[0].sets[0].distanceMeters,12.192);
+ assert.equal(converted.sessions[0].exercises[1].sets[0].durationSeconds,35);
+ assert.equal(converted.settings.defaultIncrement,0);
+ w.convertStoredUnits('kg','lb');w.eval("state.profile.unit='lb';save()");
+ converted=read();
+ assert(Math.abs(converted.sessions[0].exercises[0].sets[0].weight-100)<=.02,'roundtrip load remains within rounding tolerance');
+ assert.equal(converted.sessions[0].exercises[0].sets[0].distanceMeters,12.192);
+ assert.equal(converted.sessions[0].exercises[1].sets[0].durationSeconds,35);
+ console.log('V095_LOCAL_UNIT_PASS: unit roundtrip, historical increment, metric invariance and zero increment');
+
 dom.window.close();
