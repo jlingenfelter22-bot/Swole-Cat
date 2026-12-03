@@ -15,6 +15,7 @@ let exerciseHistoryFilter='all',exerciseRenderFrame=null;
 // source list, with more existing rows appended on scroll (no visual changes).
 const EXERCISE_LIBRARY_RENDER_BATCH=32;
 let exerciseLibraryMatches=[],exerciseLibraryRenderedCount=0,exerciseLibraryFilterKey=null;
+let exerciseLibraryRenderedHost=null,exerciseLibraryRenderedMarkup='';
 let exerciseLibraryScrollBound=false,exerciseLibraryScrollFrame=0;
 function exerciseLibraryRowHtml(x){
  return `
@@ -29,7 +30,9 @@ function exerciseLibraryAppendNextBatch(){
  const el=document.getElementById('exerciseList');
  if(!el||exerciseLibraryRenderedCount>=exerciseLibraryMatches.length)return false;
  const end=Math.min(exerciseLibraryMatches.length,exerciseLibraryRenderedCount+EXERCISE_LIBRARY_RENDER_BATCH);
- el.insertAdjacentHTML('beforeend',exerciseLibraryMatches.slice(exerciseLibraryRenderedCount,end).map(exerciseLibraryRowHtml).join(''));
+ const markup=exerciseLibraryMatches.slice(exerciseLibraryRenderedCount,end).map(exerciseLibraryRowHtml).join('');
+ el.insertAdjacentHTML('beforeend',markup);
+ if(exerciseLibraryRenderedHost===el)exerciseLibraryRenderedMarkup+=markup;
  exerciseLibraryRenderedCount=end;
  return true;
 }
@@ -55,6 +58,7 @@ function setExerciseHistoryFilter(filter){
 }
 
 function renderExercises(){
+ if(exerciseRenderFrame!==null){cancelAnimationFrame(exerciseRenderFrame);exerciseRenderFrame=null;}
  populateMuscles();
  const q=(document.getElementById('exerciseSearch')?.value||'').toLowerCase();
  const m=document.getElementById('muscleFilter')?.value||'';
@@ -111,7 +115,12 @@ function renderExercises(){
  exerciseLibraryFilterKey=filterKey;
  exerciseLibraryMatches=list;
  exerciseLibraryRenderedCount=Math.min(list.length,Math.max(EXERCISE_LIBRARY_RENDER_BATCH,exerciseLibraryRenderedCount));
- host.innerHTML=list.length?list.slice(0,exerciseLibraryRenderedCount).map(exerciseLibraryRowHtml).join(''):`<div class="empty">${emptyMessage}</div>`;
+ const markup=list.length?list.slice(0,exerciseLibraryRenderedCount).map(exerciseLibraryRowHtml).join(''):`<div class="empty">${emptyMessage}</div>`;
+ // Preserve live nodes (including focus) when the results and row content
+ // are identical. Compare generated markup, not serialized DOM attributes.
+ if(exerciseLibraryRenderedHost!==host||exerciseLibraryRenderedMarkup!==markup||host.childElementCount!==Math.max(1,exerciseLibraryRenderedCount)){
+   host.innerHTML=markup;exerciseLibraryRenderedHost=host;exerciseLibraryRenderedMarkup=markup;
+ }
  if(!exerciseLibraryScrollBound){
   window.addEventListener('scroll',exerciseLibraryScrollMaybeAppend,{passive:true});
   window.addEventListener('resize',exerciseLibraryScrollMaybeAppend,{passive:true});
@@ -170,7 +179,10 @@ function recentExerciseIds(limit=18){
  const out=[],seen=new Set();
  const add=id=>{if(id&&!seen.has(id)){seen.add(id);out.push(id)}};
  if(state.activeWorkout) [...state.activeWorkout.exercises].reverse().forEach(e=>add(e.exerciseId));
- [...state.sessions].sort((a,b)=>b.date.localeCompare(a.date)).forEach(s=>[...s.exercises].reverse().forEach(e=>add(e.exerciseId)));
+ for(const s of derivedSessionData().sessionsDesc){
+   if(out.length>=limit)break;
+   for(let i=(s.exercises||[]).length-1;i>=0&&out.length<limit;i--)add(s.exercises[i].exerciseId);
+ }
  state.routines.forEach(r=>r.exercises.forEach(e=>{if(out.length<limit)add(e.exerciseId)}));
  return out.slice(0,limit);
 }
