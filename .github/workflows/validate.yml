@@ -350,6 +350,9 @@ jobs:
       - name: Stress test v0.95 indexed workout history performance
         run: node scripts/history-index-performance-stress.mjs
 
+      - name: Stress test v0.95 Progress aggregation and cache accuracy
+        run: node scripts/progress-aggregation-stress.mjs
+
       - name: Stress test v0.76.0 Home hierarchy refinement
         run: node scripts/home-hierarchy-stress.mjs
 
