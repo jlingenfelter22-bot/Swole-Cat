@@ -89,6 +89,29 @@ assert.equal(st.routines.find(r=>r.id===routineId).exercises[0].sets,normalSets,
 assert.match(w.document.getElementById('workoutArea').textContent,/Deload week/i,'active screen must identify deload');
 assert.equal(w.previousExercise(exerciseId,programId).sets[0].reps,12,'prior normal exposure remains baseline');
 
+
+ // The active guidance, added sets and clearing an override must not restart normal progression.
+ const deloadExercise=w.eval('state.activeWorkout.exercises[0]');
+ const prior=w.previousExercise(exerciseId,programId,deloadExercise.config);
+ const first=w.firstWorkingSetIndex(deloadExercise);
+ const live=w.liveSetTarget(deloadExercise,first,prior);
+ assert.equal(live.weight,working[0].weight,'live target must match initialized deload load');
+ assert.equal(live.reps,working[0].reps,'live target must match initialized deload reps');
+ assert.match(w.document.getElementById('workoutArea').textContent,/Fewer working sets/);
+ assert.equal(w.workoutExerciseRecommendation(deloadExercise.config,prior,exerciseId).status,'deload');
+ w.addWorkoutSet(0,'working');
+ const added=w.eval('state.activeWorkout.exercises[0].sets.filter(s=>s.type==="working").at(-1)');
+ assert.equal(added.weight,working[0].weight,'added deload working set must not increase load');
+ assert.equal(added.reps,working[0].reps);
+ w.clearTargetOverride(0);
+ assert(w.eval('state.activeWorkout.exercises[0].sets.filter(s=>s.type==="working").every(s=>s.weight===100)'));
+ const routineBefore=JSON.stringify(read().routines.find(r=>r.id===routineId));
+ const replacement=w.allExercises().find(e=>e.id!==exerciseId);
+ w.swapWorkoutExercise(0,replacement.id,true);
+ assert.equal(JSON.stringify(read().routines.find(r=>r.id===routineId)),routineBefore,'permanent deload substitution must not overwrite normal prescription');
+ assert.equal(read().activeWorkout.exercises[0].exerciseId,exerciseId);
+ console.log('V095_DELOAD_GUIDANCE_PASS: consistent target, added set, override reset and routine isolation');
+
 // Persist intentional deload performance without corrupting future strength comparisons.
 w.eval('state.activeWorkout.exercises[0].sets.filter(s=>s.type==="working").forEach(s=>{s.done=true;s.weight=80;s.reps=8;s.rir=4});saveActiveWorkout()');
 w.finalizeWorkout(false);
