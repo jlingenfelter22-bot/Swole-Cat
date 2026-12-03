@@ -10,6 +10,7 @@ let swoleCatCloudBackupProvider=null;
 let swoleCatAutoBackupTimer=null;
 let swoleCatAutoBackupInFlight=null;
 let swoleCatCloudRestoreCandidate=null;
+let swoleCatBackupIdentityEpoch=0,swoleCatBackupIdentityOwner=null;
 let swoleCatCloudBackupState={
   status:'idle',
   backups:[],
@@ -91,8 +92,18 @@ function cloudBackupUser(){
   const snapshot=cloudBackupIdentity()?.snapshot?.();
   return snapshot?.signedIn&&snapshot?.user?.id?snapshot.user:null;
 }
+function cloudBackupWorkspaceAllowed(ownerId){
+  return !!ownerId&&!(typeof syncForeignAccountBlocked==='function'&&syncForeignAccountBlocked(ownerId))&&!(typeof syncReadAccountExitPending==='function'&&syncReadAccountExitPending())&&!(typeof swoleCatSyncAccountExitInProgress!=='undefined'&&swoleCatSyncAccountExitInProgress);
+}
+function cloudBackupAssertOwner(ownerId,epoch){
+  if(cloudBackupUser()?.id!==ownerId||epoch!==swoleCatBackupIdentityEpoch||!cloudBackupWorkspaceAllowed(ownerId))throw new Error('Cloud backup blocked: account or local workspace changed. No further backup or restore actions were applied.');
+}
+function cloudBackupOwnedRows(rows,ownerId){
+  return (Array.isArray(rows)?rows:[]).map(cloudBackupPublicMetadata).filter(row=>row?.id&&row.ownerId===ownerId&&row.objectPath.startsWith(ownerId+'/'));
+}
 function cloudBackupCanUse(){
-  return !!(swoleCatCloudBackupProvider&&cloudBackupIdentity()?.canUseCloud?.()&&cloudBackupUser()?.id);
+  const ownerId=cloudBackupUser()?.id;
+  return !!(swoleCatCloudBackupProvider&&cloudBackupIdentity()?.canUseCloud?.()&&cloudBackupWorkspaceAllowed(ownerId));
 }
 function cloudBackupPublicMetadata(row){
   if(!row||typeof row!=='object')return null;
@@ -144,10 +155,13 @@ async function cloudListBackups(){
   if(!user||!swoleCatCloudBackupProvider){
     return setCloudBackupState({status:'idle',backups:[],lastError:''}).backups;
   }
+  const epoch=swoleCatBackupIdentityEpoch;
+  cloudBackupAssertOwner(user.id,epoch);
   setCloudBackupState({status:'loading',lastError:''});
   try{
     const rows=await swoleCatCloudBackupProvider.listBackups({ownerId:user.id});
-    const backups=(Array.isArray(rows)?rows:[]).map(cloudBackupPublicMetadata).filter(row=>row?.id&&row.objectPath);
+    cloudBackupAssertOwner(user.id,epoch);
+    const backups=cloudBackupOwnedRows(rows,user.id);
     backups.sort((a,b)=>String(b.createdAt||b.exportedAt).localeCompare(String(a.createdAt||a.exportedAt)));
     setCloudBackupState({status:'ready',backups,lastError:''});
     return backups;
@@ -156,16 +170,19 @@ async function cloudListBackups(){
     throw error;
   }
 }
-async function cloudPruneBackups(ownerId,rows){
+async function cloudPruneBackups(ownerId,rows,epoch=swoleCatBackupIdentityEpoch){
   const extras=(Array.isArray(rows)?rows:[]).slice(SWOLE_CAT_CLOUD_BACKUP_RETENTION);
   const failures=[];
   for(const row of extras){
+    cloudBackupAssertOwner(ownerId,epoch);
+    if(row.ownerId!==ownerId||!row.objectPath.startsWith(ownerId+'/'))continue;
     try{
       await swoleCatCloudBackupProvider.deleteBackup({
         ownerId,
         backupId:row.id,
         objectPath:row.objectPath
       });
+      cloudBackupAssertOwner(ownerId,epoch);
     }catch(error){
       failures.push(error?.message||String(error));
     }
@@ -175,7 +192,10 @@ async function cloudPruneBackups(ownerId,rows){
 async function cloudBackUpNow(){
   if(storageWriteBlocked)throw new Error('Cloud backup is paused because local storage is in write-protection mode.');
   const user=cloudBackupUser();
-  if(!user||!cloudBackupCanUse())throw new Error('Sign in to your Swole Cat cloud account before backing up.');
+  if(!user||!swoleCatCloudBackupProvider)throw new Error('Sign in to your Swole Cat cloud account before backing up.');
+  const epoch=swoleCatBackupIdentityEpoch;
+  cloudBackupAssertOwner(user.id,epoch);
+  if(!cloudBackupCanUse())throw new Error('Cloud backup is unavailable.');
   setCloudBackupState({status:'backing_up',lastError:''});
   try{
     const exportedAt=new Date().toISOString();
@@ -184,6 +204,7 @@ async function cloudBackUpNow(){
     const sizeBytes=cloudBackupByteLength(json);
     if(sizeBytes>SWOLE_CAT_CLOUD_BACKUP_MAX_BYTES)throw new Error('This backup is larger than the current 5 MB cloud-backup limit.');
     const sha256=await cloudBackupSha256Hex(json);
+    cloudBackupAssertOwner(user.id,epoch);
     const objectPath=cloudBackupObjectPath(user.id,exportedAt);
     const metadata={
       owner_id:user.id,
@@ -198,19 +219,22 @@ async function cloudBackUpNow(){
       source_device:cloudBackupDeviceId()
     };
     await swoleCatCloudBackupProvider.uploadBackup({ownerId:user.id,objectPath,json,metadata});
+    cloudBackupAssertOwner(user.id,epoch);
     state.meta=isPlainObject(state.meta)?state.meta:{};
     state.meta.lastBackupAt=exportedAt;
     const localTimestampSaved=save();
     const localWarning=localTimestampSaved?'':'Cloud backup saved, but the local backup timestamp could not be recorded.';
     const rows=await swoleCatCloudBackupProvider.listBackups({ownerId:user.id});
-    const normalized=rows.map(cloudBackupPublicMetadata).filter(Boolean)
+    cloudBackupAssertOwner(user.id,epoch);
+    const normalized=cloudBackupOwnedRows(rows,user.id)
       .sort((a,b)=>String(b.createdAt||b.exportedAt).localeCompare(String(a.createdAt||a.exportedAt)));
-    const pruneFailures=await cloudPruneBackups(user.id,normalized);
+    const pruneFailures=await cloudPruneBackups(user.id,normalized,epoch);
+    cloudBackupAssertOwner(user.id,epoch);
     const finalRows=pruneFailures.length
       ?normalized
-      :(await swoleCatCloudBackupProvider.listBackups({ownerId:user.id}))
-        .map(cloudBackupPublicMetadata).filter(Boolean)
+      :cloudBackupOwnedRows(await swoleCatCloudBackupProvider.listBackups({ownerId:user.id}),user.id)
         .sort((a,b)=>String(b.createdAt||b.exportedAt).localeCompare(String(a.createdAt||a.exportedAt)));
+    cloudBackupAssertOwner(user.id,epoch);
     const warning=[localWarning,pruneFailures.length?'An older cloud snapshot could not be pruned yet.':''].filter(Boolean).join(' ');
     setCloudBackupState({
       status:'ready',
@@ -237,10 +261,14 @@ function cloudBackupSummary(stateValue){
 }
 async function cloudPrepareRestore(backupId){
   const user=cloudBackupUser();
-  if(!user||!cloudBackupCanUse())throw new Error('Sign in before restoring a cloud backup.');
-  const row=cloudBackupSnapshot().backups.find(item=>item.id===String(backupId||''))
+  swoleCatCloudRestoreCandidate=null;
+  if(!user||!cloudBackupCanUse())throw new Error('Sign in to the matching local workspace before restoring a cloud backup.');
+  const epoch=swoleCatBackupIdentityEpoch;
+  cloudBackupAssertOwner(user.id,epoch);
+  const row=cloudBackupSnapshot().backups.find(item=>item.id===String(backupId||'')&&item.ownerId===user.id)
     ||(await cloudListBackups()).find(item=>item.id===String(backupId||''));
-  if(!row)throw new Error('That cloud backup is no longer available.');
+  cloudBackupAssertOwner(user.id,epoch);
+  if(!row||row.ownerId!==user.id||!row.objectPath.startsWith(user.id+'/'))throw new Error('That cloud backup is no longer available.');
   setCloudBackupState({status:'downloading',lastError:''});
   try{
     const json=await swoleCatCloudBackupProvider.downloadBackup({
@@ -252,8 +280,9 @@ async function cloudPrepareRestore(backupId){
     if(row.sizeBytes&&sizeBytes!==row.sizeBytes)throw new Error('Cloud backup size verification failed.');
     const sha256=await cloudBackupSha256Hex(json);
     if(!row.sha256||sha256!==row.sha256)throw new Error('Cloud backup integrity check failed.');
+    cloudBackupAssertOwner(user.id,epoch);
     const parsedState=parseBackupText(json);
-    swoleCatCloudRestoreCandidate={metadata:row,state:parsedState,summary:cloudBackupSummary(parsedState)};
+    swoleCatCloudRestoreCandidate={metadata:row,ownerId:user.id,epoch,state:parsedState,summary:cloudBackupSummary(parsedState)};
     setCloudBackupState({status:'ready',lastError:''});
     return {
       metadata:{...row},
@@ -267,6 +296,7 @@ async function cloudPrepareRestore(backupId){
 }
 function cloudApplyPreparedRestore(){
   if(!swoleCatCloudRestoreCandidate?.state)throw new Error('No verified cloud backup is ready to restore.');
+  cloudBackupAssertOwner(swoleCatCloudRestoreCandidate.ownerId,swoleCatCloudRestoreCandidate.epoch);
   if(!createPreImportSnapshot())throw new Error('Restore canceled because Swole Cat could not create the required local safety snapshot.');
   const oldState=state,oldBlocked=storageWriteBlocked;
   try{
@@ -395,10 +425,11 @@ const swoleCatCloudBackupService=SwoleCatRuntime.registerService('cloudBackup',{
 
 SwoleCatRuntime.events.addEventListener('identity:changed',event=>{
   const detail=event?.detail;
-  if(!detail?.signedIn){
+  const owner=detail?.signedIn?detail.user?.id||null:null;
+  if(owner!==swoleCatBackupIdentityOwner){
+    swoleCatBackupIdentityOwner=owner;swoleCatBackupIdentityEpoch++;
     swoleCatCloudRestoreCandidate=null;
-    setCloudBackupState({status:'idle',backups:[],lastError:''});
-    return;
+    setCloudBackupState({status:'idle',backups:[],lastError:'',lastSuccessfulBackupAt:null});
   }
 });
 
