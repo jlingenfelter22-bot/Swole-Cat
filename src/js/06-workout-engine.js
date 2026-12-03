@@ -207,7 +207,7 @@ function recentExerciseSessions(exerciseId,n=4){
 }
 function coachSignal(exerciseId,config){
  if(normalizeTrainingMode(config.routineMode)==='track')return null;
- const hist=recentExerciseSessions(exerciseId,4);
+ const hist=exerciseHistory(exerciseId).filter(row=>row.programPhase!=='deload'&&row.loadType==='external'&&row.measurementType==='reps'&&row.sets.some(s=>Number(s.weight)>0&&Number(s.reps)>0)).slice(-4);
  if(exerciseLoadType(exerciseId,config)!=='external'||exerciseMeasurementType(exerciseId,config)!=='reps')return null;
  if(hist.length<2)return {level:'info',title:'Building baseline',text:`Keep logging this movement. The coach waits for repeated sessions before calling anything a stall.`,stalled:false,canReset:false};
  const scores=hist.map(h=>({
@@ -222,7 +222,7 @@ function coachSignal(exerciseId,config){
  const recentGain=(latest.e1-prev.e1)/Math.max(1,prev.e1);
  const highEffort=[...scores].reverse().find(x=>x.avgRIR!=null)?.avgRIR;
  const sameLoadish=Math.abs(latest.weight-first.weight)<=Math.max(.5,Number(config.increment||5));
- const enoughForStall=hist.length>=3;
+ const enoughForStall=hist.length>=3&&Date.parse(hist.at(-1).date)-Date.parse(hist[0].date)>=10*86400000;
  const stalled=enoughForStall && sameLoadish && gain<0.012 && latest.reps<=Math.max(...scores.slice(0,-1).map(x=>x.reps))+1;
  const regressing=enoughForStall && recentGain<-0.04 && gain<-0.02;
  const highEffortKnown=highEffort!=null && highEffort<=1;
@@ -618,16 +618,16 @@ function loadAwarePR(prior,set,exerciseId,config=null){
 }
 function detectPR(exerciseId,set){
  if(!isProgressionSet(set))return '';
+ const current=state.activeWorkout?.exercises.find(e=>e.exerciseId===exerciseId&&e.sets.includes(set))||state.activeWorkout?.exercises.find(e=>e.exerciseId===exerciseId);
  const prior=[];
  state.sessions.forEach(s=>(s.exercises||[]).forEach(e=>{
-   if(e.exerciseId===exerciseId)progressionSets(e).forEach(x=>prior.push(x));
+   if(e.exerciseId===exerciseId)comparableProgressionSets(e,exerciseId,current?.config).forEach(x=>prior.push(x));
  }));
  if(state.activeWorkout){
    state.activeWorkout.exercises.forEach(e=>{
-     if(e.exerciseId===exerciseId)progressionSets(e).forEach(x=>{if(x!==set)prior.push(x)});
+     if(e.exerciseId===exerciseId)comparableProgressionSets(e,exerciseId,current?.config).forEach(x=>{if(x!==set)prior.push(x)});
    });
  }
- const current=state.activeWorkout?.exercises.find(e=>e.exerciseId===exerciseId);
  return loadAwarePR(prior,set,exerciseId,current?.config);
 }
 function plateLoadText(weight,ex){
