@@ -195,7 +195,7 @@ function derivedSessionData(){
  const catalog=state.customExercises;
  if(derivedSessionCache&&derivedSessionCacheSource===source&&derivedSessionCacheLength===source.length&&derivedSessionCatalogSource===catalog&&derivedSessionCatalogLength===catalog.length)return derivedSessionCache;
  const sessionsDesc=source.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)));
- const sessionsByDate=new Map(),historyByExercise=new Map(),previousByExercise=new Map(),loggedExerciseIds=new Set(),sessionsByProgram=new Map(),sessionsByRoutine=new Map(),entriesByExercise=new Map();
+ const sessionsByDate=new Map(),historyByExercise=new Map(),previousByExercise=new Map(),loggedExerciseIds=new Set(),sessionsByProgram=new Map(),sessionsByRoutine=new Map(),entriesByExercise=new Map(),workingEntries=new Set();
  sessionsDesc.forEach(session=>{
    const dateKey=localDateKey(session.date);
    if(dateKey){
@@ -219,12 +219,16 @@ function derivedSessionData(){
      if(all.length)loggedExerciseIds.add(e.exerciseId);
      if(session.programPhase!=='deload'&&working.length&&!previousByExercise.has(e.exerciseId))previousByExercise.set(e.exerciseId,{date:session.date,...e});
      if(!working.length)return;
+     workingEntries.add(e);
      if(!historyByExercise.has(e.exerciseId))historyByExercise.set(e.exerciseId,[]);
      historyByExercise.get(e.exerciseId).push({date:session.date,routineName:session.routineName,programId:session.programId||null,programPhase:session.programPhase||'normal',loadType:exerciseLoadType(e.exerciseId,e.config),measurementType:loggedExerciseMeasurement(e),sets:working,allSets:all,notes:e.notes||''});
    });
  });
  historyByExercise.forEach(rows=>rows.sort((a,b)=>String(a.date).localeCompare(String(b.date))));
- derivedSessionCache={sessionsDesc,sessionsByDate,sessionsByProgram,sessionsByRoutine,historyByExercise,previousByExercise,loggedExerciseIds,entriesByExercise};
+ // Preserve the original first-logged ordering used by dashboard insights.
+ const workingIds=new Set();
+ for(const session of source)for(const exercise of session.exercises||[])if(workingEntries.has(exercise))workingIds.add(exercise.exerciseId);
+ derivedSessionCache={sessionsDesc,sessionsByDate,sessionsByProgram,sessionsByRoutine,historyByExercise,previousByExercise,loggedExerciseIds,entriesByExercise,workingExerciseIds:[...workingIds]};
  derivedSessionCacheSource=source;
  derivedSessionCacheLength=source.length;
  derivedSessionCatalogSource=catalog;derivedSessionCatalogLength=catalog.length;
