@@ -137,4 +137,71 @@ w.openExerciseProgress('lib_32');
 assert.match(w.document.getElementById('modalBody')?.textContent||'',/Least assistance/);
 assert.doesNotMatch(w.document.getElementById('modalBody')?.textContent||'',/Estimated strength/);
 console.log('PASS: assistance decreases; bodyweight reps only; weighted loads increase; PRs, history, UI, sharing, and progression are load-aware');
+
+ // Stabilization: recommendation evidence must match current measurement and load semantics.
+ const plain={...config,programGuided:false};
+ const mixed={sets:[pr(100,9),pr(80,9),pr(60,9)]};
+ const totalRec=w.buildRecommendation({...plain,mode:'total'},mixed,'lib_116');
+ assert.deepEqual(Array.from(totalRec.weights),[100,80,60],'total-rep progression must preserve mixed set loads');
+ assert.deepEqual(Array.from(totalRec.targetReps),[10,9,9]);
+ assert.equal(w.buildRecommendation({...plain,mode:'total'},prev(100,12),'lib_116').status,'hold');
+ assert.equal(w.buildRecommendation(plain,prev(20,12),'lib_116').status,'hold','standalone guided mode also protects oversized load increments');
+ assert.equal(w.buildRecommendation({...plain,routineMode:'strength'},prev(20,8),'lib_116').status,'hold');
+ assert.equal(w.buildRecommendation({...plain,routineMode:'strength'},mixed,'lib_116').status,'load');
+ assert.deepEqual(Array.from(w.buildRecommendation({...plain,routineMode:'strength'},mixed,'lib_116').weights),[105,85,65]);
+ assert.equal(w.buildRecommendation({...plain,routineMode:'strength',mode:'manual',adaptiveProgression:true},prev(100,12),'lib_116').status,'manual');
+ const changedMode={exerciseId:'lib_32',config:{loadType:'external',measurementType:'reps'},sets:prev(100,12).sets};
+ assert.equal(w.buildRecommendation(plain,changedMode,'lib_32').status,'baseline','old external resistance must not be interpreted as assistance');
+ const oldHold={exerciseId:'lib_307',config:{measurementType:'duration'},sets:[{...pr(0,0),durationSeconds:40}]};
+ assert.equal(w.buildRecommendation({...plain,measurementType:'reps'},oldHold,'lib_307').status,'baseline');
+ const carryConfig={...plain,measurementType:'distance',minDistanceMeters:10,maxDistanceMeters:30};
+ const mixedCarry={exerciseId:'lib_258',sets:[40,30,20].map(weight=>({...pr(weight,0),distanceMeters:40}))};
+ const carryRec=w.buildRecommendation(carryConfig,mixedCarry,'lib_258');
+ assert.equal(carryRec.status,'hold','mixed carry loads cannot justify uniform load increase');
+ assert.deepEqual(Array.from(carryRec.weights),[40,30,20]);
+ assert.equal(w.coachSignal('lib_258',carryConfig),null,'distance exercises should not receive rep-based estimated-strength plateau advice');
+ console.log('V095_PROGRESSION_PASS: comparable history, mixed loads, manual override, bounded increments and metric safeguards');
+
+
+ // Local unit conversion must preserve dimensionless reps and physical distance/time.
+ w.eval(`state.profile.unit='lb';
+ state.settings.defaultIncrement=0;
+ state.routines[0].exercises[0].increment=5;
+ state.sessions=[{id:'unit-fixture',date:new Date().toISOString(),routineName:'Units',exercises:[
+ {exerciseId:'lib_258',config:{increment:5},sets:[{weight:100,reps:0,distanceMeters:12.192,durationSeconds:0,done:true,type:'working'}]},
+ {exerciseId:'lib_307',config:{increment:0},sets:[{weight:0,reps:0,durationSeconds:35,distanceMeters:0,done:true,type:'working'}]}
+ ]}];
+ state.activeWorkout=null;state.bodyweight=[{id:'unit-bodyweight',value:150,date:new Date().toISOString()}];save()`);
+ assert.equal(w.exerciseDefaultRoutineConfig('lib_116').increment,0,'explicit zero is not a missing default');
+ w.convertStoredUnits('lb','kg');w.eval("state.profile.unit='kg';save()");
+ let converted=read();
+ assert.equal(converted.sessions[0].exercises[0].sets[0].weight,45.36);
+ assert.equal(converted.sessions[0].exercises[0].config.increment,2.27);
+ assert.equal(converted.sessions[0].exercises[0].sets[0].distanceMeters,12.192);
+ assert.equal(converted.sessions[0].exercises[1].sets[0].durationSeconds,35);
+ assert.equal(converted.settings.defaultIncrement,0);
+ w.convertStoredUnits('kg','lb');w.eval("state.profile.unit='lb';save()");
+ converted=read();
+ assert(Math.abs(converted.sessions[0].exercises[0].sets[0].weight-100)<=.02,'roundtrip load remains within rounding tolerance');
+ assert.equal(converted.sessions[0].exercises[0].sets[0].distanceMeters,12.192);
+ assert.equal(converted.sessions[0].exercises[1].sets[0].durationSeconds,35);
+ console.log('V095_LOCAL_UNIT_PASS: unit roundtrip, historical increment, metric invariance and zero increment');
+
+
+ // Rebuilding historical records must not compare resistance against assistance.
+ const historyFixture=[
+ {id:'incompatible-load',date:new Date(Date.now()-3*86400000).toISOString(),exercises:[{exerciseId:'lib_32',config:{loadType:'external'},sets:[pr(200,12)]}]},
+ {id:'assist-baseline',date:new Date(Date.now()-2*86400000).toISOString(),exercises:[{exerciseId:'lib_32',config:{loadType:'assistance'},sets:[pr(65,10)]}]},
+ {id:'assist-improved',date:new Date(Date.now()-86400000).toISOString(),exercises:[{exerciseId:'lib_32',config:{loadType:'assistance'},sets:[pr(60,10)]}]}
+ ];
+ w.eval('state.sessions='+JSON.stringify(historyFixture)+';rebuildAllPRs();save()');
+ let historyState=read();
+ assert.equal(historyState.sessions[1].exercises[0].sets[0].pr,'','first assistance exposure is a baseline, not a PR against resistance');
+ assert.match(historyState.sessions[2].exercises[0].sets[0].pr,/Less assistance PR/);
+ assert.equal(w.exerciseMetrics('lib_32').sets.length,2,'analytics should not combine resistance and assistance');
+ const clustered=Array.from({length:3},(_,i)=>({id:'cluster-'+i,date:new Date(Date.now()-(3-i)*86400000).toISOString(),exercises:[{exerciseId:'lib_116',sets:[{...pr(100,10),rir:0}]}]}));
+ w.eval('state.sessions='+JSON.stringify(clustered)+';save()');
+ assert.equal(w.coachSignal('lib_116',config).stalled,false,'three clustered workouts do not establish a multi-week stall');
+ console.log('V095_PR_HISTORY_PASS: separate historical semantics and time-aware live plateau signals');
+
 dom.window.close();

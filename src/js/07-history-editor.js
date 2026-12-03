@@ -51,11 +51,14 @@ function openHistoryOptions(){
 // are appended near the scroll edge instead of parsing years of logs at once.
 const HISTORY_RENDER_BATCH_SIZE=24;
 let historyRenderSnapshot=[],historyRenderedCount=0,historyScrollBound=false,historyScrollFrame=0;
+let historyRenderedHost=null,historyRenderedMarkup='';
 function historyRenderNextBatch(){
  const el=document.getElementById('historyList'),sessions=historyRenderSnapshot;
  if(!el||historyRenderedCount>=sessions.length)return false;
  const from=historyRenderedCount,to=Math.min(sessions.length,from+HISTORY_RENDER_BATCH_SIZE);
- el.insertAdjacentHTML('beforeend',sessions.slice(from,to).map((s,i)=>historySessionCardHtml(s,from+i,sessions.length)).join(''));
+ const markup=sessions.slice(from,to).map((s,i)=>historySessionCardHtml(s,from+i,sessions.length)).join('');
+ el.insertAdjacentHTML('beforeend',markup);
+ if(historyRenderedHost===el)historyRenderedMarkup+=markup;
  historyRenderedCount=to;
  return true;
 }
@@ -74,8 +77,11 @@ function renderHistory(){
  // Keep already-loaded older entries when an edit/delete refreshes the page.
  const desired=Math.min(sessions.length,Math.max(HISTORY_RENDER_BATCH_SIZE,historyRenderedCount));
  historyRenderSnapshot=sessions;historyRenderedCount=desired;
- if(!sessions.length){el.innerHTML='<div class="empty"><div class="empty-illustration"><span class="empty-glyph empty-glyph-history" aria-hidden="true"></span></div><strong>No workout history yet</strong>Finish your first session and it will be saved here.</div>';return;}
- el.innerHTML=sessions.slice(0,desired).map((s,i)=>historySessionCardHtml(s,i,sessions.length)).join('');
+ const markup=sessions.length?sessions.slice(0,desired).map((s,i)=>historySessionCardHtml(s,i,sessions.length)).join(''):'<div class="empty"><div class="empty-illustration"><span class="empty-glyph empty-glyph-history" aria-hidden="true"></span></div><strong>No workout history yet</strong>Finish your first session and it will be saved here.</div>';
+ if(historyRenderedHost!==el||historyRenderedMarkup!==markup||el.childElementCount!==Math.max(1,desired)){
+   el.innerHTML=markup;historyRenderedHost=el;historyRenderedMarkup=markup;
+ }
+ if(!sessions.length)return;
  if(!historyScrollBound){
   window.addEventListener('scroll',historyScrollMaybeAppend,{passive:true});
   window.addEventListener('resize',historyScrollMaybeAppend,{passive:true});
@@ -128,7 +134,8 @@ function rebuildAllPRs(){
  state.sessions.forEach(s=>(s.exercises||[]).forEach(e=>(e.sets||[]).forEach(set=>set.pr='')));
  const chronological=state.sessions.slice().sort((a,b)=>new Date(a.date)-new Date(b.date));
  chronological.forEach(session=>(session.exercises||[]).forEach(e=>{
-   const prior=priorByExercise[e.exerciseId]||(priorByExercise[e.exerciseId]=[]);
+   const key=JSON.stringify([e.exerciseId,exerciseLoadType(e.exerciseId,e.config),loggedExerciseMeasurement(e)]);
+   const prior=priorByExercise[key]||(priorByExercise[key]=[]);
    (e.sets||[]).forEach(set=>{
      if(!set.done||!isProgressionSet(set)||exerciseMetricValue(set,loggedExerciseMeasurement(e))<=0)return;
      const cfg={...e.config,measurementType:loggedExerciseMeasurement(e)};
@@ -137,6 +144,8 @@ function rebuildAllPRs(){
        durationSeconds:Number(set.durationSeconds)||0,distanceMeters:Number(set.distanceMeters)||0});
    });
  }));
+ // A rebuild can change PR labels without changing the history array identity.
+ analyticsRecordsCache=null;
 }
 function editCompletedWorkout(id){
  const s=state.sessions.find(x=>x.id===id);if(!s)return;

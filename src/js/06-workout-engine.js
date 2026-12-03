@@ -55,7 +55,7 @@ function exerciseDefaultRoutineConfig(exerciseId,settings=state.settings,goal='g
  return {exerciseId,sets:Math.max(1,Number(settings?.defaultSets)||3),minReps:repRange[0],maxReps:Math.max(repRange[0],repRange[1]),
    minDurationSeconds:20,maxDurationSeconds:45,minDistanceMeters:state.profile.unit==='kg'?10:distanceToMeters(30),
    maxDistanceMeters:state.profile.unit==='kg'?30:distanceToMeters(100),
-   measurementType:'auto',loadType:'auto',increment:Math.max(0,Number(settings?.defaultIncrement)||5),mode:'double',
+   measurementType:'auto',loadType:'auto',increment:Math.max(0,finiteNumber(settings?.defaultIncrement??5,5)),mode:'double',
    restSeconds:profile.measurement==='duration'?75:profile.measurement==='distance'?90:120};
 }
 function exerciseMetricValue(set,measurement){
@@ -118,22 +118,30 @@ function exerciseLoadExplanation(type){
   type==='bodyweight'?'Track repetitions and effort. No external weight is needed; use the weighted exercise variation if you add resistance.':
   'Build repetitions and increase resistance when the programmed sets meet the progression criteria.';
 }
+function comparableProgressionSets(prev,exerciseId,config){
+ if(!prev)return [];
+ const measure=exerciseMeasurementType(exerciseId,config),load=exerciseLoadType(exerciseId,config);
+ if(prev.exerciseId&&(loggedExerciseMeasurement(prev)!==measure||exerciseLoadType(prev.exerciseId,prev.config)!==load))return [];
+ return progressionSets(prev).filter(s=>exerciseMetricValue(s,measure)>0&&(load==='bodyweight'||Number(s.weight)>=0));
+}
 function progressionLoadSets(prev,type){
  return progressionSets(prev).filter(s=>type==='bodyweight'||Number(s.weight)>=0);
 }
 
 function previousExercise(exerciseId,programId=state.activeWorkout?.programId||null,config=null){
  // Deload performances are genuine history, but not evidence of normal training capacity.
- const candidates=(state.sessions||[]).filter(s=>s.programPhase!=='deload')
-  .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+ const candidates=derivedSessionData().entriesByExercise.get(exerciseId)||[];
  const type=exerciseLoadType(exerciseId,config);
  const measure=exerciseMeasurementType(exerciseId,config);
- const eligible=s=>((s.exercises||[]).find(e=>e.exerciseId===exerciseId&&!e.skipped&&progressionSets(e).some(set=>
-    (measure==='reps'||exerciseMetricValue(set,measure)>0)&&(type!=='external'||measure!=='reps'||Number(set.weight)>0))));
- const selected=(programId?candidates.filter(s=>s.programId===programId):candidates).find(eligible)
-    ||candidates.find(eligible);
- const exercise=selected&&eligible(selected);
- return exercise?{...exercise,date:selected.date}:null;
+ const eligible=({session,exercise:e})=>session.programPhase!=='deload'&&!e.skipped&&comparableProgressionSets(e,exerciseId,config).some(set=>
+    (type!=='external'||measure!=='reps'||Number(set.weight)>0));
+ let fallback=null;
+ for(const entry of candidates){
+   if(!eligible(entry))continue;
+   if(!programId||entry.session.programId===programId)return {...entry.exercise,date:entry.session.date};
+   if(!fallback)fallback=entry;
+ }
+ return fallback?{...fallback.exercise,date:fallback.session.date}:null;
 }
 function setType(set){return ['working','warmup','drop','failure'].includes(set?.type)?set.type:'working'}
 function isProgressionSet(set){return setType(set)==='working'}
@@ -201,8 +209,8 @@ function recentExerciseSessions(exerciseId,n=4){
 }
 function coachSignal(exerciseId,config){
  if(normalizeTrainingMode(config.routineMode)==='track')return null;
- const hist=recentExerciseSessions(exerciseId,4);
- if(exerciseLoadType(exerciseId,config)!=='external')return null;
+ const hist=exerciseHistory(exerciseId).filter(row=>row.programPhase!=='deload'&&row.loadType==='external'&&row.measurementType==='reps'&&row.sets.some(s=>Number(s.weight)>0&&Number(s.reps)>0)).slice(-4);
+ if(exerciseLoadType(exerciseId,config)!=='external'||exerciseMeasurementType(exerciseId,config)!=='reps')return null;
  if(hist.length<2)return {level:'info',title:'Building baseline',text:`Keep logging this movement. The coach waits for repeated sessions before calling anything a stall.`,stalled:false,canReset:false};
  const scores=hist.map(h=>({
    e1:Math.max(...h.sets.map(s=>estimated1RM(s.weight,s.reps))),
@@ -216,7 +224,7 @@ function coachSignal(exerciseId,config){
  const recentGain=(latest.e1-prev.e1)/Math.max(1,prev.e1);
  const highEffort=[...scores].reverse().find(x=>x.avgRIR!=null)?.avgRIR;
  const sameLoadish=Math.abs(latest.weight-first.weight)<=Math.max(.5,Number(config.increment||5));
- const enoughForStall=hist.length>=3;
+ const enoughForStall=hist.length>=3&&Date.parse(hist.at(-1).date)-Date.parse(hist[0].date)>=10*86400000;
  const stalled=enoughForStall && sameLoadish && gain<0.012 && latest.reps<=Math.max(...scores.slice(0,-1).map(x=>x.reps))+1;
  const regressing=enoughForStall && recentGain<-0.04 && gain<-0.02;
  const highEffortKnown=highEffort!=null && highEffort<=1;
@@ -285,7 +293,7 @@ function saveTargetOverride(ei){
 }
 function clearTargetOverride(ei){
  const e=state.activeWorkout.exercises[ei];e.targetOverride=null;
- const prev=previousExercise(e.exerciseId,state.activeWorkout?.programId||null,e.config),rec=buildRecommendation(e.config,prev,e.exerciseId);
+ const prev=previousExercise(e.exerciseId,state.activeWorkout?.programId||null,e.config),rec=workoutExerciseRecommendation(e.config,prev,e.exerciseId);
  let wi=0;e.sets.forEach(s=>{if(!isProgressionSet(s))return;if(!s.done){
    s.weight=rec.weights?.[wi]??rec.weight??0;
    if(exerciseMeasurementType(e.exerciseId,e.config)==='reps')s.reps=rec.targetReps?.[wi]??e.config.minReps;
@@ -309,7 +317,7 @@ function buildMetricRecommendation(config,prev,exerciseId,measurement){
  const profile=exerciseMovementProfile(exerciseId,config,config.trainingGoal||'general');
  const count=Math.max(1,Math.trunc(Number(config.sets)||3));
  const key=measurement==='duration'?'durationSeconds':'distanceMeters';
- const done=progressionSets(prev).filter(set=>exerciseMetricValue(set,measurement)>0);
+ const done=comparableProgressionSets(prev,exerciseId,config);
  const prior=done.slice(0,count);
  const values=prior.map(set=>exerciseMetricValue(set,measurement));
  const previousWeights=prior.map(set=>Math.max(0,Number(set.weight)||0));
@@ -334,7 +342,7 @@ function buildMetricRecommendation(config,prev,exerciseId,measurement){
  const allAtMax=prior.length>=count&&prior.every(set=>exerciseMetricValue(set,measurement)>=max);
  const minMet=prior.length>=count&&prior.every(set=>exerciseMetricValue(set,measurement)>=min);
  const ready=allAtMax||(mode==='strength'&&minMet&&loadType==='external');
- if(ready&&loadType==='external'&&weight>0){
+ if(ready&&loadType==='external'&&weight>0&&previousWeights.every(value=>value===weight)){
   const increment=Math.max(0,Number(config.increment)||0);
   if(increment>0&&increment/weight<=.1){
    return {status:'load',weight:roundLoad(weight+increment),weights:Array(count).fill(roundLoad(weight+increment)),targetValues:Array(count).fill(min),
@@ -361,12 +369,12 @@ function buildRecommendation(config,prev,exerciseId=null){
  const measurement=exerciseMeasurementType(exerciseId,config);
  if(measurement!=='reps')return buildMetricRecommendation(config,prev,exerciseId,measurement);
  const loadType=exerciseLoadType(exerciseId,config);
- const done=progressionLoadSets(prev,loadType);
+ const done=comparableProgressionSets(prev,exerciseId,config);
  const goal=config.trainingGoal||'general';
  const routineMode=normalizeTrainingMode(config.routineMode);
  const avgRIR=averageLoggedRIR(done);
- if(loadType==='external'&&routineMode!=='track'&&typeof coachAdaptiveRecommendation==='function'){
-   const adaptive=coachAdaptiveRecommendation(config,prev,exerciseId);
+ if(loadType==='external'&&routineMode!=='track'&&config.mode!=='manual'&&typeof coachAdaptiveRecommendation==='function'){
+   const adaptive=coachAdaptiveRecommendation(config,done.length?{...prev,sets:done}:null,exerciseId);
    if(adaptive)return adaptive;
  }
  if(!done.length){
@@ -377,7 +385,7 @@ function buildRecommendation(config,prev,exerciseId=null){
  }
  const weights=done.map(s=>loadType==='bodyweight'?0:Math.max(0,finiteNumber(s.weight,0)));
  const reps=done.map(s=>Math.max(0,finiteNumber(s.reps,0)));
- const sameWeight=weights.every(w=>w===weights[0]);
+ const sameWeight=weights.slice(0,config.sets).every(w=>w===weights[0]);
  const baseWeight=weights[0]||0;
  const total=reps.reduce((a,b)=>a+b,0);
  if(routineMode==='track'){
@@ -413,16 +421,16 @@ function buildRecommendation(config,prev,exerciseId=null){
      detail:baseWeight===0?'You are already at zero assistance. Improve repetitions and technique or switch to an unassisted movement.':step===0?'Choose a positive assistance reduction step to progress the counterweight.':exerciseLoadExplanation(loadType)};
  }
 
- if(routineMode==='strength'){
+ if(routineMode==='strength'&&config.mode!=='manual'){
    const enoughSets=done.length>=config.sets;
    const completedMinimum=enoughSets&&done.slice(0,config.sets).every(s=>finiteNumber(s.reps,0)>=config.minReps);
    const inc=Math.max(0,finiteNumber(config.increment,0));
-   if(completedMinimum&&inc>0){
+   if(completedMinimum&&inc>0&&weights.slice(0,config.sets).every(w=>w>0&&inc/w<=.10)){
      const nextWeights=Array.from({length:config.sets},(_,i)=>roundLoad((weights[i]??baseWeight)+inc));
      return {status:'load',weight:nextWeights[0]||0,weights:nextWeights,targetReps:Array(config.sets).fill(config.minReps),headline:`Add ${inc} ${state.profile.unit} next time`,detail:`You completed at least ${config.minReps} reps across all programmed working sets. Strength Focus prioritizes a small load increase, then asks you to re-establish the bottom of the rep range.`};
    }
    const holdWeights=Array.from({length:config.sets},(_,i)=>weights[i]??baseWeight);
-   return {status:'hold',weight:baseWeight,weights:holdWeights,targetReps:Array(config.sets).fill(config.minReps),headline:`Hold the load and own ${config.minReps}+ reps`,detail:`Strength Focus is load-priority. Keep the current working weights until every programmed set reaches at least ${config.minReps} clean reps, then the configured load step becomes available.`};
+   return {status:'hold',weight:baseWeight,weights:holdWeights,targetReps:Array(config.sets).fill(config.minReps),headline:`Hold the load and own ${config.minReps}+ reps`,detail:`Strength Focus is load-priority. Reach ${config.minReps} clean reps on every programmed set and use a positive load step no greater than 10% of each working weight.`};
  }
  if(config.mode==='manual'){
    return {status:'manual',weight:baseWeight,weights:Array.from({length:config.sets},(_,i)=>weights[i]??baseWeight),targetReps:Array.from({length:config.sets},(_,i)=>reps[i]??config.minReps),
@@ -430,15 +438,17 @@ function buildRecommendation(config,prev,exerciseId=null){
  }
  if(config.mode==='total'){
    const target=distributeTarget(reps,config.minReps,config.maxReps,config.sets);
-   return {status:'reps',weight:baseWeight,weights:Array(config.sets).fill(baseWeight),targetReps:target,
-     headline:`Beat ${total} total reps at ${baseWeight} ${state.profile.unit}`,detail:`Keep the same load. A one-rep improvement anywhere counts as progress.`};
+   const targetWeights=Array.from({length:config.sets},(_,i)=>weights[i]??baseWeight);
+   const ceiling=done.length>=config.sets&&reps.slice(0,config.sets).every(r=>r>=config.maxReps);
+   return {status:ceiling?'hold':'reps',weight:baseWeight,weights:targetWeights,targetReps:target,
+     headline:ceiling?'Rep ceiling reached · hold or adjust targets':sameWeight?`Beat ${total} total reps at ${baseWeight} ${state.profile.unit}`:'Beat total reps at the previous set loads',detail:`Keep each working set's previous load. A one-rep improvement anywhere counts as progress.`};
  }
  // Double progression: add one rep to every programmed set on the next exposure, capped at the top of the rep range. Add load only after every set reaches the top of the range at one stable weight.
  const enoughSets=done.length>=config.sets;
  const allTop=enoughSets && done.slice(0,config.sets).every(s=>finiteNumber(s.reps,0)>=config.maxReps);
  if(sameWeight && allTop){
    const inc=Math.max(0,finiteNumber(config.increment,0));
-   if(config.programGuided&&(baseWeight<=0||inc<=0||inc/baseWeight>0.10)){
+   if(baseWeight<=0||inc<=0||inc/baseWeight>0.10){
      return {status:'hold',weight:baseWeight,weights:Array(config.sets).fill(baseWeight),
        targetReps:Array(config.sets).fill(config.maxReps),headline:'Repeat this load or choose a smaller increment',
        detail:baseWeight<=0?(exById(exerciseId)?.equipment==='bodyweight'?'You reached the top of the bodyweight rep range. Consider a harder variation or add external resistance manually when appropriate.':'Establish a positive external load before adding weight automatically.'):
@@ -457,11 +467,22 @@ function buildRecommendation(config,prev,exerciseId=null){
    headline,
    detail:`Last session: ${done.map(s=>`${s.weight}×${s.reps}`).join(' · ')}. Next target: ${target.map((r,i)=>`${nextWeights[i]??baseWeight}×${r}`).join(' · ')}. Each set progresses by one rep until all ${config.sets} sets reach ${config.maxReps}, then the load increases by your configured increment. RIR remains optional context and never blocks a rep-range progression step. ${goalRIRText(goal)}`};
 }
+function buildDeloadRecommendation(config,prev,exerciseId){
+ const prior=comparableProgressionSets(prev,exerciseId,config),kind=exerciseLoadType(exerciseId,config);
+ const count=Math.max(1,Math.trunc(Number(config.sets)||1));
+ const weights=Array.from({length:count},(_,i)=>kind==='bodyweight'?0:Math.max(0,Number(prior[i]?.weight??prior[0]?.weight)||0));
+ return {status:'deload',weights,weight:weights[0],targetReps:Array(count).fill(Math.max(1,Number(config.minReps)||8)),
+  targetValues:Array(count).fill(exerciseMovementProfile(exerciseId,config).min),
+  headline:'Deload · Fewer working sets',detail:'Keep the previous working load or reduce it if needed. Use controlled reps and leave effort in reserve. Normal progression resumes after the deload.'};
+}
+function workoutExerciseRecommendation(config,prev,exerciseId){
+ return state.activeWorkout?.programPhase==='deload'?buildDeloadRecommendation(config,prev,exerciseId):buildRecommendation(config,prev,exerciseId);
+}
 function roundLoad(n){return Math.round(Number(n)*4)/4}
 
 function setReference(prev,workingIndex,exerciseId=null,config=null){
  const measurement=exerciseMeasurementType(exerciseId,config);
- const done=progressionSets(prev).filter(set=>measurement==='reps'||exerciseMetricValue(set,measurement)>0);
+ const done=comparableProgressionSets(prev,exerciseId,config);
  const set=done[workingIndex]||done[done.length-1];
  if(!set)return 'No comparable prior set';
  if(measurement!=='reps')return setMeasurementText({exerciseId,config},set)+(exerciseLoadType(exerciseId,config)==='external'&&Number(set.weight)>0?' @ '+set.weight+' '+state.profile.unit:'');
@@ -474,7 +495,7 @@ function liveSetTarget(e,si,prev){
  if(measurement!=='reps'){
   const key=measurement==='duration'?'durationSeconds':'distanceMeters';
   const kind=exerciseLoadType(e.exerciseId,e.config);
-  const base=type==='working'?buildRecommendation(e.config,prev,e.exerciseId):null;
+  const base=type==='working'?workoutExerciseRecommendation(e.config,prev,e.exerciseId):null;
   const wi=workingSetOrdinal(e,si);
   return {weight:roundLoad(Number(e.targetOverride?.weight??base?.weights?.[wi]??base?.weight??current?.weight??0)),
    [key]:Math.max(0,Number(e.targetOverride?.[key]??(normalizeTrainingMode(e.config.routineMode)==='track'?current?.[key]:base?.targetValues?.[wi])??current?.[key]??exerciseMovementProfile(e.exerciseId,e.config).min)||0)};
@@ -482,8 +503,9 @@ function liveSetTarget(e,si,prev){
  if(type!=='working')return {weight:roundLoad(Number(current?.weight)||0),reps:Math.max(1,Number(current?.reps)||e.config.minReps)};
  const wi=workingSetOrdinal(e,si);
  if(e.targetOverride)return {weight:roundLoad(e.targetOverride.weight),reps:Math.max(1,Number(e.targetOverride.reps)||e.config.minReps)};
- const base=buildRecommendation(e.config,prev,e.exerciseId);
- if(normalizeTrainingMode(e.config.routineMode)==='track')return {weight:roundLoad(Number(current?.weight??base.weights?.[wi]??base.weight??0)),reps:Math.max(1,Number(current?.reps??base.targetReps?.[wi]??e.config.minReps))};
+ const base=workoutExerciseRecommendation(e.config,prev,e.exerciseId);
+ if(state.activeWorkout?.programPhase==='deload')return {weight:roundLoad(base.weights[wi]??base.weight),reps:base.targetReps[wi]??e.config.minReps};
+ if(normalizeTrainingMode(e.config.routineMode)==='track'||e.config.mode==='manual')return {weight:roundLoad(Number(current?.weight??base.weights?.[wi]??base.weight??0)),reps:Math.max(1,Number(current?.reps??base.targetReps?.[wi]??e.config.minReps))};
  let weight=Number(base.weights?.[wi]??base.weight??current?.weight??0);
  let reps=Number(base.targetReps?.[wi]??e.config.minReps);
  const roleRange=typeof coachAdaptiveSetRepRange==='function'
@@ -497,7 +519,7 @@ function liveSetTarget(e,si,prev){
    const miss=Number(last.reps)-expected;
    if(miss<=-2) reps=Math.max(Math.max(1,roleRange.min-2),reps-1);
    else if(miss>=2) reps=Math.min(roleRange.max,reps+1);
-   if(last.rir!=='' && Number(last.rir)===0) reps=Math.max(Math.max(1,roleRange.min-2),reps-1);
+   if(last.rir!=='' && last.rir!=null && Number(last.rir)===0) reps=Math.max(Math.max(1,roleRange.min-2),reps-1);
  }
  reps=Math.min(roleRange.max,reps);
  return {weight:roundLoad(weight),reps:Math.max(1,reps)};
@@ -598,16 +620,16 @@ function loadAwarePR(prior,set,exerciseId,config=null){
 }
 function detectPR(exerciseId,set){
  if(!isProgressionSet(set))return '';
+ const current=state.activeWorkout?.exercises.find(e=>e.exerciseId===exerciseId&&e.sets.includes(set))||state.activeWorkout?.exercises.find(e=>e.exerciseId===exerciseId);
  const prior=[];
- state.sessions.forEach(s=>(s.exercises||[]).forEach(e=>{
-   if(e.exerciseId===exerciseId)progressionSets(e).forEach(x=>prior.push(x));
- }));
+ for(const {exercise:e} of derivedSessionData().entriesByExercise.get(exerciseId)||[]){
+   for(const x of comparableProgressionSets(e,exerciseId,current?.config))prior.push(x);
+ }
  if(state.activeWorkout){
    state.activeWorkout.exercises.forEach(e=>{
-     if(e.exerciseId===exerciseId)progressionSets(e).forEach(x=>{if(x!==set)prior.push(x)});
+     if(e.exerciseId===exerciseId)comparableProgressionSets(e,exerciseId,current?.config).forEach(x=>{if(x!==set)prior.push(x)});
    });
  }
- const current=state.activeWorkout?.exercises.find(e=>e.exerciseId===exerciseId);
  return loadAwarePR(prior,set,exerciseId,current?.config);
 }
 function plateLoadText(weight,ex){
@@ -680,7 +702,7 @@ function addWorkoutSet(ei,type='working'){
  const w=state.activeWorkout,e=w&&w.exercises&&w.exercises[ei];if(!e)return;
  type=['working','warmup','drop','failure'].includes(type)?type:'working';
  const existingWorking=workingSetIndexes(e);
- const prev=previousExercise(e.exerciseId,state.activeWorkout?.programId||null,e.config),rec=buildRecommendation(e.config,prev,e.exerciseId);
+ const prev=previousExercise(e.exerciseId,state.activeWorkout?.programId||null,e.config),rec=workoutExerciseRecommendation(e.config,prev,e.exerciseId);
  let weight=0,reps=e.config.minReps;
  const measurement=exerciseMeasurementType(e.exerciseId,e.config),profile=exerciseMovementProfile(e.exerciseId,e.config);
  if(type==='working'){
@@ -845,6 +867,7 @@ function advanceSupersetAfterSet(ei,si){
  for(const oi of ordered){
    const oe=w.exercises[oi],targetSi=workingSetIndexAtRound(oe,round);
    if(targetSi>=0&&!oe.sets[targetSi].done){
+     stopRestTimer(); // A round in progress must not retain a previous round's rest.
      w.focusExerciseIndex=oi;w.focusSetIndex=targetSi;
      w.deferredExerciseIndexes=(w.deferredExerciseIndexes||[]).filter(function(i){return i!==oi});
      w.exercises.forEach(function(x,i){x.expanded=i===oi});
@@ -971,12 +994,16 @@ function routineExerciseFromWorkout(e){
    supersetGroup:e.supersetId||null
  };
 }
-function syncActiveWorkoutStructureToRoutine(){
+function syncActiveWorkoutStructureToRoutine(options={}){
  const w=state.activeWorkout;if(!w)return false;
  if(w.programPhase==='deload'){
   showToast('Deload set counts are temporary. Edit the saved routine separately.');return false;
  }
  const r=state.routines.find(x=>x.id===w.routineId);if(!r)return false;
+ const persist=options.persist!==false;
+ const previousRoutine=persist?cloneData(r):null;
+ const previousWorkout=persist?cloneData(w):null;
+ const previousMeta=persist?cloneData(state.meta):null;
  r.name=w.routineName||r.name;
  r.exercises=w.exercises.map(routineExerciseFromWorkout);
  cleanupRoutineSupersets(r);
@@ -986,7 +1013,15 @@ function syncActiveWorkoutStructureToRoutine(){
    e.supersetId=r.exercises[i]?.supersetGroup||null;
  });
  w.structureDirty=false;
- saveActiveWorkout();renderRoutines();renderHome();
+ if(persist){
+   if(!saveActiveWorkout()){
+     state.routines=state.routines.map(item=>item===r?previousRoutine:item);
+     state.activeWorkout=previousWorkout;state.meta=previousMeta;
+     showToast('Routine not saved. Your workout changes are still available.');
+     return false;
+   }
+   renderRoutines();renderHome();
+ }
  return true;
 }
 function workoutStructureRowsHtml(){
@@ -1475,7 +1510,7 @@ function openFocusedExerciseMore(ei){
   '<button class="btn danger" onclick="closeModal();cancelWorkout()">Cancel workout</button></div></div>');
 }
 function focusedCoachTargetHtml(e,ei,ex,prev){
- const rec=buildRecommendation(e.config,prev,e.exerciseId),coach=exerciseMeasurementType(e.exerciseId,e.config)==='reps'&&exerciseLoadType(e.exerciseId,e.config)==='external'?coachSignal(e.exerciseId,e.config):null;
+ const rec=workoutExerciseRecommendation(e.config,prev,e.exerciseId),coach=state.activeWorkout?.programPhase!=='deload'&&exerciseMeasurementType(e.exerciseId,e.config)==='reps'&&exerciseLoadType(e.exerciseId,e.config)==='external'?coachSignal(e.exerciseId,e.config):null;
  const firstWorking=firstWorkingSetIndex(e),firstTarget=liveSetTarget(e,firstWorking,prev),plateText=plateLoadText(firstTarget.weight,ex),compactTarget=compactTargetText(e,ex,prev);
  const measurement=exerciseMeasurementType(e.exerciseId,e.config);
  const title=e.targetOverride?targetBadgeText(firstTarget,ex,e.config):rec.headline;
@@ -1493,7 +1528,10 @@ function focusedCoachTargetHtml(e,ei,ex,prev){
 // The hold stopwatch records an actual duration, never a prescribed target.
 // It is transient, pauses if the app becomes hidden, and never auto-completes a set.
 let workoutHoldClock=null;
-function workoutHoldTimerMatches(ei,si){return !!workoutHoldClock&&workoutHoldClock.ei===ei&&workoutHoldClock.si===si}
+function workoutHoldTimerMatches(ei,si){
+ const clock=workoutHoldClock,w=state.activeWorkout,e=w?.exercises?.[ei];
+ return !!clock&&clock.workout===w&&clock.exercise===e&&clock.exerciseId===e?.exerciseId&&clock.set===e?.sets?.[si];
+}
 function holdTimerDisplay(ei,si){
  const elapsed=workoutHoldTimerMatches(ei,si)?Math.max(0,(Date.now()-workoutHoldClock.startedAt)/1000+workoutHoldClock.elapsed):0;
  const seconds=Math.floor(elapsed);return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
@@ -1505,8 +1543,9 @@ function paintWorkoutHoldTimer(){
 function stopWorkoutHoldTimer(record=true){
  const clock=workoutHoldClock;if(!clock)return false;
  clearInterval(clock.interval);workoutHoldClock=null;
- const e=state.activeWorkout?.exercises?.[clock.ei],set=e?.sets?.[clock.si];
- if(record&&set&&!set.done){
+ const w=state.activeWorkout,e=clock.exercise,set=clock.set;
+ // Only the original movement/set can receive this measured time, even after reordering.
+ if(record&&w===clock.workout&&w.exercises.includes(e)&&e.exerciseId===clock.exerciseId&&e.sets.includes(set)&&!set.done){
   const actual=Math.max(0,Math.round((clock.elapsed+(Date.now()-clock.startedAt)/1000)*10)/10);
   if(actual>0){set.durationSeconds=actual;set.metricRecorded=true;set.pr='';saveActiveWorkout()}
  }
@@ -1519,7 +1558,7 @@ function toggleWorkoutHoldTimer(ei,si){
   stopWorkoutHoldTimer(true);renderWorkout();return;
  }
  if(workoutHoldClock)stopWorkoutHoldTimer(true);
- workoutHoldClock={ei,si,startedAt:Date.now(),elapsed:0,interval:setInterval(paintWorkoutHoldTimer,200)};
+ workoutHoldClock={ei,si,workout:state.activeWorkout,exercise:e,exerciseId:e.exerciseId,set,startedAt:Date.now(),elapsed:0,interval:setInterval(paintWorkoutHoldTimer,200)};
  renderWorkout();
 }
 function repeatPreviousWorkoutSet(ei,si){
@@ -1607,7 +1646,7 @@ function focusedExerciseCanvasHtml(w,ei,workoutCoach=null,counts=null){
   '</div></div>';
 }
 
-let workoutKeyboardAnchorBound=false;
+let workoutKeyboardAnchorBound=false,workoutKeyboardAnchorTimer=null;
 let workoutKeyboardDockBound=false;
 function bindWorkoutKeyboardDock(){
  if(workoutKeyboardDockBound)return;
@@ -1636,16 +1675,20 @@ function bindWorkoutKeyboardAnchor(){
  if(workoutKeyboardAnchorBound||!window.visualViewport)return;
  workoutKeyboardAnchorBound=true;
  window.visualViewport.addEventListener('resize',function(){
-   const active=document.activeElement;
-   if(!active||!active.closest||!active.closest('.focus-set-card'))return;
-   setTimeout(function(){anchorFocusedWorkoutSet('auto')},70);
+   if(workoutKeyboardAnchorTimer!==null){clearTimeout(workoutKeyboardAnchorTimer);workoutKeyboardAnchorTimer=null;}
+   const active=document.activeElement,workout=state.activeWorkout;
+   if(!active||!active.closest||!active.closest('.focus-set-card')||activeViewId()!=='workout')return;
+   workoutKeyboardAnchorTimer=setTimeout(function(){
+     workoutKeyboardAnchorTimer=null;
+     if(active.isConnected&&document.activeElement===active&&state.activeWorkout===workout&&activeViewId()==='workout')anchorFocusedWorkoutSet('auto');
+   },70);
  });
 }
 function workoutNumberFocus(el){
  document.documentElement.classList.add('workout-keyboard-active');
  smartNumberFocus(el);
  setTimeout(function(){
-   if(document.activeElement!==el)return;
+   if(!el.isConnected||document.activeElement!==el||activeViewId()!=='workout')return;
    anchorFocusedWorkoutSet('smooth');
  },220);
 }
@@ -1655,7 +1698,7 @@ function renderWorkout(){
  document.documentElement.classList.remove('workout-keyboard-active');
  const w=state.activeWorkout;
  if(workoutHoldClock){
-  const same=w&&Number(w.focusExerciseIndex)===workoutHoldClock.ei&&Number(w.focusSetIndex)===workoutHoldClock.si;
+  const same=w&&workoutHoldTimerMatches(Number(w.focusExerciseIndex),Number(w.focusSetIndex))&&Number(w.focusExerciseIndex)===workoutHoldClock.ei&&Number(w.focusSetIndex)===workoutHoldClock.si;
   if(!same)stopWorkoutHoldTimer(true);
  }
  if(!w){document.getElementById('workoutArea').innerHTML='<div class="empty">No active workout.</div>';return;}
@@ -1716,10 +1759,12 @@ function applyFirstExerciseWeightAutofill(ei,sourceSi){
 function scheduleFirstExerciseWeightAutofill(ei,si,delay=250){
  const e=state.activeWorkout?.exercises?.[ei],set=e?.sets?.[si];
  if(!e||!set||e.firstWeightAutofillDone||exerciseHasLoggedWeightHistory(e.exerciseId)||!isProgressionSet(set))return;
- const key=String(ei);
+ const workout=state.activeWorkout,key=String(ei);
  clearTimeout(firstExerciseWeightSeedTimers.get(key));
  firstExerciseWeightSeedTimers.set(key,setTimeout(()=>{
    firstExerciseWeightSeedTimers.delete(key);
+   // A delayed input event must never seed a replacement exercise or workout.
+   if(state.activeWorkout!==workout||workout.exercises[ei]!==e||e.sets[si]!==set)return;
    const card=document.querySelector(`#workoutExercise-${ei} .set-card[data-set-index="${si}"]`);
    const input=card?.querySelector('input[aria-label="weight"]');
    if(input&&document.activeElement===input)return;
@@ -1733,7 +1778,8 @@ function commitFirstExerciseWeightAutofill(ei,si){
  return applyFirstExerciseWeightAutofill(ei,si);
 }
 function updateSet(ei,si,k,v){
- const edit=workoutSetEditTarget(ei,si),s=edit?edit.draft:state.activeWorkout.exercises[ei].sets[si];
+ const edit=workoutSetEditTarget(ei,si),s=edit?edit.draft:state.activeWorkout?.exercises?.[ei]?.sets?.[si];
+ if(!s)return;
  if(k==='durationSeconds'&&workoutHoldClock)stopWorkoutHoldTimer(false);
  if(k==='rir')s[k]=(v===''?'':Math.max(0,+v||0));
  else if(k==='distanceMeters')s[k]=v===''?0:Math.max(0,distanceToMeters(Number(v)||0));
@@ -1746,7 +1792,8 @@ function updateSet(ei,si,k,v){
  if(k==='weight')scheduleFirstExerciseWeightAutofill(ei,si);
 }
 function toggleSet(ei,si){
- const w=state.activeWorkout,e=w.exercises[ei],set=e.sets[si];
+ const w=state.activeWorkout,e=w?.exercises?.[ei],set=e?.sets?.[si];
+ if(!set)return;
  const measurement=exerciseMeasurementType(e.exerciseId,e.config);
  if(!set.done&&measurement==='duration'&&workoutHoldTimerMatches(ei,si))stopWorkoutHoldTimer(true);
  if(!set.done&&actualMetricValue(e,set)<=0){
@@ -1774,7 +1821,7 @@ function toggleSet(ei,si){
  saveActiveWorkout();renderWorkout();
 }
 function updateNotes(ei,v){state.activeWorkout.exercises[ei].notes=v;saveActiveWorkout(true,false);}
-let restInterval=null,restLeft=0;
+let restInterval=null,restLeft=0,restDeadlineMs=null;
 function workoutHasRemainingProgrammedWork(w=state.activeWorkout){
  return !!w?.exercises?.some(e=>!e.skipped&&(e.sets||[]).some(s=>!s.done));
 }
@@ -1885,21 +1932,53 @@ function toggleRestTimerExpanded(){
 function startRestTimer(seconds){
  stopRestTimer();
  if(!workoutHasRemainingProgrammedWork())return;
- restLeft=Math.max(0,Number(seconds)||120);
+ const requested=Number(seconds);
+ restLeft=Math.max(0,Math.ceil(Number.isFinite(requested)&&requested!==0?requested:120));
+ if(!restLeft)return;
+ restDeadlineMs=Date.now()+restLeft*1000;
  syncRestTimerDock();
  const box=document.getElementById('restTimer');
  box?.classList.remove('expanded','rest-notch-obstructed');
  box?.classList.add('show');syncRestTrayControls();paintRestTimer();
  queueRestNotchClearance();
- restInterval=setInterval(()=>{restLeft--;paintRestTimer();if(restLeft<=0){stopRestTimer();haptic([120,80,120]);}},1000);
+ restInterval=setInterval(refreshRestCountdown,1000);
 }
-function adjustRestTimer(delta){restLeft=Math.max(0,restLeft+delta);paintRestTimer();if(restLeft===0)stopRestTimer();}
+function refreshRestCountdown(){
+ if(restDeadlineMs===null)return;
+ restLeft=Math.max(0,Math.ceil((restDeadlineMs-Date.now())/1000));
+ paintRestTimer();
+ if(restLeft===0){stopRestTimer();haptic([120,80,120]);}
+}
+function adjustRestTimer(delta){
+ if(restDeadlineMs===null||!Number.isFinite(Number(delta)))return;
+ if(restDeadlineMs<=Date.now()){refreshRestCountdown();return;}
+ restDeadlineMs+=Number(delta)*1000;
+ restLeft=Math.max(0,Math.ceil((restDeadlineMs-Date.now())/1000));
+ paintRestTimer();if(restLeft===0)stopRestTimer();
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshRestCountdown();});
+window.addEventListener('pageshow',refreshRestCountdown);
 function stopRestTimer(){
- if(restInterval)clearInterval(restInterval);restInterval=null;restLeft=0;
+ if(restInterval)clearInterval(restInterval);restInterval=null;restLeft=0;restDeadlineMs=null;
  const box=document.getElementById('restTimer');box?.classList.remove('show','expanded','rest-notch-obstructed');
  syncRestTrayControls();
 }
-function cancelWorkout(){confirmAction('Cancel active workout?','This deletes the autosaved active workout draft. Completed workout history is not affected.',()=>{stopRestTimer();stopWorkoutHoldTimer(false);state.activeWorkout=null;save();updateActiveWorkoutChrome();releaseWakeLock();go('home',{resetHistory:true});showToast('Active workout cancelled');});}
+function cancelWorkout(){
+ const w=state.activeWorkout;if(!w)return;
+ confirmAction('Cancel active workout?','This deletes the autosaved active workout draft. Completed workout history is not affected.',()=>{
+   if(state.activeWorkout!==w)return;
+   const previousMeta=cloneData(state.meta);
+   state.activeWorkout=null;
+   if(!save()){
+     state.activeWorkout=w;state.meta=previousMeta;
+     updateActiveWorkoutChrome();renderWorkout();
+     openModal('Workout not cancelled','<div class="notice">Local storage could not save this cancellation. Your workout is still active.</div><div class="actions"><button class="btn danger" onclick="cancelWorkout()">Retry cancellation</button><button class="btn secondary" onclick="closeModal()">Keep working out</button></div>');
+     return;
+   }
+   stopRestTimer();stopWorkoutHoldTimer(false);workoutSetEditSession=null;
+   updateActiveWorkoutChrome();releaseWakeLock();go('home',{resetHistory:true});showToast('Active workout cancelled');
+ });
+}
 
 function unfinishedWorkoutExercises(w){
  w=w||state.activeWorkout;if(!w)return [];
@@ -1963,7 +2042,14 @@ function finalizeWorkout(updateRoutine=false){
  const w=state.activeWorkout;if(!w)return;
  stopWorkoutHoldTimer(true);
  stopRestTimer();
- if(updateRoutine&&!syncActiveWorkoutStructureToRoutine())updateRoutine=false;
+ // Completion must commit the session, routine update and program advance together.
+ const previousWorkout=updateRoutine?cloneData(w):w;
+ const previousRoutines=state.routines.map(r=>updateRoutine&&r.id===w.routineId?cloneData(r):r);
+ const previousSessions=state.sessions;
+ const previousProgram=w.programId?programById(w.programId):null;
+ const previousNextIndex=previousProgram?.nextIndex;
+ const previousMeta=cloneData(state.meta);
+ if(updateRoutine&&!syncActiveWorkoutStructureToRoutine({persist:false}))updateRoutine=false;
  closeModal();
  const end=new Date(),duration=Math.max(0,Math.round(workoutElapsedMs(w,end.getTime())/60000));
  const session={id:w.id,routineId:w.routineId,routineName:w.routineName,trainingMode:normalizeTrainingMode(w.trainingMode),
@@ -1973,6 +2059,20 @@ function finalizeWorkout(updateRoutine=false){
  const progressHighlights=sessionProgressHighlights(session,state.sessions);
  state.sessions=[...state.sessions,session];
  advanceProgramAfterWorkout(session);
- state.activeWorkout=null;save();updateActiveWorkoutChrome();releaseWakeLock();haptic([40,45,100]);renderHome();go('home',{resetHistory:true});
+ state.activeWorkout=null;
+ if(!save()){
+   state.sessions=previousSessions;
+   state.routines=previousRoutines;
+   if(previousProgram)previousProgram.nextIndex=previousNextIndex;
+   state.activeWorkout=previousWorkout;
+   state.meta=previousMeta;
+   updateActiveWorkoutChrome();renderWorkout();
+   openModal('Workout not saved',
+    '<div class="notice"><b>Local storage could not save this workout.</b><br>Your workout is still open. Free device storage or resolve the storage issue before retrying. Do not close or reset the app while unsaved data remains.</div>'+
+    '<div class="actions"><button class="btn green" onclick="finalizeWorkout('+String(updateRoutine)+')">Retry finish</button><button class="btn secondary" onclick="closeModal()">Keep working out</button></div>');
+   return;
+ }
+ workoutSetEditSession=null;
+ updateActiveWorkoutChrome();releaseWakeLock();haptic([40,45,100]);renderHome();go('home',{resetHistory:true});
  openModal('Workout complete',workoutRecapHtml(session,{updateRoutine,progressHighlights}));
 }

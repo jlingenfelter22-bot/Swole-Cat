@@ -5,7 +5,10 @@ function convertStoredUnits(fromUnit,toUnit){
  const cv=v=>Math.round((Number(v)||0)*factor*100)/100;
  state.settings.defaultIncrement=cv(state.settings.defaultIncrement);
  state.routines.forEach(r=>r.exercises.forEach(e=>{e.increment=cv(e.increment)}));
- state.sessions.forEach(s=>s.exercises.forEach(e=>e.sets.forEach(set=>{set.weight=cv(set.weight)})));
+ state.sessions.forEach(s=>s.exercises.forEach(e=>{
+   if(e.config&&Number.isFinite(e.config.increment))e.config.increment=cv(e.config.increment);
+   e.sets.forEach(set=>{set.weight=cv(set.weight)});
+ }));
  state.sessions=[...state.sessions];
  (state.bodyweight||[]).forEach(x=>{x.value=cv(x.value)});
  if(state.activeWorkout){
@@ -87,7 +90,7 @@ function openCloudSettings(){
 function openSettings(){
  openModal('Settings',`
  <div class="field"><label>Your name</label><input id="pName" value="${escAttr(state.profile.name||'')}" placeholder="Jake"></div>
- <div class="field"><label>Units</label><select id="pUnit"><option value="lb" ${state.profile.unit==='lb'?'selected':''}>Pounds (lb)</option><option value="kg" ${state.profile.unit==='kg'?'selected':''}>Kilograms (kg)</option></select><div class="native-note" style="margin-top:6px">Changing units converts your stored workout weights, bodyweight entries, and progression increments.</div></div>
+ <div class="field"><label>Units</label><select id="pUnit"><option value="lb" ${state.profile.unit==='lb'?'selected':''}>Pounds (lb)</option><option value="kg" ${state.profile.unit==='kg'?'selected':''}>Kilograms (kg)</option></select><div class="native-note" style="margin-top:6px">${syncUnitChangeLocked()?'Weight units are temporarily locked for cloud-linked workspaces to protect synchronized workout history. Local-only workspaces can still convert units.':'Changing units converts your stored workout weights, bodyweight entries, and progression increments.'}</div></div>
  <div class="form-grid three">
    <div><label>Default sets</label><input type="number" id="dSets" value="${state.settings.defaultSets}"></div>
    <div><label>Min reps</label><input type="number" id="dMin" value="${state.settings.defaultMin}"></div>
@@ -120,11 +123,13 @@ function saveSettings(){
  const before=cloneData(state);
  const oldUnit=state.profile.unit;
  const newUnit=document.getElementById('pUnit').value;
+ try{syncAssertWorkspaceUnit(newUnit)}catch(error){alert(error.message);return;}
  state.profile.name=document.getElementById('pName').value.trim();
  state.settings.defaultSets=Math.max(1,+document.getElementById('dSets').value||3);
  state.settings.defaultMin=Math.max(1,+document.getElementById('dMin').value||8);
  state.settings.defaultMax=Math.max(state.settings.defaultMin,+document.getElementById('dMax').value||12);
- state.settings.defaultIncrement=Math.max(0,+document.getElementById('dInc').value||5);
+ const incrementInput=document.getElementById('dInc').value;
+ state.settings.defaultIncrement=incrementInput.trim()===''?5:Math.max(0,finiteNumber(incrementInput,5));
  state.ui.haptics=document.getElementById('hapticToggle').classList.contains('on');
  state.ui.keepAwake=document.getElementById('awakeToggle').classList.contains('on');
  if(newUnit!==oldUnit)convertStoredUnits(oldUnit,newUnit);
@@ -178,7 +183,7 @@ function importBackup(file,input=null){
  r.onerror=()=>{if(input)input.value='';alert('That backup file could not be read.');};
  r.onload=()=>{
    let candidate;
-   try{candidate=parseBackupText(String(r.result||''))}
+   try{candidate=parseBackupText(String(r.result||''));syncAssertWorkspaceUnit(candidate.profile.unit)}
    catch(e){if(input)input.value='';alert('Backup not imported: '+(e?.message||e));return}
    if(!createPreImportSnapshot()){
      if(input)input.value='';
@@ -293,19 +298,20 @@ function openAppSelect(select,trigger){
 }
 function chooseAppSelect(index){
  const select=activeAppSelect;if(!select)return;
+ if(!select.isConnected||!activeAppSelectTrigger?.isConnected){closeAppSelect();return;}
  const option=select.options[index];if(!option||option.disabled)return;
  select.selectedIndex=index;
  syncAppSelect(select);
  select.dispatchEvent(new Event('change',{bubbles:true}));
  closeAppSelect();
 }
-function closeAppSelect(){
+function closeAppSelect({restoreFocus=true}={}){
  const overlay=document.getElementById('appSelectOverlay');
  overlay?.classList.remove('open');
  document.body.classList.remove('app-select-open');
  const trigger=activeAppSelectTrigger;
  activeAppSelect=null;activeAppSelectTrigger=null;
- if(trigger&&document.contains(trigger))setTimeout(()=>trigger.focus(),0);
+ if(restoreFocus&&trigger&&document.contains(trigger))setTimeout(()=>{if(!activeAppSelect&&trigger.isConnected)trigger.focus()},0);
 }
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&document.getElementById('appSelectOverlay')?.classList.contains('open')){
@@ -336,6 +342,7 @@ function resetModalModeClasses(modal){
  Array.from(modal.classList).filter(cls=>cls.startsWith('modal-mode-')).forEach(cls=>modal.classList.remove(cls));
 }
 function openModal(title,body,modeClass=''){
+ if(activeAppSelect)closeAppSelect({restoreFocus:false});
  const modal=document.getElementById('modal');
  resetModalModeClasses(modal);
  if(modeClass)modal.classList.add(modeClass);

@@ -38,6 +38,22 @@ function syncCanUse(){
   const user=syncIdentityUser();
   return !!(swoleCatSyncProvider&&syncIdentity()?.canUseCloud?.()&&user?.id&&!syncForeignAccountBlocked(user.id));
 }
+// Legacy clients store raw weights in the account's selected unit. Until the
+// canonical-load migration is complete, never convert a linked workspace in place.
+function syncUnitChangeLocked(){
+  return !!(syncIdentityUser()?.id||syncLoadLocal().ownerId||syncReadAccountExitPending());
+}
+function syncAssertWorkspaceUnit(candidateUnit){
+  if(!['lb','kg'].includes(candidateUnit))throw new Error('Invalid workout weight unit.');
+  if(syncUnitChangeLocked()&&candidateUnit!==state.profile.unit)throw new Error('Weight units are locked for cloud-linked workspaces until safe cross-device conversion is available. Your local data is unchanged.');
+}
+function syncAssertRemoteUnit(remote,{fresh=false}={}){
+  if(remote?.type!=='profile')return;
+  const unit=remote.deletedAt?freshState().profile.unit:remote.payload?.unit;
+  // Old payloads without a unit cannot prove a conversion. Do not infer one.
+  if(!['lb','kg'].includes(unit))throw new Error('Cloud profile has an unknown weight unit. Sync stopped before applying changes.');
+  if(!fresh&&unit!==state.profile.unit)throw new Error('Cloud weight units differ from this device. Sync stopped to protect workout history. Keep your existing units and export a safety backup before review.');
+}
 function syncForeignAccountBlocked(ownerId){
   if(!ownerId)return false;
   const local=syncLoadLocal();
@@ -85,6 +101,7 @@ function syncDefaultLocal(){
     lastCursor:0,
     manifest:{},
     queue:[],
+    attempted:{}, // durable acknowledgements for requests with uncertain outcomes
     conflicts:{},
     lastSyncAt:null,
     pausedAfterErase:false
@@ -101,6 +118,7 @@ function syncLoadLocal(){
     version:SWOLE_CAT_SYNC_LOCAL_VERSION,
     manifest:parsed.manifest&&typeof parsed.manifest==='object'&&!Array.isArray(parsed.manifest)?parsed.manifest:{},
     queue:Array.isArray(parsed.queue)?parsed.queue:[],
+    attempted:parsed.attempted&&typeof parsed.attempted==='object'&&!Array.isArray(parsed.attempted)?parsed.attempted:{},
     conflicts:parsed.conflicts&&typeof parsed.conflicts==='object'&&!Array.isArray(parsed.conflicts)?parsed.conflicts:{}
   };
 }
@@ -372,9 +390,10 @@ function syncRecordLabel(type){
 function syncQueueMutation(local,record,expectedVersion,deleted=false){
   const key=syncKey(record.type,record.id);
   const existing=local.queue.find(item=>item.key===key);
+  const same=existing&&existing.hash===(deleted?null:record.hash)&&existing.deleted===!!deleted&&existing.expectedVersion===(expectedVersion==null?null:Number(expectedVersion));
   const mutation={
     key,
-    mutationId:existing?.mutationId||globalThis.crypto?.randomUUID?.()||uid(),
+    mutationId:(same?existing.mutationId:null)||globalThis.crypto?.randomUUID?.()||uid(),
     type:record.type,
     id:record.id,
     payload:deleted?null:syncClone(record.payload),
@@ -386,12 +405,15 @@ function syncQueueMutation(local,record,expectedVersion,deleted=false){
   local.queue=[...local.queue.filter(item=>item.key!==key),mutation];
   return mutation;
 }
-async function syncCaptureLocalChanges(){
-  if(swoleCatSyncApplyingRemote)return syncPublicSnapshot();
+async function syncCaptureLocalChanges(duringSync=false){
+  // One writer owns sync metadata while a network operation is outstanding.
+  // The final capture inside Sync Now picks up edits made during requests.
+  if(swoleCatSyncApplyingRemote||(swoleCatSyncInFlight&&!duringSync))return syncPublicSnapshot();
   const user=syncIdentityUser();
   if(!user?.id||syncLoadLocal().pausedAfterErase||syncForeignAccountBlocked(user.id))return syncPublicSnapshot();
   const local=syncEnsureOwner(user.id);
   const projection=await syncProjectionWithHashes();
+  syncAssertAccount(user.id);
 
   for(const [key,record] of projection){
     if(local.conflicts[key])continue;
@@ -444,6 +466,7 @@ async function syncRegisterCurrentDevice(ownerId,local){
         last_seen_at:new Date().toISOString()
       }
     });
+    syncAssertAccount(ownerId);
     if(!result?.collision)return deviceId;
 
     local.deviceId=globalThis.crypto?.randomUUID?.()||uid();
@@ -452,30 +475,77 @@ async function syncRegisterCurrentDevice(ownerId,local){
   throw new Error('Could not establish a unique sync identity for this installation.');
 }
 async function syncPullRemote(ownerId,local){
-  const freshLocal=Number(local.lastCursor||0)===0&&
-    Object.keys(local.manifest).length===0&&syncLocalTrainingIsFresh();
-  let projection=null;
   let applied=0,conflictCount=0,changedState=false;
-  let pageCount=0;
+  let pageCount=0,downloadCursor=Number(local.lastCursor)||0;
+  const staged=[];
 
   while(pageCount<100){
     const rows=await swoleCatSyncProvider.pullChanges({
       ownerId,
-      afterSeq:Number(local.lastCursor)||0,
+      afterSeq:downloadCursor,
       limit:SWOLE_CAT_SYNC_PULL_LIMIT
     });
     syncAssertAccount(ownerId);
-    if(!Array.isArray(rows)||!rows.length)break;
+    if(!Array.isArray(rows))throw new Error('Invalid cloud sync page.');
+    if(!rows.length)break;
     pageCount++;
-    if(!projection)projection=await syncProjectionWithHashes();
-
     for(const raw of rows){
-    const remote=syncNormalizeRemoteRow(raw);
-    if(!remote?.type||!remote.id)continue;
+      const remote=syncNormalizeRemoteRow(raw);
+      if(!remote?.type||!remote.id||remote.ownerId!==ownerId||!Number.isSafeInteger(remote.changeSeq)||remote.changeSeq<=downloadCursor||!Number.isSafeInteger(remote.version)||remote.version<1)throw new Error('Invalid or mismatched cloud sync record.');
+      staged.push(remote);downloadCursor=remote.changeSeq;
+    }
+    if(rows.length<SWOLE_CAT_SYNC_PULL_LIMIT)break;
+  }
+  if(pageCount>=100)throw new Error('Sync pull exceeded the safety page limit.');
+  // No state changes until every page arrives. Re-read local edits after all I/O.
+  let freshLocal=Number(local.lastCursor||0)===0&&Object.keys(local.manifest).length===0&&syncLocalTrainingIsFresh();
+  // Validate the entire batch before applying anything, even when profile is last.
+  for(const remote of staged)syncAssertRemoteUnit(remote,{fresh:freshLocal});
+  // The cursor may not include the profile (for example, a legacy write
+  // landed while pages were downloading). Re-read it before applying data.
+  const currentProfile=syncNormalizeRemoteRow(await swoleCatSyncProvider.getRecord({ownerId,type:'profile',id:'singleton'}));
+  syncAssertAccount(ownerId);
+  if(currentProfile){
+    if(currentProfile.ownerId!==ownerId||currentProfile.type!=='profile'||currentProfile.id!=='singleton')throw new Error('Mismatched cloud profile record.');
+    const stagedProfile=staged.findLast(row=>row.type==='profile'&&row.id==='singleton');
+    syncAssertRemoteUnit(currentProfile,{fresh:freshLocal&&!!stagedProfile});
+    if(stagedProfile&&(currentProfile.version!==stagedProfile.version||currentProfile.changeSeq!==stagedProfile.changeSeq))throw new Error('Cloud profile changed during download. Retry sync before applying records.');
+  }
+  const projection=await syncProjectionWithHashes();
+  syncAssertAccount(ownerId);
+  // A formerly empty workspace can gain local edits while the check is in flight.
+  if(freshLocal&&!syncLocalTrainingIsFresh()){
+    freshLocal=false;
+    for(const remote of staged)syncAssertRemoteUnit(remote);
+    if(currentProfile)syncAssertRemoteUnit(currentProfile);
+  }
+  const previousState=state;
+  state={...state};
+  swoleCatSyncApplyingRemote=true;
+  try{
+    for(const remote of staged){
     const key=syncKey(remote.type,remote.id);
     const localRecord=projection.get(key)||null;
     const manifest=local.manifest[key]||null;
     const remoteHash=remote.deletedAt?null:syncHashPayload(remote.payload);
+    // A push acknowledgement may already be in the manifest, but never
+    // advances the ordered pull cursor. Re-reading that row is harmless and
+    // must not conflict with edits made since the acknowledged upload.
+    if(manifest&&manifest.serverVersion===remote.version&&manifest.hash===remoteHash&&manifest.deleted===!!remote.deletedAt){
+      if(remote.changeSeq>Number(local.lastCursor||0))local.lastCursor=remote.changeSeq;
+      continue;
+    }
+    // A server commit whose response was lost can be acknowledged by a later pull.
+    const attempted=local.attempted[key];
+    const pending=[attempted,...local.queue].find(item=>item?.key===key&&item.mutationId===remote.lastMutationId&&item.hash===remoteHash&&item.deleted===!!remote.deletedAt);
+    if(pending){
+      local.manifest[key]=syncManifestEntry(remote,remoteHash);
+      local.queue=local.queue.filter(item=>item.key!==key);
+      delete local.attempted[key];
+      local.lastCursor=remote.changeSeq;
+      continue;
+    }
+    delete local.attempted[key];
     let localDirty=false;
 
     if(manifest){
@@ -507,24 +577,15 @@ async function syncPullRemote(ownerId,local){
       if(remote.changeSeq>Number(local.lastCursor||0))local.lastCursor=remote.changeSeq;
     }
 
-    if(rows.length<SWOLE_CAT_SYNC_PULL_LIMIT)break;
-  }
-
-  if(pageCount>=100)throw new Error('Sync pull exceeded the safety page limit.');
-
-  if(changedState){
-    swoleCatSyncApplyingRemote=true;
-    try{
+    if(changedState){
       state=normalizeState(state);
       if(!save())throw new Error(lastStorageError||'Could not save synchronized data locally.');
-      renderHome();
-      populateMuscles();
-      updateActiveWorkoutChrome();
-    }finally{
-      swoleCatSyncApplyingRemote=false;
-    }
-  }
+    }else state=previousState;
+  }catch(error){state=previousState;throw error;}
+  finally{swoleCatSyncApplyingRemote=false;}
+  // Persist the cursor only after the local data is durable.
   syncSaveLocal(local);
+  if(changedState){renderHome();populateMuscles();updateActiveWorkoutChrome();}
   syncEmitChange();
   return {applied,conflicts:conflictCount};
 }
@@ -533,6 +594,8 @@ async function syncPushQueue(ownerId,local,deviceId){
   const queue=[...local.queue];
   for(const mutation of queue){
     syncAssertAccount(ownerId);
+    local.attempted[mutation.key]={key:mutation.key,mutationId:mutation.mutationId,hash:mutation.hash,deleted:mutation.deleted};
+    syncSaveLocal(local); // record intent before any request can reach the server
     let result;
     if(mutation.expectedVersion==null){
       result=await swoleCatSyncProvider.insertRecord({
@@ -547,6 +610,8 @@ async function syncPushQueue(ownerId,local,deviceId){
     syncAssertAccount(ownerId);
     if(result?.conflict){
       const remote=syncNormalizeRemoteRow(result.current);
+      if(remote&&(remote.ownerId!==ownerId||remote.type!==mutation.type||remote.id!==mutation.id))throw new Error('Mismatched cloud conflict record.');
+      delete local.attempted[mutation.key];
       local.conflicts[mutation.key]={
         key:mutation.key,
         type:mutation.type,
@@ -563,10 +628,12 @@ async function syncPushQueue(ownerId,local,deviceId){
     }
 
     const remote=syncNormalizeRemoteRow(result?.row||result);
-    if(!remote?.version)throw new Error('Sync server did not return the saved record version.');
+    if(!remote?.version||remote.ownerId!==ownerId||remote.type!==mutation.type||remote.id!==mutation.id||remote.lastMutationId!==mutation.mutationId||(remote.deletedAt?null:syncHashPayload(remote.payload))!==mutation.hash||!!remote.deletedAt!==mutation.deleted)throw new Error('Sync server did not return the expected saved record.');
+    delete local.attempted[mutation.key];
     local.manifest[mutation.key]=syncManifestEntry(remote,mutation.hash);
     local.queue=local.queue.filter(item=>item.mutationId!==mutation.mutationId);
-    if(remote.changeSeq>Number(local.lastCursor||0))local.lastCursor=remote.changeSeq;
+    // Only a sequential pull can advance the cursor. A write acknowledgement
+    // may have a higher sequence than unseen changes from another device.
     pushed++;
     syncSaveLocal(local);
   }
@@ -596,13 +663,22 @@ async function cloudSyncNow(){
       syncAssertAccount(user.id);
       const deviceId=await syncRegisterCurrentDevice(user.id,syncEnsureOwner(user.id));
       syncAssertAccount(user.id);
-      await syncCaptureLocalChanges();
+      await syncCaptureLocalChanges(true);
       const refreshed=syncEnsureOwner(user.id);
+      // Recheck the current cloud profile before uploading; older clients may
+      // have changed the account unit since our last pull.
+      const cloudProfile=syncNormalizeRemoteRow(await swoleCatSyncProvider.getRecord({ownerId:user.id,type:'profile',id:'singleton'}));
+      syncAssertAccount(user.id);
+      if(cloudProfile){
+        if(cloudProfile.ownerId!==user.id||cloudProfile.type!=='profile'||cloudProfile.id!=='singleton')throw new Error('Mismatched cloud profile record.');
+        syncAssertRemoteUnit(cloudProfile);
+      }
       const pushResult=await syncPushQueue(user.id,refreshed,deviceId);
       syncAssertAccount(user.id);
       const afterPush=syncEnsureOwner(user.id);
       await syncPullRemote(user.id,afterPush);
       syncAssertAccount(user.id);
+      await syncCaptureLocalChanges(true);
       const finalLocal=syncEnsureOwner(user.id);
       finalLocal.lastSyncAt=new Date().toISOString();
       syncSaveLocal(finalLocal);
@@ -611,6 +687,7 @@ async function cloudSyncNow(){
         lastError:'',
         lastSyncAt:finalLocal.lastSyncAt
       });
+      if(finalLocal.queue.length)syncScheduleAuto('edits_during_sync',SWOLE_CAT_SYNC_AUTO_DELAY_MS,true);
       return {...syncPublicSnapshot(),pushed:pushResult.pushed};
     }catch(error){
       syncSetState({status:'error',lastError:error?.message||String(error)});
@@ -765,6 +842,7 @@ function cloudSyncResetLocalMetadata(){
 }
 
 async function cloudSyncResolveConflict(key,choice){
+  if(swoleCatSyncInFlight)throw new Error('Wait for the current sync to finish before resolving conflicts.');
   const user=syncIdentityUser();
   if(!user?.id)throw new Error('Sign in before resolving sync conflicts.');
   const local=syncEnsureOwner(user.id);
@@ -773,7 +851,11 @@ async function cloudSyncResolveConflict(key,choice){
   const remote=syncNormalizeRemoteRow(conflict.remote);
   if(!remote)throw new Error('The cloud version of this conflict is unavailable.');
 
+  if(remote.ownerId!==user.id||syncKey(remote.type,remote.id)!==key)throw new Error('Mismatched cloud conflict record.');
+  syncAssertRemoteUnit(remote);
   if(choice==='cloud'){
+    const previousState=state;
+    state={...state};
     syncApplyRemoteToState(remote);
     const hash=remote.deletedAt?null:syncHashPayload(remote.payload);
     local.manifest[key]=syncManifestEntry(remote,hash);
@@ -783,8 +865,9 @@ async function cloudSyncResolveConflict(key,choice){
     try{
       state=normalizeState(state);
       if(!save())throw new Error(lastStorageError||'Could not save the cloud version locally.');
-      renderHome();populateMuscles();updateActiveWorkoutChrome();
-    }finally{swoleCatSyncApplyingRemote=false}
+    }catch(error){state=previousState;throw error;}
+    finally{swoleCatSyncApplyingRemote=false}
+    renderHome();populateMuscles();updateActiveWorkoutChrome();
     syncSaveLocal(local);
     syncEmitChange();
     return {ok:true,choice};
@@ -797,11 +880,12 @@ async function cloudSyncResolveConflict(key,choice){
     );
     const split=key.indexOf(':');
     const type=key.slice(0,split),id=key.slice(split+1);
-    if(conflict.localDeleted){
+    const current=syncProjectState().get(key);
+    if(!current){
       syncQueueMutation(local,{type,id,payload:null,hash:null},remote.version,true);
     }else{
-      const hash=syncHashPayload(conflict.localPayload);
-      syncQueueMutation(local,{type,id,payload:conflict.localPayload,hash},remote.version,false);
+      const hash=syncHashPayload(current.payload);
+      syncQueueMutation(local,{type,id,payload:current.payload,hash},remote.version,false);
     }
     delete local.conflicts[key];
     syncSaveLocal(local);

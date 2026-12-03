@@ -186,15 +186,16 @@ SwoleCatRuntime.registerService('state',{
  requestSave(){return save()}
 });
 const navigationRenderRevision={home:-1,routines:-1,exercises:-1,history:-1,analytics:-1};
-let derivedSessionCacheSource=null,derivedSessionCacheLength=-1,derivedSessionCache=null;
+let derivedSessionCacheSource=null,derivedSessionCacheLength=-1,derivedSessionCatalogSource=null,derivedSessionCatalogLength=-1,derivedSessionCache=null;
 let exerciseCatalogCacheSource=null,exerciseCatalogCacheLength=-1,exerciseCatalogCache=null;
 let navigationRefreshFrame=null;
 
 function derivedSessionData(){
  const source=state.sessions;
- if(derivedSessionCache&&derivedSessionCacheSource===source&&derivedSessionCacheLength===source.length)return derivedSessionCache;
+ const catalog=state.customExercises;
+ if(derivedSessionCache&&derivedSessionCacheSource===source&&derivedSessionCacheLength===source.length&&derivedSessionCatalogSource===catalog&&derivedSessionCatalogLength===catalog.length)return derivedSessionCache;
  const sessionsDesc=source.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)));
- const sessionsByDate=new Map(),historyByExercise=new Map(),previousByExercise=new Map(),loggedExerciseIds=new Set(),sessionsByProgram=new Map(),sessionsByRoutine=new Map();
+ const sessionsByDate=new Map(),historyByExercise=new Map(),previousByExercise=new Map(),loggedExerciseIds=new Set(),sessionsByProgram=new Map(),sessionsByRoutine=new Map(),entriesByExercise=new Map(),workingEntries=new Set();
  sessionsDesc.forEach(session=>{
    const dateKey=localDateKey(session.date);
    if(dateKey){
@@ -210,18 +211,27 @@ function derivedSessionData(){
      sessionsByRoutine.get(session.routineId).push(session);
    }
    (session.exercises||[]).forEach(e=>{
-     const working=progressionSets(e),all=completedSets(e);
+     // Keep references to original exercise entries so compatibility checks use
+     // current config and set data without repeatedly sorting the entire history.
+     if(!entriesByExercise.has(e.exerciseId))entriesByExercise.set(e.exerciseId,[]);
+     entriesByExercise.get(e.exerciseId).push({session,exercise:e});
+     const all=completedSets(e),working=all.filter(isProgressionSet);
      if(all.length)loggedExerciseIds.add(e.exerciseId);
      if(session.programPhase!=='deload'&&working.length&&!previousByExercise.has(e.exerciseId))previousByExercise.set(e.exerciseId,{date:session.date,...e});
      if(!working.length)return;
+     workingEntries.add(e);
      if(!historyByExercise.has(e.exerciseId))historyByExercise.set(e.exerciseId,[]);
      historyByExercise.get(e.exerciseId).push({date:session.date,routineName:session.routineName,programId:session.programId||null,programPhase:session.programPhase||'normal',loadType:exerciseLoadType(e.exerciseId,e.config),measurementType:loggedExerciseMeasurement(e),sets:working,allSets:all,notes:e.notes||''});
    });
  });
  historyByExercise.forEach(rows=>rows.sort((a,b)=>String(a.date).localeCompare(String(b.date))));
- derivedSessionCache={sessionsDesc,sessionsByDate,sessionsByProgram,sessionsByRoutine,historyByExercise,previousByExercise,loggedExerciseIds};
+ // Preserve the original first-logged ordering used by dashboard insights.
+ const workingIds=new Set();
+ for(const session of source)for(const exercise of session.exercises||[])if(workingEntries.has(exercise))workingIds.add(exercise.exerciseId);
+ derivedSessionCache={sessionsDesc,sessionsByDate,sessionsByProgram,sessionsByRoutine,historyByExercise,previousByExercise,loggedExerciseIds,entriesByExercise,workingExerciseIds:[...workingIds]};
  derivedSessionCacheSource=source;
  derivedSessionCacheLength=source.length;
+ derivedSessionCatalogSource=catalog;derivedSessionCatalogLength=catalog.length;
  return derivedSessionCache;
 }
 
@@ -340,6 +350,7 @@ function restorePreImportSnapshot(){
  confirmAction('Restore pre-import snapshot?',`This restores the local Swole Cat data saved before your last successful import${box.savedAt?` on ${new Date(box.savedAt).toLocaleString()}`:''}. Your current local state will be replaced.`,()=>{
    try{
      const restored=normalizeState(JSON.parse(box.raw));
+     syncAssertWorkspaceUnit(restored.profile.unit);
      const current=state;
      state=restored;storageWriteBlocked=false;
      if(!save()){state=current;throw new Error(lastStorageError||'Local storage write failed.')}
@@ -721,17 +732,7 @@ function startRoutineFresh(id,programId=null){
      if(loadType!=='external'||exerciseMeasurementType(re.exerciseId,re)!=='reps'){normalConfig.adaptiveProgression=false;normalConfig.setStructure=null;normalConfig.progressionStrategy='double';}
      const reducedSets=isDeload?Math.max(1,Math.ceil((Number(re.sets)||1)/2)):Math.max(1,Number(re.sets)||1);
      const config=isDeload?{...normalConfig,sets:reducedSets,setStructure:null,adaptiveProgression:false}:normalConfig;
-     const normalRec=buildRecommendation(normalConfig,prev,re.exerciseId);
-     const priorWorking=progressionSets(prev);
-     const rec=isDeload?{
-       status:'deload',
-       weights:Array.from({length:reducedSets},(_,i)=>Number(priorWorking[i]?.weight??priorWorking[0]?.weight??0)),
-       targetReps:Array(reducedSets).fill(Math.max(1,Number(config.minReps)||8)),
-       targetValues:Array(reducedSets).fill(exerciseMovementProfile(re.exerciseId,config).min),
-       weight:Number(priorWorking[0]?.weight)||0,
-       headline:'Deload · Fewer working sets',
-       detail:'Lighter training stress by design. Performance from this week will not lower your normal progression baseline.'
-     }:normalRec;
+     const rec=isDeload?buildDeloadRecommendation(config,prev,re.exerciseId):buildRecommendation(normalConfig,prev,re.exerciseId);
      return {exerciseId:re.exerciseId,routineIndex,config,targetOverride:null,supersetId:re.supersetGroup||null,skipped:false,expanded:routineIndex===0,sets:activeSetsFromRoutineExercise({...re,sets:reducedSets,setStructure:config.setStructure},rec,exById(re.exerciseId)),notes:''};
    })
  };

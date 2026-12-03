@@ -36,8 +36,11 @@ try{
  assert.equal(w.exerciseLibraryAppendNextBatch(),true);
  assert.equal(count(),64);
  assert.strictEqual(list.querySelector('.list-item'),originalNode,'appending never destroys visible DOM');
+ const favoriteButton=originalNode.querySelector('.favbtn');favoriteButton.focus();
  w.renderExercises();
  assert.equal(count(),64,'same-filter refresh preserves loaded scroll depth');
+ assert.strictEqual(list.firstElementChild,originalNode,'unchanged refresh preserves original DOM');
+ assert.strictEqual(doc.activeElement,favoriteButton,'unchanged refresh retains button focus');
  while(w.exerciseLibraryAppendNextBatch()){}
  assert.equal(count(),allIds.length,'every unhidden exercise remains accessible');
  assert.deepEqual(ids(),Array.from(allIds),'all exercise ordering unchanged');
@@ -55,7 +58,9 @@ try{
  view.classList.add('active');
  // Searching and filters must reset the list to the right matches.
  input.value='press';
+ w.scheduleExerciseRender();
  w.renderExercises();
+ assert.equal(w.eval('exerciseRenderFrame'),null,'synchronous render cancels redundant scheduled search refresh');
  const pressIds=w.sortExerciseChoices(w.visibleExercises().filter(x=>
   x.name.toLowerCase().includes('press')||x.muscle.toLowerCase().includes('press')||
   (x.pattern||'').toLowerCase().includes('press'))).map(x=>x.id);

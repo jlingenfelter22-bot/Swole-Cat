@@ -446,11 +446,13 @@ function workoutRecapHtml(session,{updateRoutine=false,progressHighlights=[],his
 }
 function exerciseHistory(exerciseId){return derivedSessionData().historyByExercise.get(exerciseId)||[];}
 function exerciseMetrics(exerciseId){
- const h=exerciseHistory(exerciseId).filter(row=>row.programPhase!=='deload'),sets=h.flatMap(x=>x.sets);
- const measurement=exerciseMeasurementType(exerciseId,h.at(-1)||null);
- const type=exerciseLoadType(exerciseId,h.at(-1)||null);
- const metricRows=measurement==='reps'?sets:sets.filter(x=>exerciseMetricValue(x,measurement)>0);
- const bestMetric=measurement==='reps'?0:Math.max(0,...metricRows.map(x=>exerciseMetricValue(x,measurement)));
+ analyticsHistorySnapshot();
+ if(analyticsMetricCache.has(exerciseId))return analyticsMetricCache.get(exerciseId);
+ const history=exerciseHistory(exerciseId).filter(row=>row.programPhase!=='deload');
+ const measurement=exerciseMeasurementType(exerciseId,history.at(-1)||null);
+ const type=exerciseLoadType(exerciseId,history.at(-1)||null);
+ const h=history.filter(row=>row.measurementType===measurement&&row.loadType===type),sets=h.flatMap(x=>x.sets).filter(s=>exerciseMetricValue(s,measurement)>0);
+ const bestMetric=measurement==='reps'?0:sets.reduce((best,x)=>Math.max(best,exerciseMetricValue(x,measurement)),0);
  const bestWeight=measurement==='reps'&&type==='external'&&sets.length?Math.max(...sets.map(x=>Number(x.weight)||0)):0;
  const bestAssistance=measurement==='reps'&&type==='assistance'&&sets.length?Math.min(...sets.map(x=>Math.max(0,Number(x.weight)||0))):null;
  const bestReps=measurement==='reps'&&sets.length?Math.max(...sets.map(x=>Number(x.reps)||0)):0;
@@ -463,7 +465,9 @@ function exerciseMetrics(exerciseId){
  let trend='flat';
  if(priorE1&&latestE1>priorE1*1.01)trend='up';
  else if(priorE1&&latestE1<priorE1*.99)trend='down';
- return {history:h,sets,measurement,type,bestMetric,bestWeight,bestAssistance,bestReps,bestE1,bestVolume,latestE1,priorE1,trend};
+ const metrics={history:h,sets,measurement,type,bestMetric,bestWeight,bestAssistance,bestReps,bestE1,bestVolume,latestE1,priorE1,trend};
+ analyticsMetricCache.set(exerciseId,metrics);
+ return metrics;
 }
 function lastEightWeeks(){
  const now=startOfWeek(),rows=[];
@@ -534,33 +538,42 @@ function openProgressDay(key){
    </div>`).join('')}
  `);
 }
+// All lifetime records depend on the same immutable-history index. Reuse
+// results during modal searches and navigation until history/catalog changes.
+let analyticsHistoryIndex=null,analyticsMetricCache=new Map(),analyticsRecordsCache=null;
+function analyticsHistorySnapshot(){
+ const index=derivedSessionData();
+ if(analyticsHistoryIndex!==index){
+   analyticsHistoryIndex=index;analyticsMetricCache=new Map();analyticsRecordsCache=null;
+ }
+ return index;
+}
 function lifetimeExerciseRecords(){
- const ids=[...new Set(state.sessions.flatMap(s=>(s.exercises||[]).flatMap(e=>progressionSets(e).length?[e.exerciseId]:[])))];
- return ids.map(id=>{
-   const ex=exById(id),history=exerciseHistory(id);
-   const rows=[];
-   history.forEach(h=>h.sets.forEach(set=>rows.push({set,date:h.date,routineName:h.routineName})));
-   if(!rows.length)return null;
-   const type=exerciseLoadType(id,history.at(-1)||null),measurement=exerciseMeasurementType(id,history.at(-1)||null);
-   const bestMetric=measurement==='reps'?0:Math.max(0,...rows.map(x=>exerciseMetricValue(x.set,measurement)));
-   const byLoad=[...rows].sort((a,b)=>(Number(b.set.weight)||0)-(Number(a.set.weight)||0)||(Number(b.set.reps)||0)-(Number(a.set.reps)||0))[0];
-   const byAssistance=type==='assistance'?[...rows].sort((a,b)=>(Number(a.set.weight)||0)-(Number(b.set.weight)||0)||(Number(b.set.reps)||0)-(Number(a.set.reps)||0))[0]:null;
-   const byE1=[...rows].sort((a,b)=>estimated1RM(b.set.weight,b.set.reps)-estimated1RM(a.set.weight,a.set.reps))[0];
-   const byReps=[...rows].sort((a,b)=>(Number(b.set.reps)||0)-(Number(a.set.reps)||0))[0];
-   const prs=rows.filter(x=>x.set.pr);
-   return {
-     id,ex,history,type,measurement,bestMetric,
-     bestAssistance:byAssistance?(Number(byAssistance.set.weight)||0):null,
-     bestAssistanceReps:byAssistance?(Number(byAssistance.set.reps)||0):0,
-     bestWeight:type==='external'?(Number(byLoad?.set.weight)||0):0,
-     bestWeightReps:Number(byLoad?.set.reps)||0,
-     bestReps:Number(byReps?.set.reps)||0,
-     bestE1:measurement==='reps'&&type==='external'&&byE1?estimated1RM(byE1.set.weight,byE1.set.reps):0,
-     sessions:history.length,
-     lastDate:history.at(-1)?.date||'',
-     lastPRDate:prs.at(-1)?.date||''
-   };
+ const index=analyticsHistorySnapshot();
+ if(analyticsRecordsCache)return analyticsRecordsCache;
+ analyticsRecordsCache=index.workingExerciseIds.map(id=>{
+   const ex=exById(id),allHistory=index.historyByExercise.get(id)||[];
+   const type=exerciseLoadType(id,allHistory.at(-1)||null),measurement=exerciseMeasurementType(id,allHistory.at(-1)||null);
+   const history=allHistory.filter(h=>h.loadType===type&&h.measurementType===measurement);
+   let bestMetric=0,bestWeight=0,bestWeightReps=0,bestAssistance=null,bestAssistanceReps=0,bestE1=0,bestReps=0,lastPRDate='',count=0;
+   for(const h of history)for(const set of h.sets){
+     const value=exerciseMetricValue(set,measurement);
+     if(!(value>0))continue;
+     const weight=Number(set.weight)||0,reps=Number(set.reps)||0;
+     count++;
+     if(measurement!=='reps')bestMetric=Math.max(bestMetric,value);
+     if(weight>bestWeight||(weight===bestWeight&&reps>bestWeightReps)){bestWeight=weight;bestWeightReps=reps;}
+     if(type==='assistance'&&(bestAssistance===null||weight<bestAssistance||(weight===bestAssistance&&reps>bestAssistanceReps))){bestAssistance=weight;bestAssistanceReps=reps;}
+     if(measurement==='reps'&&type==='external')bestE1=Math.max(bestE1,estimated1RM(weight,reps));
+     bestReps=Math.max(bestReps,reps);
+     if(set.pr)lastPRDate=h.date;
+   }
+   if(!count)return null;
+   return {id,ex,history,type,measurement,bestMetric,bestAssistance,bestAssistanceReps,
+     bestWeight:type==='external'?bestWeight:0,bestWeightReps,bestReps,bestE1,
+     sessions:history.length,lastDate:history.at(-1)?.date||'',lastPRDate};
  }).filter(Boolean);
+ return analyticsRecordsCache;
 }
 function recordPrimaryText(r){
  if(r.measurement==='duration')return compactMetricNumber(r.bestMetric)+' sec';
@@ -576,16 +589,20 @@ function recordSecondaryText(r){
  return r.bestE1>0?r.bestE1.toFixed(0)+' '+state.profile.unit+' est. 1RM':r.sessions+' logged sessions';
 }
 function recentPREvents(limit=8){
- const events=[];
- state.sessions.forEach(s=>(s.exercises||[]).forEach(e=>{
-   const seen=new Set();
-   progressionSets(e).forEach(set=>{
-     if(!set.pr||seen.has(set.pr))return;
-     seen.add(set.pr);
-     events.push({date:s.date,sessionId:s.id,exerciseId:e.exerciseId,exercise:exById(e.exerciseId),label:set.pr,weight:Number(set.weight)||0,reps:Number(set.reps)||0});
-   });
- }));
- return events.sort((a,b)=>b.date.localeCompare(a.date)).slice(0,limit);
+ const events=[],count=Math.max(0,Math.floor(Number(limit)||0));
+ if(!count)return events;
+ for(const s of derivedSessionData().sessionsDesc){
+   for(const e of s.exercises||[]){
+     const seen=new Set();
+     for(const set of progressionSets(e)){
+       if(!set.pr||seen.has(set.pr))continue;
+       seen.add(set.pr);
+       events.push({date:s.date,sessionId:s.id,exerciseId:e.exerciseId,exercise:exById(e.exerciseId),label:set.pr,weight:Number(set.weight)||0,reps:Number(set.reps)||0});
+       if(events.length>=count)return events;
+     }
+   }
+ }
+ return events;
 }
 function sessionsBetween(start,end,sessions=state.sessions){
  return sessions.filter(s=>{
@@ -593,10 +610,10 @@ function sessionsBetween(start,end,sessions=state.sessions){
    return Number.isFinite(d.getTime())&&d>=start&&d<end;
  });
 }
-function muscleCoverageSummary(sessions){
+function muscleCoverageSummary(sessions,scoreFor=sessionMuscleScores){
  const byMuscle={};
  (sessions||[]).forEach(session=>{
-   const scores=sessionMuscleScores(session),day=localDateKey(session.date);
+   const scores=scoreFor(session),day=localDateKey(session.date);
    Object.entries(scores).forEach(([muscle,setEq])=>{
      if(!(setEq>0))return;
      const row=byMuscle[muscle]||(byMuscle[muscle]={muscle,name:MUSCLE_REGION_LABELS[muscle]||muscle,setEq:0,sessions:0,days:new Set(),lastDate:''});
@@ -607,17 +624,17 @@ function muscleCoverageSummary(sessions){
  return Object.values(byMuscle).map(row=>({...row,days:row.days.size}))
    .sort((a,b)=>b.setEq-a.setEq||b.sessions-a.sessions||a.name.localeCompare(b.name));
 }
-function muscleCoveragePeriods(reference=new Date()){
+function muscleCoveragePeriods(reference=new Date(),scoreFor=sessionMuscleScores){
  const ref=new Date(reference),weekStart=startOfWeek(ref),weekEnd=new Date(weekStart);weekEnd.setDate(weekEnd.getDate()+7);
  const monthStart=new Date(ref.getFullYear(),ref.getMonth(),1);monthStart.setHours(0,0,0,0);
  const monthEnd=new Date(ref.getFullYear(),ref.getMonth()+1,1);monthEnd.setHours(0,0,0,0);
  const weekSessions=sessionsBetween(weekStart,weekEnd),monthSessions=sessionsBetween(monthStart,monthEnd);
  return {
-   week:{start:weekStart,end:weekEnd,sessions:weekSessions,rows:muscleCoverageSummary(weekSessions)},
-   month:{start:monthStart,end:monthEnd,sessions:monthSessions,rows:muscleCoverageSummary(monthSessions)}
+   week:{start:weekStart,end:weekEnd,sessions:weekSessions,rows:muscleCoverageSummary(weekSessions,scoreFor)},
+   month:{start:monthStart,end:monthEnd,sessions:monthSessions,rows:muscleCoverageSummary(monthSessions,scoreFor)}
  };
 }
-function muscleFrequencyWeeks(weeks=8,reference=new Date(),sessions=state.sessions){
+function muscleFrequencyWeeks(weeks=8,reference=new Date(),sessions=state.sessions,scoreFor=sessionMuscleScores){
  const count=Math.max(1,Math.round(Number(weeks)||8)),current=startOfWeek(reference),periods=[];
  for(let i=count-1;i>=0;i--){
    const start=new Date(current);start.setDate(start.getDate()-i*7);
@@ -625,7 +642,7 @@ function muscleFrequencyWeeks(weeks=8,reference=new Date(),sessions=state.sessio
    const weekSessions=sessionsBetween(start,end,sessions);
    const hits={};
    weekSessions.forEach(session=>{
-     Object.entries(sessionMuscleScores(session)).forEach(([muscle,score])=>{
+     Object.entries(scoreFor(session)).forEach(([muscle,score])=>{
        if(score>0)hits[muscle]=(hits[muscle]||0)+1;
      });
    });
@@ -660,11 +677,11 @@ function muscleFrequencyHtml(data){
    <div class="frequency-legend"><span>Cells = completed sessions involving that muscle during each week.</span><span>1 = light frequency · 2 = moderate · 3+ = high frequency</span></div>
  </div>`;
 }
-function muscleWorkloadComparison(){
+function muscleWorkloadComparison(scoreFor=sessionMuscleScores){
  const currentStart=startOfWeek(),currentEnd=new Date(currentStart);currentEnd.setDate(currentEnd.getDate()+7);
  const priorStart=new Date(currentStart);priorStart.setDate(priorStart.getDate()-28);
- const current=muscleCoverageSummary(sessionsBetween(currentStart,currentEnd));
- const prior=muscleCoverageSummary(sessionsBetween(priorStart,currentStart));
+ const current=muscleCoverageSummary(sessionsBetween(currentStart,currentEnd),scoreFor);
+ const prior=muscleCoverageSummary(sessionsBetween(priorStart,currentStart),scoreFor);
  const currentMap=Object.fromEntries(current.map(x=>[x.muscle,x.setEq]));
  const priorMap=Object.fromEntries(prior.map(x=>[x.muscle,x.setEq/4]));
  const muscles=[...new Set([...Object.keys(currentMap),...Object.keys(priorMap)])];
@@ -673,7 +690,7 @@ function muscleWorkloadComparison(){
 }
 
 function recentStrengthChanges(){
- const ids=[...new Set(state.sessions.flatMap(s=>(s.exercises||[]).map(e=>e.exerciseId)))];
+ const ids=analyticsHistorySnapshot().workingExerciseIds;
  return ids.map(id=>{
    const m=exerciseMetrics(id);if(m.history.length<2||!m.priorE1)return null;
    const delta=m.latestE1-m.priorE1,pct=(delta/m.priorE1)*100;
@@ -938,16 +955,25 @@ function renderAnalyticsContent(host){
  const recentDeloadCount=last30.filter(s=>s.programPhase==='deload').length;
  const volumeTrendText=volumeTrend.pct==null?'—':`${volumeTrend.pct>0?'+':''}${Math.round(volumeTrend.pct)}%`;
  const volumeTrendClass=volumeTrend.pct==null||recentDeloadCount&&volumeTrend.pct<-2?'trend-flat':volumeTrend.pct>2?'trend-up':volumeTrend.pct<-2?'trend-down':'trend-flat';
- const workloads=muscleWorkloadComparison(),maxWorkload=Math.max(1,...workloads.flatMap(x=>[x.current,x.average]));
- const coveragePeriods=muscleCoveragePeriods(),frequency=muscleFrequencyWeeks(8);
+ // Coverage, frequency and workload overlap in date ranges. Reuse each
+ // session's muscle scores for this render only; active/editable data stays live.
+ const scoreCache=new Map();
+ const scoreFor=session=>{
+   if(!scoreCache.has(session))scoreCache.set(session,sessionMuscleScores(session));
+   return scoreCache.get(session);
+ };
+ const workloads=muscleWorkloadComparison(scoreFor),maxWorkload=Math.max(1,...workloads.flatMap(x=>[x.current,x.average]));
+ const coveragePeriods=muscleCoveragePeriods(new Date(now),scoreFor),frequency=muscleFrequencyWeeks(8,new Date(now),state.sessions,scoreFor);
  const records=lifetimeExerciseRecords();
  const recordCards=[...records].sort((a,b)=>(b.lastPRDate||b.lastDate).localeCompare(a.lastPRDate||a.lastDate)).slice(0,6);
  const prEvents=recentPREvents(6);
  const changes=recentStrengthChanges().slice(0,8);
- const used=[...new Set(state.sessions.flatMap(s=>s.exercises.filter(e=>progressionSets(e).length).map(e=>e.exerciseId)))];
+ const used=analyticsHistorySnapshot().workingExerciseIds;
  const recentExercises=used.map(id=>({id,ex:exById(id),...exerciseMetrics(id)})).filter(x=>x.history.length).sort((a,b)=>b.history.at(-1).date.localeCompare(a.history.at(-1).date)).slice(0,8);
+ const routineConfigs=new Map();
+ for(const routine of state.routines)for(const e of routine.exercises||[])if(!routineConfigs.has(e.exerciseId))routineConfigs.set(e.exerciseId,e);
  const coachInsights=used.map(id=>{
-   const r=state.routines.flatMap(x=>x.exercises).find(e=>e.exerciseId===id)||{trainingGoal:'general',resetPercent:7.5,increment:state.settings.defaultIncrement,minReps:state.settings.defaultMin,maxReps:state.settings.defaultMax,sets:state.settings.defaultSets};
+   const r=routineConfigs.get(id)||{trainingGoal:'general',resetPercent:7.5,increment:state.settings.defaultIncrement,minReps:state.settings.defaultMin,maxReps:state.settings.defaultMax,sets:state.settings.defaultSets};
    return {id,ex:exById(id),signal:coachSignal(id,r)};
  }).filter(x=>x.signal&&(x.signal.stalled||x.signal.level==='good')).slice(0,8);
 

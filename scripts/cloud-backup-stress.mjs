@@ -215,5 +215,41 @@ await assert.rejects(()=>identity.signOut(),/Cloud sync offline/);
 assert.equal(identity.snapshot().signedIn,true);
 assert.equal(w.localStorage.getItem('overload_v3'),localBeforeFailure,'blocked sign-out preserves local workouts');
 
+
+ // Account switching must also invalidate backups and verified restore previews.
+ await cloud.registerProvider(fakeBackupProvider);
+ const goodRow=(await cloud.list()).find(row=>row.id===previous.id);
+ assert(goodRow,'fixture has a verified backup for account A');
+ await cloud.prepareRestore(goodRow.id);
+ const secondIdentity={...fakeIdentity,
+  async restoreSession(){return {user:{id:'user-456',email:'other@example.com',provider:'google'}};}
+ };
+ const untouched=w.localStorage.getItem('overload_v3'),beforeObjects=objects.size;
+ await identity.registerProvider(secondIdentity);
+ assert.equal(identity.snapshot().user.id,'user-456');
+ assert.equal(cloud.canUse(),false,'foreign local workspace blocks backups');
+ assert.equal(cloud.snapshot().backups.length,0,'account change clears old backup list');
+ assert.throws(()=>cloud.applyPreparedRestore(),/No verified cloud backup|account or local workspace changed/);
+ await assert.rejects(()=>cloud.backUpNow(),/account or local workspace changed/);
+ assert.equal(objects.size,beforeObjects,'blocked backup must not upload private history');
+ assert.equal(w.localStorage.getItem('overload_v3'),untouched);
+ // A download already underway must not become a restore candidate after a switch.
+ await identity.registerProvider(fakeIdentity);
+ let releaseDownload,startedDownload;
+ const started=new Promise(resolve=>{startedDownload=resolve});
+ const gate=new Promise(resolve=>{releaseDownload=resolve});
+ await cloud.registerProvider({...fakeBackupProvider,
+  async downloadBackup(args){startedDownload();await gate;return fakeBackupProvider.downloadBackup(args);}
+ });
+ const pending=cloud.prepareRestore(goodRow.id);
+ const rejected=assert.rejects(pending,/account or local workspace changed/);
+ await started;
+ await identity.registerProvider(secondIdentity);
+ releaseDownload();
+ await rejected;
+ assert.throws(()=>cloud.applyPreparedRestore(),/No verified cloud backup/);
+ assert.equal(w.localStorage.getItem('overload_v3'),untouched);
+ console.log('V095_BACKUP_ISOLATION_PASS: foreign workspace, stale preview, in-flight restore and local history protection');
+
 dom.window.close();
 console.log('Swole Cat v0.69.4 cloud backup and restore PASS');

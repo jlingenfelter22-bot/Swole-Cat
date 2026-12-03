@@ -44,6 +44,17 @@ assert.match(plugin,/Downloaded APK version does not match the update manifest/,
 assert.match(plugin,/refuses Android versionCode downgrades or reinstalls/,'normal updater must reject downgrade/reinstall');
 assert.match(plugin,/Downloaded APK signing certificate does not match the installed app/,'APK signer must match installed app');
 assert.match(plugin,/github\.com\/" \+ GITHUB_REPO \+ "\/releases\/download\//,'APK host should be pinned to this repo release path');
+
+// Guard against the historical Beta manifest rejection and broad directory trust.
+const guard=plugin.match(/private void validateManifestSource\(String manifestUrl\) \{[\s\S]*?\n    \}/)?.[0];
+assert(guard,'native manifest guard must exist');
+assert.match(guard,/String channel = currentChannel\(\);/);
+assert.match(guard,/String branch = "beta"\.equals\(channel\) \? "beta" : "main";/);
+assert.match(guard,/\+ "\/" \+ branch \+ "\/updates\/" \+ channel \+ "\.json";/);
+assert.match(guard,/manifestUrl\.equals\(trustedManifestUrl\)/);
+assert.match(guard,/manifestUrl\.startsWith\(trustedManifestUrl \+ "\?"\)/);
+assert.doesNotMatch(guard,/trustedPrefix/);
+
 assert.match(receiver,/STATUS_PENDING_USER_ACTION/,'receiver must hand Android user-confirmation intent to the OS UI');
 
 assert.equal(manifest.schema,1);

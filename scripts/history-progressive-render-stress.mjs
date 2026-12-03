@@ -55,6 +55,10 @@ try{
  assert.equal(w.historyRenderNextBatch(),true);
  assert.equal(count(),48);
  assert.strictEqual(firstCard(),firstNode,'append must not reconstruct earlier cards or steal focus');
+ const editButton=firstNode.querySelector('.history-edit-btn');editButton.focus();
+ w.renderHistory();
+ assert.strictEqual(firstCard(),firstNode,'unchanged history refresh preserves rendered nodes');
+ assert.strictEqual(doc.activeElement,editButton,'unchanged history refresh preserves focus');
  assert.equal(w.historyRenderNextBatch(),true);
  assert.equal(count(),72);
  assert.equal(w.historyRenderNextBatch(),true);

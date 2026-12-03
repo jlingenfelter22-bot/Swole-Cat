@@ -250,5 +250,26 @@ assert.equal(controls.getAttribute('aria-hidden'),'true');
 assert.equal(w.document.getElementById('restTimerText').textContent,'1:30','stopped timer does not modify logged sets');
 assert(scrolls.length>=countBefore,'timer keeps normal workout navigation behavior');
 nav.getBoundingClientRect=originalNavRect;
+
+ // Simulate time passing without interval callbacks (background throttling).
+ const realNow=w.Date.now;let now=realNow();
+ w.Date.now=()=>now;
+ try{
+  w.startRestTimer(90);
+  now+=35000;
+  w.dispatchEvent(new w.Event('pageshow'));
+  assert.equal(w.document.getElementById('restTimerText').textContent,'0:55','foreground catches up to elapsed time');
+  w.adjustRestTimer(30);
+  assert.equal(w.document.getElementById('restTimerText').textContent,'1:25','adjustment applies to remaining deadline');
+  now+=85000;
+  w.dispatchEvent(new w.Event('pageshow'));
+  assert(!tray.classList.contains('show'),'expired background rest must not remain visible');
+  assert.equal(w.eval('restDeadlineMs'),null);
+  assert.equal(w.eval('restInterval'),null);
+  w.adjustRestTimer(30);
+  assert(!tray.classList.contains('show'),'stale adjustment cannot resurrect an expired timer');
+ }finally{w.stopRestTimer();w.Date.now=realNow;}
+ console.log('V095_REST_DEADLINE_PASS: elapsed background time, adjustment, expiration and no resurrection');
+
 dom.window.close();
 console.log('PASS v0.87.8: etched cyan/violet side bays, 32px visible/42px touch control faces, 53px unchanged-shape whole-rail lift.');

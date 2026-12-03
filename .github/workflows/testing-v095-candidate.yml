@@ -1,0 +1,144 @@
+name: Build isolated v0.95 Testing candidate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v095-isolated-testing-candidate
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    # Temporary owner-approved, same-repository PR build. Never run on forks.
+    if: github.event.pull_request.number == 105 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'stabilization-v0.95-updater-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact candidate head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check Testing source and unchanged published baseline
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const read=p=>JSON.parse(fs.readFileSync(p,'utf8'));
+          const pkg=read('package.json'),cap=read('capacitor.config.json'),feed=read('updates/testing.json');
+          assert.equal(pkg.version,'0.95.0');
+          assert.equal(pkg.swoleCat.androidVersionCode,149);
+          assert.equal(cap.appId,'com.jlingenfelter.swolecat.testing');
+          assert.equal(feed.channel,'testing');
+          assert.equal(feed.packageId,cap.appId);
+          assert.equal(feed.version,'0.94.1');
+          assert.equal(feed.versionCode,147);
+          assert.equal(feed.signingCertSha256,'d53f277c5b92311d78e9eb3bdb692ad489734797f2430827400213f38b7cee53');
+          assert.equal(feed.sha256,'17a8bcd4e2cf1251bd9abb20838ecd4df1f97dd0457d8826b58eb5f01f781410');
+          assert(!fs.readFileSync('scripts/build-web.mjs','utf8').includes('src/measurement/'),'Canonical draft must not be activated');
+          NODE
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android API 36
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Prepare Android project without signing credentials
+        run: npm run android:prepare
+
+      - name: Install existing Testing key and configure signed debug build
+        env:
+          KEYSTORE_B64: ${{ secrets.SWOLE_CAT_TESTING_KEYSTORE_B64 }}
+          SWOLE_CAT_ENABLE_SIGNING: "1"
+          SWOLE_CAT_SIGNING_BUILD_TYPE: debug
+          SWOLE_CAT_SIGNING_STORE_FILE: swole-cat-testing.jks
+          SWOLE_CAT_SIGNING_STORE_PASSWORD: ${{ secrets.SWOLE_CAT_TESTING_STORE_PASSWORD }}
+          SWOLE_CAT_SIGNING_KEY_ALIAS: ${{ secrets.SWOLE_CAT_TESTING_KEY_ALIAS }}
+          SWOLE_CAT_SIGNING_KEY_PASSWORD: ${{ secrets.SWOLE_CAT_TESTING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64"
+          test -n "$SWOLE_CAT_SIGNING_STORE_PASSWORD"
+          test -n "$SWOLE_CAT_SIGNING_KEY_ALIAS"
+          test -n "$SWOLE_CAT_SIGNING_KEY_PASSWORD"
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > android/app/swole-cat-testing.jks
+          test -s android/app/swole-cat-testing.jks
+          node scripts/configure-android.mjs
+
+      - name: Build signed Testing APK
+        working-directory: android
+        env:
+          SWOLE_CAT_ENABLE_SIGNING: "1"
+          SWOLE_CAT_SIGNING_BUILD_TYPE: debug
+          SWOLE_CAT_SIGNING_STORE_FILE: swole-cat-testing.jks
+          SWOLE_CAT_SIGNING_STORE_PASSWORD: ${{ secrets.SWOLE_CAT_TESTING_STORE_PASSWORD }}
+          SWOLE_CAT_SIGNING_KEY_ALIAS: ${{ secrets.SWOLE_CAT_TESTING_KEY_ALIAS }}
+          SWOLE_CAT_SIGNING_KEY_PASSWORD: ${{ secrets.SWOLE_CAT_TESTING_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Verify exact package, version, persistent certificate and hash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          mkdir -p candidate
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" > candidate/signature.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > candidate/badging.txt
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, shutil
+          out=pathlib.Path('candidate')
+          sig=(out/'signature.txt').read_text()
+          badging=(out/'badging.txt').read_text()
+          certs=re.findall(r'^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\s*$',sig,re.M)
+          expected='d53f277c5b92311d78e9eb3bdb692ad489734797f2430827400213f38b7cee53'
+          assert [c.lower() for c in certs]==[expected], 'Testing signing certificate mismatch'
+          metadata=re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",badging,re.M)
+          assert metadata and metadata.groups()==('com.jlingenfelter.swolecat.testing','149','0.95.0'), 'APK identity/version mismatch'
+          apk=out/'swole-cat-testing-v0.95.0-signed-candidate.apk'
+          shutil.copyfile('android/app/build/outputs/apk/debug/app-debug.apk',apk)
+          sha=hashlib.sha256(apk.read_bytes()).hexdigest()
+          evidence={'commit':os.environ['EXPECTED_HEAD'],'channel':'testing','version':'0.95.0','versionCode':149,'packageId':metadata.group(1),'signingCertSha256':expected,'sha256':sha,'bytes':apk.stat().st_size,'published':False,'deviceAccepted':False}
+          (out/'candidate-evidence.json').write_text(json.dumps(evidence,indent=2)+'\n')
+          (out/'SHA256SUMS.txt').write_text(sha+'  '+apk.name+'\n')
+          print(json.dumps(evidence,indent=2))
+          PY
+
+      - name: Remove private signing key from runner
+        if: always()
+        run: rm -f android/app/swole-cat-testing.jks
+
+      - name: Upload private candidate evidence and APK only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Swole-Cat-Testing-v0.95.0-candidate-${{ github.event.pull_request.head.sha }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14

@@ -355,6 +355,151 @@ assert(!bLocalAfterCreateDelete.queue.some(item=>item.key==='routine:never-synce
 await b.sync.syncNow();
 assert(!backend.records.has(recordKey('sync-user-1','routine','never-synced')),'deleted unsynced record must never be resurrected remotely');
 
+
+ // Reproduce a remote write landing between our initial pull and our own push.
+ // The local upload has a higher sequence, but must not skip the intervening row.
+ const raceProvider=backendProvider();
+ const baseUpdate=raceProvider.updateRecord;
+ let injected=false;
+ raceProvider.updateRecord=async args=>{
+  if(!injected&&args.mutation.type==='profile'){
+   injected=true;
+   const remote={owner_id:args.ownerId,record_type:'routine',record_id:'interleaved-routine',
+    payload_json:{id:'interleaved-routine',name:'Concurrent other-device routine',description:'',trainingMode:'guided',archivedAt:null,exercises:[]},
+    record_version:1,server_change_seq:++backend.seq,source_device_id:'other-device',
+    server_updated_at:new Date().toISOString(),deleted_at:null,schema_version:1,last_mutation_id:'interleaved-insert'};
+   backend.records.set(recordKey(args.ownerId,'routine',remote.record_id),remote);
+  }
+  return baseUpdate(args);
+ };
+ await b.sync.registerProvider(raceProvider);
+ b.w.eval("state.profile.name='Local concurrent edit';save()");
+ await b.sync.captureLocalChanges();
+ await b.sync.syncNow();
+ assert(injected,'fixture must insert an intervening remote change');
+ const raceState=JSON.parse(b.w.localStorage.getItem('overload_v3'));
+ assert.equal(raceState.profile.name,'Local concurrent edit');
+ assert(raceState.routines.some(r=>r.id==='interleaved-routine'),'own upload must not skip a lower-sequence unseen remote write');
+ assert.equal(b.sync.snapshot().conflicts,0,'acknowledged own write must not create a conflict');
+ assert.equal(b.sync.snapshot().queued,0);
+ console.log('V095_SYNC_CURSOR_PASS: interleaved remote write remains visible after own upload');
+
+
+ // A later page failure must not expose earlier pages or advance the cursor.
+ const cursorBefore=JSON.parse(b.w.localStorage.getItem('swolecat-sync-local-v1')).lastCursor;
+ const stateBefore=b.w.eval('JSON.stringify(state)');
+ const rawBefore=b.w.localStorage.getItem('overload_v3');
+ let pageCalls=0;
+ const pageProvider=backendProvider();
+ const fixtureRow=(id,seq,owner='sync-user-1')=>({owner_id:owner,record_type:'routine',record_id:id,
+  payload_json:{id,name:'Synthetic '+id,trainingMode:'guided',exercises:[]},
+  record_version:1,server_change_seq:seq,deleted_at:null,schema_version:1,last_mutation_id:'page-'+id});
+ pageProvider.pullChanges=async ({afterSeq})=>{
+  pageCalls++;
+  if(pageCalls===1)return Array.from({length:500},(_,i)=>fixtureRow('page-'+i,afterSeq+i+1));
+  throw Error('Synthetic second page interrupted');
+ };
+ await b.sync.registerProvider(pageProvider);
+ await assert.rejects(()=>b.sync.syncNow(),/second page interrupted/);
+ assert.equal(pageCalls,2);
+ assert.equal(b.w.eval('JSON.stringify(state)'),stateBefore,'partial pull must not mutate live state');
+ assert.equal(b.w.localStorage.getItem('overload_v3'),rawBefore);
+ assert.equal(JSON.parse(b.w.localStorage.getItem('swolecat-sync-local-v1')).lastCursor,cursorBefore);
+ await b.sync.registerProvider({...backendProvider(),async pullChanges(){return [fixtureRow('foreign',cursorBefore+1,'other-owner')];}});
+ await assert.rejects(()=>b.sync.syncNow(),/mismatched cloud sync record/);
+ assert.equal(b.w.eval('JSON.stringify(state)'),stateBefore,'foreign row must never be applied');
+ // Server commits an upload, but its response is lost. User continues editing.
+ const lost=backendProvider(),lostUpdate=lost.updateRecord;
+ let ackLost=false,originalMutation;
+ lost.updateRecord=async args=>{
+  const result=await lostUpdate(args);
+  if(!ackLost&&args.mutation.type==='profile'){
+   ackLost=true;originalMutation=args.mutation.mutationId;
+   b.w.eval("state.profile.name='Edited during lost acknowledgement';save()");
+   await b.sync.captureLocalChanges();
+   throw Error('Synthetic response lost after server commit');
+  }
+  return result;
+ };
+ await b.sync.registerProvider(lost);
+ b.w.eval("state.profile.name='First upload before lost response';save()");
+ await b.sync.captureLocalChanges();
+ await assert.rejects(()=>b.sync.syncNow(),/response lost/);
+ assert(ackLost);
+ await b.sync.captureLocalChanges();
+ const uncertain=JSON.parse(b.w.localStorage.getItem('swolecat-sync-local-v1'));
+ assert.equal(uncertain.attempted['profile:singleton'].mutationId,originalMutation);
+ assert.notEqual(uncertain.queue.find(m=>m.key==='profile:singleton').mutationId,originalMutation,'changed payload needs a new mutation identity');
+ await b.sync.registerProvider(backendProvider());
+ await b.sync.syncNow();
+ assert.equal(backend.records.get(recordKey('sync-user-1','profile','singleton')).payload_json.name,'Edited during lost acknowledgement');
+ assert.equal(b.sync.snapshot().conflicts,0);
+ assert.equal(b.sync.snapshot().queued,0);
+ // A local edit while a successful upload is outstanding must be queued again.
+ const editing=backendProvider(),editingUpdate=editing.updateRecord;
+ let edited=false;
+ editing.updateRecord=async args=>{
+  const result=await editingUpdate(args);
+  if(!edited&&args.mutation.type==='profile'){
+   edited=true;
+   b.w.eval("state.profile.name='Newer edit during successful upload';save()");
+   await b.sync.captureLocalChanges();
+  }
+  return result;
+ };
+ await b.sync.registerProvider(editing);
+ b.w.eval("state.profile.name='Earlier edit in flight';save()");
+ await b.sync.syncNow();
+ assert(edited);
+ assert.equal(b.sync.snapshot().queued,1,'newer edit must survive acknowledgement');
+ await b.sync.registerProvider(backendProvider());
+ await b.sync.syncNow();
+ assert.equal(backend.records.get(recordKey('sync-user-1','profile','singleton')).payload_json.name,'Newer edit during successful upload');
+ // Conflict resolution uses the current device value rather than an old preview.
+ const conflictRemote=backend.records.get(recordKey('sync-user-1','profile','singleton'));
+ backend.records.set(recordKey('sync-user-1','profile','singleton'),{...conflictRemote,
+  payload_json:{...conflictRemote.payload_json,name:'Concurrent remote profile'},
+  record_version:conflictRemote.record_version+1,server_change_seq:++backend.seq,last_mutation_id:'remote-conflict'});
+ b.w.eval("state.profile.name='First conflicting local edit';save()");
+ await b.sync.syncNow();
+ assert.equal(b.sync.snapshot().conflicts,1);
+ b.w.eval("state.profile.name='Latest local conflict edit';save()");
+ await b.sync.resolveConflict('profile:singleton','local');
+ await b.sync.syncNow();
+ assert.equal(backend.records.get(recordKey('sync-user-1','profile','singleton')).payload_json.name,'Latest local conflict edit');
+ assert.equal(b.sync.snapshot().conflicts,0);
+ console.log('V095_SYNC_RECOVERY_PASS: interrupted pagination, foreign record rejection, lost acknowledgement, newer edits and current conflict resolution');
+
+
+ // Legacy account unit changes must be rejected before any staged data is applied.
+ const originalUnit=b.w.eval('state.profile.unit');
+ const alternateUnit=originalUnit==='lb'?'kg':'lb';
+ const unitRaw=b.w.localStorage.getItem('overload_v3');
+ const unitCursor=JSON.parse(b.w.localStorage.getItem('swolecat-sync-local-v1')).lastCursor;
+ b.w.openSettings();
+ b.w.document.getElementById('pUnit').value=alternateUnit;
+ b.w.saveSettings();
+ assert.equal(b.w.localStorage.getItem('overload_v3'),unitRaw,'linked settings cannot convert weights in place');
+ b.w.closeModal();
+ assert.throws(()=>b.w.syncAssertWorkspaceUnit(alternateUnit),/locked for cloud-linked/);
+ const profileKey=recordKey('sync-user-1','profile','singleton');
+ const profileBefore=structuredClone(backend.records.get(profileKey));
+ // An earlier routine in the same pull must also remain unapplied.
+ const unitChangeRoutine=fixtureRow('legacy-unit-change-routine',++backend.seq);
+ backend.records.set(recordKey('sync-user-1','routine',unitChangeRoutine.record_id),unitChangeRoutine);
+ backend.records.set(profileKey,{...profileBefore,payload_json:{...profileBefore.payload_json,unit:alternateUnit},
+  record_version:profileBefore.record_version+1,server_change_seq:++backend.seq,last_mutation_id:'legacy-unit-change'});
+ await b.sync.registerProvider(backendProvider());
+ await assert.rejects(()=>b.sync.syncNow(),/Cloud weight units differ/);
+ assert.equal(b.w.localStorage.getItem('overload_v3'),unitRaw,'legacy conversion cannot partially change local history');
+ assert.equal(JSON.parse(b.w.localStorage.getItem('swolecat-sync-local-v1')).lastCursor,unitCursor);
+ assert(!b.w.eval('state.routines.some(r=>r.id==="legacy-unit-change-routine")'));
+ backend.records.delete(recordKey('sync-user-1','routine',unitChangeRoutine.record_id));
+ backend.records.set(profileKey,{...profileBefore,record_version:profileBefore.record_version+2,server_change_seq:++backend.seq,last_mutation_id:'legacy-unit-reverted'});
+ await b.sync.syncNow();
+ assert.equal(b.sync.snapshot().conflicts,0);
+ console.log('V095_UNIT_CONTAINMENT_PASS: linked unit change refused, mismatched legacy batch quarantined, local cursor and history preserved');
+
 a.dom.window.close();
 b.dom.window.close();
 

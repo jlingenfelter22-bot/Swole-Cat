@@ -190,8 +190,8 @@ function coachCandidateBaseScore(ex,request){
  if(!primaryHits.length&&secondaryHits.length)score-=36;
  return score;
 }
-function coachDynamicCandidateScore(ex,request,coverage,patternCounts,familyCounts={},primaryCoverage={},count=8){
- let score=coachCandidateBaseScore(ex,request);if(!Number.isFinite(score))return score;
+function coachDynamicCandidateScore(ex,request,coverage,patternCounts,familyCounts={},primaryCoverage={},count=8,baseScoreFor=coachCandidateBaseScore){
+ let score=baseScoreFor(ex,request);if(!Number.isFinite(score))return score;
  const meta=exerciseMuscleMetadata(ex),targets=new Set(request.targetRegions),family=coachMovementFamily(ex);
  if((familyCounts[family]||0)>=coachFamilyCap(family,request,count))return -Infinity;
  meta.primary.filter(m=>targets.has(m)).forEach(m=>{
@@ -442,13 +442,22 @@ function coachCoveragePlan(request,count){
 }
 function coachSelectExercises(request,count){
  count=coachSmartExerciseCount(request,count);
- const pool=visibleExercises(),selected=[],coverage={},primaryCoverage={},patterns={},families={},targets=new Set(request.targetRegions);
+ const pool=visibleExercises(),selected=[],selectedIds=new Set(),coverage={},primaryCoverage={},patterns={},families={},targets=new Set(request.targetRegions);
+ // The base score depends on the current request and training context, not
+ // on the evolving selected set. Scope this cache to ONE synchronous selection.
+ // New days, refinements, preferences and edited histories get fresh scores.
+ const baseScores=new Map();
+ const scoreFor=ex=>{
+   if(!baseScores.has(ex.id))baseScores.set(ex.id,coachCandidateBaseScore(ex,request));
+   return baseScores.get(ex.id);
+ };
+ const dynamicScore=ex=>coachDynamicCandidateScore(ex,request,coverage,patterns,families,primaryCoverage,count,scoreFor);
  let plan=coachCoveragePlan(request,count);
  count=Math.max(count,Math.min(8,plan.core.length));
  plan=coachCoveragePlan(request,count);
  const register=pick=>{
-   if(!pick||selected.some(x=>x.id===pick.id))return false;
-   selected.push(pick);
+   if(!pick||selectedIds.has(pick.id))return false;
+   selected.push(pick);selectedIds.add(pick.id);
    patterns[pick.pattern]=(patterns[pick.pattern]||0)+1;
    const family=coachMovementFamily(pick);families[family]=(families[family]||0)+1;
    const m=exerciseMuscleMetadata(pick);
@@ -458,12 +467,19 @@ function coachSelectExercises(request,count){
    m.secondary.filter(region=>targets.has(region)).forEach(region=>coverage[region]=(coverage[region]||0)+.35);
    return true;
  };
+ // Only the highest-ranked candidate is needed. Keep the previous name
+ // tie-break and stable catalog order for equal names/scores.
  const slotPick=slot=>{
-   const ranked=pool.filter(ex=>!selected.some(x=>x.id===ex.id)&&slot.match(ex))
-     .map(ex=>({ex,score:coachDynamicCandidateScore(ex,request,coverage,patterns,families,primaryCoverage,count)}))
-     .filter(x=>Number.isFinite(x.score))
-     .sort((a,b)=>b.score-a.score||a.ex.name.localeCompare(b.ex.name));
-   return ranked[0]?.ex||null;
+   let best=null,bestScore=-Infinity;
+   for(const ex of pool){
+     if(selectedIds.has(ex.id)||(slot&&!slot.match(ex)))continue;
+     const score=dynamicScore(ex);
+     if(!Number.isFinite(score))continue;
+     if(!best||score>bestScore||(score===bestScore&&ex.name.localeCompare(best.name)<0)){
+       best=ex;bestScore=score;
+     }
+   }
+   return best;
  };
 
  (request.requiredExerciseIds||[]).map(exById).filter(Boolean).forEach(ex=>{
@@ -479,15 +495,15 @@ function coachSelectExercises(request,count){
  const multiTargetPriority=prioritySet.size>0&&coachRequestedTargetKeys(request).length>1;
  const slotPriority=slot=>pool.some(ex=>slot.match(ex)&&exerciseMuscleMetadata(ex).primary.some(region=>prioritySet.has(region)))?1:0;
  const slotNovelty=slot=>pool.some(ex=>{
-   if(selected.some(x=>x.id===ex.id)||!slot.match(ex))return false;
+   if(selectedIds.has(ex.id)||!slot.match(ex))return false;
    const family=coachMovementFamily(ex);
-   return !(families[family]>0)&&Number.isFinite(coachDynamicCandidateScore(ex,request,coverage,patterns,families,primaryCoverage,count));
+   return !(families[family]>0)&&Number.isFinite(dynamicScore(ex));
  })?1:0;
  const slotHistoryNeed=slot=>{
    if(typeof coachRegionNeedAdjustment!=='function')return 0;
    let best=-Infinity;
    pool.forEach(ex=>{
-     if(selected.some(x=>x.id===ex.id)||!slot.match(ex)||!coachExerciseAllowedByConstraints(ex,request))return;
+     if(selectedIds.has(ex.id)||!slot.match(ex)||!coachExerciseAllowedByConstraints(ex,request))return;
      const meta=exerciseMuscleMetadata(ex),regions=meta.primary.filter(r=>targets.has(r));
      regions.forEach(region=>best=Math.max(best,coachRegionNeedAdjustment(region,request)));
    });
@@ -501,11 +517,7 @@ function coachSelectExercises(request,count){
  }
 
  while(selected.length<count){
-   const ranked=pool.filter(ex=>!selected.some(x=>x.id===ex.id))
-     .map(ex=>({ex,score:coachDynamicCandidateScore(ex,request,coverage,patterns,families,primaryCoverage,count)}))
-     .filter(x=>Number.isFinite(x.score))
-     .sort((a,b)=>b.score-a.score||a.ex.name.localeCompare(b.ex.name));
-   const pick=ranked[0]?.ex;if(!pick)break;
+   const pick=slotPick(null);if(!pick)break;
    register(pick);
  }
  const compoundPatterns=new Set(['squat','hinge','horizontal_press','incline_press','vertical_press','horizontal_pull','vertical_pull','lunge']);

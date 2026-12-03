@@ -114,4 +114,125 @@ assert.equal(JSON.stringify(state.routines.find(r=>r.id===rid)),routineBefore,'F
 assert(state.activeWorkout,'workout should remain active throughout navigation');
 
 console.log('Swole Cat live workout flow PASS: compact session chrome, automatic exercise advance, switcher navigation, set rail actions, pending/defer integrity, and history integrity');
+
+ // Simulate a normal app background / reopen with only persisted data.
+ const ei=state.activeWorkout.focusExerciseIndex,si=state.activeWorkout.focusSetIndex;
+ w.updateSet(ei,si,'reps','11');
+ w.updateNotes(ei,'Offline recovery fixture');
+ w.dispatchEvent(new w.Event('pagehide'));
+ const persisted=w.localStorage.getItem('overload_v3');
+ const persistedState=JSON.parse(persisted);
+ assert.equal(persistedState.activeWorkout.exercises[ei].sets[si].reps,11,'pagehide must flush pending set entry');
+ assert.equal(persistedState.activeWorkout.exercises[ei].notes,'Offline recovery fixture');
+ const reopened=new JSDOM(html,{
+  runScripts:'dangerously',url:'https://swole-cat.test/',pretendToBeVisual:true,
+  beforeParse(win){
+   win.localStorage.setItem('overload_v3',persisted);
+   win.fetch=()=>Promise.reject(Error('Synthetic offline workout'));
+   win.alert=()=>{};win.confirm=()=>true;win.scrollTo=()=>{};
+  }
+ });
+ try{
+  await wait(150);
+  const v=reopened.window;
+  v.HTMLElement.prototype.scrollIntoView=()=>{};
+  const readBack=()=>JSON.parse(v.localStorage.getItem('overload_v3'));
+  const recovered=v.eval('state.activeWorkout');
+  assert.equal(recovered.id,persistedState.activeWorkout.id);
+  assert.equal(recovered.exercises[ei].sets[si].reps,11);
+  assert.equal(recovered.exercises[ei].notes,'Offline recovery fixture');
+  assert.equal(recovered.exercises[0].sets[0].done,true,'completed set survives restart');
+  // Attribute the workout to the fixture program to exercise rotation rollback.
+  v.eval('state.activeWorkout.programId=state.programs[0].id;saveActiveWorkout()');
+  v.moveWorkoutExercise(0,1);
+  const before=readBack(),id=before.activeWorkout.id;
+  const savedCount=before.sessions.length,programId=before.activeWorkout.programId;
+  const programBefore=before.programs.find(p=>p.id===programId).nextIndex;
+  const routineBeforeFailure=JSON.stringify(before.routines);
+  const storage=v.SwoleCatRuntime.getService('storage'),write=storage.setItem;
+  let attempted=0;
+  storage.setItem=function(key,value){
+   if(key==='overload_v3'){attempted++;throw new Error('Synthetic quota failure');}
+   return write.call(this,key,value);
+  };
+  try{
+   for(const updateRoutine of [false,true]){
+    v.finalizeWorkout(updateRoutine);
+    assert.equal(v.eval('state.activeWorkout.id'),id,'failed save must leave workout active');
+    assert.equal(v.eval('state.sessions.length'),savedCount,'failed save must not add a phantom session');
+    assert.equal(v.eval('JSON.stringify(state.routines)'),routineBeforeFailure,'failed save must not change routine');
+    assert.equal(v.eval('state.programs.find(p=>p.id===state.activeWorkout.programId).nextIndex'),programBefore,'failed save must not advance rotation');
+    assert.equal(readBack().activeWorkout.id,id,'persisted draft must survive failure');
+    assert.match(v.document.getElementById('modalBody').textContent,/Local storage could not save this workout/);
+   }
+   assert(attempted>=2,'test must actually simulate persistence failure');
+  }finally{storage.setItem=write;}
+  v.finalizeWorkout(true);
+  v.finalizeWorkout(true);
+  const after=readBack();
+  assert.equal(after.activeWorkout,null,'successful retry must clear active draft');
+  assert.equal(after.sessions.length,savedCount+1);
+  assert.equal(after.sessions.filter(s=>s.id===id).length,1,'duplicate completion must not save twice');
+  assert.equal(after.sessions.find(s=>s.id===id).exercises.find(e=>e.notes==='Offline recovery fixture').sets[si].reps,11,'completion must retain recovered set data');
+  assert.equal(after.routines.find(r=>r.id===before.activeWorkout.routineId).exercises[0].exerciseId,before.activeWorkout.exercises[0].exerciseId,'approved routine update must persist with session');
+  const programAfter=after.programs.find(p=>p.id===programId);
+  assert.equal(programAfter.nextIndex,(programAfter.routineIds.indexOf(before.activeWorkout.routineId)+1)%programAfter.routineIds.length);
+  console.log('V095_WORKOUT_RECOVERY_PASS: pagehide flush, offline restart, storage failure rollback, retry and duplicate completion');
+ }finally{reopened.window.close();}
+
+
+ // Delayed first-weight autofill must not target another movement after reordering.
+ // Use deliberately different, eligible synthetic weights to expose an index mixup.
+ w.eval(`for(const [i,e] of state.activeWorkout.exercises.slice(0,2).entries()){
+  e.firstWeightAutofillDone=false;
+  e.sets.forEach((s,j)=>{s.done=false;s.type='working';s.weight=j===0?40+i*30:0;});
+ }`);
+ w.scheduleFirstExerciseWeightAutofill(0,0,40);
+ w.moveWorkoutExercise(0,1);
+ const replacementBefore=w.eval('JSON.stringify(state.activeWorkout.exercises[0])');
+ await wait(110);
+ assert.equal(w.eval('JSON.stringify(state.activeWorkout.exercises[0])'),replacementBefore,'delayed autofill must not modify replacement movement');
+ assert.equal(w.eval('state.activeWorkout.exercises[0].sets[1].weight'),0);
+ // Normal rapid input and explicit completion remain durable.
+ const target=w.eval('state.activeWorkout.exercises[0].sets[0]');
+ for(let reps=7;reps<=13;reps++)w.updateSet(0,0,'reps',String(reps));
+ w.toggleSet(0,0);w.stopRestTimer();
+ assert.equal(read().activeWorkout.exercises[0].sets[0].reps,13);
+ assert.equal(read().activeWorkout.exercises[0].sets[0].done,true);
+ // Cancelled edit must not leak a change; committed edit must survive storage.
+ assert(w.beginWorkoutSetEdit(0,0));
+ w.updateSet(0,0,'reps','14');w.cancelWorkoutSetEdit();
+ assert.equal(read().activeWorkout.exercises[0].sets[0].reps,13);
+ assert(w.beginWorkoutSetEdit(0,0));
+ w.updateSet(0,0,'reps','15');w.commitWorkoutSetEdit();
+ assert.equal(read().activeWorkout.exercises[0].sets[0].reps,15);
+ // Standalone structure-save and cancel failure must not report success.
+ const beforeFailure=read(),draftId=beforeFailure.activeWorkout.id;
+ const storage=w.SwoleCatRuntime.getService('storage'),write=storage.setItem;
+ let failures=0;
+ storage.setItem=function(key,value){
+  if(key==='overload_v3'){failures++;throw Error('Synthetic storage unavailable');}
+  return write.call(this,key,value);
+ };
+ try{
+  assert.equal(w.syncActiveWorkoutStructureToRoutine(),false);
+  assert.equal(w.eval('JSON.stringify(state.routines)'),JSON.stringify(beforeFailure.routines));
+  assert.equal(w.eval('state.activeWorkout.structureDirty'),beforeFailure.activeWorkout.structureDirty);
+  w.cancelWorkout();w.runConfirmedAction();
+  assert.equal(w.eval('state.activeWorkout.id'),draftId);
+  assert.equal(read().activeWorkout.id,draftId);
+  assert.match(w.document.getElementById('modalBody').textContent,/Local storage could not save this cancellation/);
+  assert(failures>=2);
+ }finally{storage.setItem=write;}
+ assert(w.syncActiveWorkoutStructureToRoutine(),'explicit retry must save updated structure');
+ assert.equal(read().activeWorkout.structureDirty,false);
+ w.cancelWorkout();w.runConfirmedAction();
+ assert.equal(read().activeWorkout,null);
+ assert.equal(JSON.stringify(read().sessions),sessionsBefore,'cancel must preserve completed history');
+ // Late input after closing the workout should be a harmless no-op.
+ assert.doesNotThrow(()=>w.updateSet(0,0,'reps','99'));
+ assert.doesNotThrow(()=>w.toggleSet(0,0));
+ assert.equal(read().activeWorkout,null);
+ console.log('V095_WORKOUT_INTERRUPTION_PASS: delayed autofill isolation, rapid input, completed-set edits, routine and cancellation rollback, stale callbacks');
+
 dom.window.close();

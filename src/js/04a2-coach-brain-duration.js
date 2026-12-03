@@ -1,7 +1,7 @@
 // v0.89 Brain planning: bounded time feasibility estimates for generated sessions.
 // Engineering planning estimates, NOT measured session times. No mutations and no network.
 // Uses actual per-exercise sets/reps/rest from current Coach prescription rules.
-function coachBrainSessionTimeEstimate(ids,request,defaults,{explicitConfigById={}}={}){
+function coachBrainSessionTimeEstimate(ids,request,defaults,{explicitConfigById={},prescriptionFor=null}={}){
  const rows=[],selected=(ids||[]).map(id=>typeof id==='string'?exById(id):id).filter(Boolean);
  const hasCompound=selected.some(ex=>COACH_COMPOUND_PATTERNS.has(ex.pattern));
  // User-performed warmup and setup vary. The default is disclosed in previews.
@@ -9,7 +9,7 @@ function coachBrainSessionTimeEstimate(ids,request,defaults,{explicitConfigById=
  let heavierBarbellWarmups=0;
  let seconds=warmupSeconds;
  selected.forEach((ex,i)=>{
-   const p=typeof coachExercisePrescription==='function'?coachExercisePrescription(ex,request,defaults):defaults;
+   const p=prescriptionFor?prescriptionFor(ex):typeof coachExercisePrescription==='function'?coachExercisePrescription(ex,request,defaults):defaults;
    const config=explicitConfigById[ex.id]||{};
    const sets=Math.max(1,Math.min(12,Math.round(Number(config.sets||p.sets||3))));
    const range=Math.max(1,Math.min(50,Number(config.maxReps||p.maxReps||10)));
@@ -54,12 +54,19 @@ function coachBrainTrimToTime(exercises,request,defaults,{retainMinimum=2}={}){
  if(!request?.brainEquipment||!(Number(request.duration)>0))
    return {exercises:[...exercises],time:null,removed:[],setCounts:{},feasible:true};
  const original=[...exercises],selected=[...original],removed=[],setCounts={};
+ // Set-count overrides and equipment transitions are recalculated each trial;
+ // the underlying request-specific exercise prescription is unchanged.
+ const prescriptions=new Map();
+ const prescriptionFor=ex=>{
+   if(!prescriptions.has(ex.id))prescriptions.set(ex.id,coachExercisePrescription(ex,request,defaults));
+   return prescriptions.get(ex.id);
+ };
  const mandatory=new Set(request.requiredExerciseIds||[]);
  const coveredCore=arr=>{
    const slots=coachCoveragePlan(request,arr.length).core;
    return slots.every(slot=>!original.some(slot.match)||arr.some(slot.match));
  };
- let time=coachBrainSessionTimeEstimate(selected,request,defaults,{explicitConfigById:setCounts});
+ let time=coachBrainSessionTimeEstimate(selected,request,defaults,{explicitConfigById:setCounts,prescriptionFor});
  while(time.estimateMinutes>request.duration&&selected.length>retainMinimum){
    let removable=-1;
    for(let i=selected.length-1;i>=0;i--){
@@ -68,7 +75,7 @@ function coachBrainTrimToTime(exercises,request,defaults,{retainMinimum=2}={}){
    }
    if(removable<0)break;
    removed.push(selected.splice(removable,1)[0].id);
-   time=coachBrainSessionTimeEstimate(selected,request,defaults,{explicitConfigById:setCounts});
+   time=coachBrainSessionTimeEstimate(selected,request,defaults,{explicitConfigById:setCounts,prescriptionFor});
  }
  // Only automatically generated set counts may be reduced. Never silently
  // override an explicit requested exercise, user-authored set count, or top/backoff structure.
@@ -77,12 +84,12 @@ function coachBrainTrimToTime(exercises,request,defaults,{retainMinimum=2}={}){
    for(const ex of [...selected].reverse()){
      if(time.estimateMinutes<=request.duration)break;
      if(mandatory.has(ex.id))continue;
-     const p=coachExercisePrescription(ex,request,defaults);
+     const p=prescriptionFor(ex);
      if(p?.setStructure?.type==='top_backoff')continue;
      const current=setCounts[ex.id]?.sets||p.sets||3;
      if(current>2){
        setCounts[ex.id]={sets:2};
-       time=coachBrainSessionTimeEstimate(selected,request,defaults,{explicitConfigById:setCounts});
+       time=coachBrainSessionTimeEstimate(selected,request,defaults,{explicitConfigById:setCounts,prescriptionFor});
      }
    }
  }
