@@ -384,6 +384,92 @@ assert(!backend.records.has(recordKey('sync-user-1','routine','never-synced')),'
  assert.equal(b.sync.snapshot().queued,0);
  console.log('V095_SYNC_CURSOR_PASS: interleaved remote write remains visible after own upload');
 
+
+ // A later page failure must not expose earlier pages or advance the cursor.
+ const cursorBefore=JSON.parse(b.w.localStorage.getItem('swolecat-sync-local-v1')).lastCursor;
+ const stateBefore=b.w.eval('JSON.stringify(state)');
+ const rawBefore=b.w.localStorage.getItem('overload_v3');
+ let pageCalls=0;
+ const pageProvider=backendProvider();
+ const fixtureRow=(id,seq,owner='sync-user-1')=>({owner_id:owner,record_type:'routine',record_id:id,
+  payload_json:{id,name:'Synthetic '+id,trainingMode:'guided',exercises:[]},
+  record_version:1,server_change_seq:seq,deleted_at:null,schema_version:1,last_mutation_id:'page-'+id});
+ pageProvider.pullChanges=async ({afterSeq})=>{
+  pageCalls++;
+  if(pageCalls===1)return Array.from({length:500},(_,i)=>fixtureRow('page-'+i,afterSeq+i+1));
+  throw Error('Synthetic second page interrupted');
+ };
+ await b.sync.registerProvider(pageProvider);
+ await assert.rejects(()=>b.sync.syncNow(),/second page interrupted/);
+ assert.equal(pageCalls,2);
+ assert.equal(b.w.eval('JSON.stringify(state)'),stateBefore,'partial pull must not mutate live state');
+ assert.equal(b.w.localStorage.getItem('overload_v3'),rawBefore);
+ assert.equal(JSON.parse(b.w.localStorage.getItem('swolecat-sync-local-v1')).lastCursor,cursorBefore);
+ await b.sync.registerProvider({...backendProvider(),async pullChanges(){return [fixtureRow('foreign',cursorBefore+1,'other-owner')];}});
+ await assert.rejects(()=>b.sync.syncNow(),/mismatched cloud sync record/);
+ assert.equal(b.w.eval('JSON.stringify(state)'),stateBefore,'foreign row must never be applied');
+ // Server commits an upload, but its response is lost. User continues editing.
+ const lost=backendProvider(),lostUpdate=lost.updateRecord;
+ let ackLost=false,originalMutation;
+ lost.updateRecord=async args=>{
+  const result=await lostUpdate(args);
+  if(!ackLost&&args.mutation.type==='profile'){
+   ackLost=true;originalMutation=args.mutation.mutationId;
+   b.w.eval("state.profile.name='Edited during lost acknowledgement';save()");
+   await b.sync.captureLocalChanges();
+   throw Error('Synthetic response lost after server commit');
+  }
+  return result;
+ };
+ await b.sync.registerProvider(lost);
+ b.w.eval("state.profile.name='First upload before lost response';save()");
+ await b.sync.captureLocalChanges();
+ await assert.rejects(()=>b.sync.syncNow(),/response lost/);
+ assert(ackLost);
+ await b.sync.captureLocalChanges();
+ const uncertain=JSON.parse(b.w.localStorage.getItem('swolecat-sync-local-v1'));
+ assert.equal(uncertain.attempted['profile:singleton'].mutationId,originalMutation);
+ assert.notEqual(uncertain.queue.find(m=>m.key==='profile:singleton').mutationId,originalMutation,'changed payload needs a new mutation identity');
+ await b.sync.registerProvider(backendProvider());
+ await b.sync.syncNow();
+ assert.equal(backend.records.get(recordKey('sync-user-1','profile','singleton')).payload_json.name,'Edited during lost acknowledgement');
+ assert.equal(b.sync.snapshot().conflicts,0);
+ assert.equal(b.sync.snapshot().queued,0);
+ // A local edit while a successful upload is outstanding must be queued again.
+ const editing=backendProvider(),editingUpdate=editing.updateRecord;
+ let edited=false;
+ editing.updateRecord=async args=>{
+  const result=await editingUpdate(args);
+  if(!edited&&args.mutation.type==='profile'){
+   edited=true;
+   b.w.eval("state.profile.name='Newer edit during successful upload';save()");
+   await b.sync.captureLocalChanges();
+  }
+  return result;
+ };
+ await b.sync.registerProvider(editing);
+ b.w.eval("state.profile.name='Earlier edit in flight';save()");
+ await b.sync.syncNow();
+ assert(edited);
+ assert.equal(b.sync.snapshot().queued,1,'newer edit must survive acknowledgement');
+ await b.sync.registerProvider(backendProvider());
+ await b.sync.syncNow();
+ assert.equal(backend.records.get(recordKey('sync-user-1','profile','singleton')).payload_json.name,'Newer edit during successful upload');
+ // Conflict resolution uses the current device value rather than an old preview.
+ const conflictRemote=backend.records.get(recordKey('sync-user-1','profile','singleton'));
+ backend.records.set(recordKey('sync-user-1','profile','singleton'),{...conflictRemote,
+  payload_json:{...conflictRemote.payload_json,name:'Concurrent remote profile'},
+  record_version:conflictRemote.record_version+1,server_change_seq:++backend.seq,last_mutation_id:'remote-conflict'});
+ b.w.eval("state.profile.name='First conflicting local edit';save()");
+ await b.sync.syncNow();
+ assert.equal(b.sync.snapshot().conflicts,1);
+ b.w.eval("state.profile.name='Latest local conflict edit';save()");
+ await b.sync.resolveConflict('profile:singleton','local');
+ await b.sync.syncNow();
+ assert.equal(backend.records.get(recordKey('sync-user-1','profile','singleton')).payload_json.name,'Latest local conflict edit');
+ assert.equal(b.sync.snapshot().conflicts,0);
+ console.log('V095_SYNC_RECOVERY_PASS: interrupted pagination, foreign record rejection, lost acknowledgement, newer edits and current conflict resolution');
+
 a.dom.window.close();
 b.dom.window.close();
 
