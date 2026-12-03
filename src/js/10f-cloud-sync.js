@@ -498,11 +498,23 @@ async function syncPullRemote(ownerId,local){
   }
   if(pageCount>=100)throw new Error('Sync pull exceeded the safety page limit.');
   // No state changes until every page arrives. Re-read local edits after all I/O.
-  const projection=await syncProjectionWithHashes();
-  syncAssertAccount(ownerId);
   const freshLocal=Number(local.lastCursor||0)===0&&Object.keys(local.manifest).length===0&&syncLocalTrainingIsFresh();
   // Validate the entire batch before applying anything, even when profile is last.
   for(const remote of staged)syncAssertRemoteUnit(remote,{fresh:freshLocal});
+  // The cursor may not include the profile (for example, a legacy write
+  // landed while pages were downloading). Re-read it before applying data.
+  const currentProfile=syncNormalizeRemoteRow(await swoleCatSyncProvider.getRecord({ownerId,type:'profile',id:'singleton'}));
+  syncAssertAccount(ownerId);
+  if(currentProfile){
+    if(currentProfile.ownerId!==ownerId||currentProfile.type!=='profile'||currentProfile.id!=='singleton')throw new Error('Mismatched cloud profile record.');
+    const stagedProfile=staged.findLast(row=>row.type==='profile'&&row.id==='singleton');
+    syncAssertRemoteUnit(currentProfile,{fresh:freshLocal&&!!stagedProfile});
+    if(stagedProfile&&(currentProfile.version!==stagedProfile.version||currentProfile.changeSeq!==stagedProfile.changeSeq))throw new Error('Cloud profile changed during download. Retry sync before applying records.');
+  }
+  const projection=await syncProjectionWithHashes();
+  syncAssertAccount(ownerId);
+  // A formerly empty workspace can gain local edits while the check is in flight.
+  if(freshLocal&&!syncLocalTrainingIsFresh()&&currentProfile)syncAssertRemoteUnit(currentProfile);
   const previousState=state;
   state={...state};
   swoleCatSyncApplyingRemote=true;
