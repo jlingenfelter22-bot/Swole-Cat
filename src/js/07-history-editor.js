@@ -128,7 +128,8 @@ function rebuildAllPRs(){
  state.sessions.forEach(s=>(s.exercises||[]).forEach(e=>(e.sets||[]).forEach(set=>set.pr='')));
  const chronological=state.sessions.slice().sort((a,b)=>new Date(a.date)-new Date(b.date));
  chronological.forEach(session=>(session.exercises||[]).forEach(e=>{
-   const prior=priorByExercise[e.exerciseId]||(priorByExercise[e.exerciseId]=[]);
+   const key=JSON.stringify([e.exerciseId,exerciseLoadType(e.exerciseId,e.config),loggedExerciseMeasurement(e)]);
+   const prior=priorByExercise[key]||(priorByExercise[key]=[]);
    (e.sets||[]).forEach(set=>{
      if(!set.done||!isProgressionSet(set)||exerciseMetricValue(set,loggedExerciseMeasurement(e))<=0)return;
      const cfg={...e.config,measurementType:loggedExerciseMeasurement(e)};
