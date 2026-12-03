@@ -187,4 +187,21 @@ console.log('PASS: assistance decreases; bodyweight reps only; weighted loads in
  assert.equal(converted.sessions[0].exercises[1].sets[0].durationSeconds,35);
  console.log('V095_LOCAL_UNIT_PASS: unit roundtrip, historical increment, metric invariance and zero increment');
 
+
+ // Rebuilding historical records must not compare resistance against assistance.
+ const historyFixture=[
+ {id:'incompatible-load',date:new Date(Date.now()-3*86400000).toISOString(),exercises:[{exerciseId:'lib_32',config:{loadType:'external'},sets:[pr(200,12)]}]},
+ {id:'assist-baseline',date:new Date(Date.now()-2*86400000).toISOString(),exercises:[{exerciseId:'lib_32',config:{loadType:'assistance'},sets:[pr(65,10)]}]},
+ {id:'assist-improved',date:new Date(Date.now()-86400000).toISOString(),exercises:[{exerciseId:'lib_32',config:{loadType:'assistance'},sets:[pr(60,10)]}]}
+ ];
+ w.eval('state.sessions='+JSON.stringify(historyFixture)+';rebuildAllPRs();save()');
+ let historyState=read();
+ assert.equal(historyState.sessions[1].exercises[0].sets[0].pr,'','first assistance exposure is a baseline, not a PR against resistance');
+ assert.match(historyState.sessions[2].exercises[0].sets[0].pr,/Less assistance PR/);
+ assert.equal(w.exerciseMetrics('lib_32').sets.length,2,'analytics should not combine resistance and assistance');
+ const clustered=Array.from({length:3},(_,i)=>({id:'cluster-'+i,date:new Date(Date.now()-(3-i)*86400000).toISOString(),exercises:[{exerciseId:'lib_116',sets:[{...pr(100,10),rir:0}]}]}));
+ w.eval('state.sessions='+JSON.stringify(clustered)+';save()');
+ assert.equal(w.coachSignal('lib_116',config).stalled,false,'three clustered workouts do not establish a multi-week stall');
+ console.log('V095_PR_HISTORY_PASS: separate historical semantics and time-aware live plateau signals');
+
 dom.window.close();
