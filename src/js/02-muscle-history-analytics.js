@@ -446,9 +446,10 @@ function workoutRecapHtml(session,{updateRoutine=false,progressHighlights=[],his
 }
 function exerciseHistory(exerciseId){return derivedSessionData().historyByExercise.get(exerciseId)||[];}
 function exerciseMetrics(exerciseId){
- const h=exerciseHistory(exerciseId).filter(row=>row.programPhase!=='deload'),sets=h.flatMap(x=>x.sets);
- const measurement=exerciseMeasurementType(exerciseId,h.at(-1)||null);
- const type=exerciseLoadType(exerciseId,h.at(-1)||null);
+ const history=exerciseHistory(exerciseId).filter(row=>row.programPhase!=='deload');
+ const measurement=exerciseMeasurementType(exerciseId,history.at(-1)||null);
+ const type=exerciseLoadType(exerciseId,history.at(-1)||null);
+ const h=history.filter(row=>row.measurementType===measurement&&row.loadType===type),sets=h.flatMap(x=>x.sets).filter(s=>exerciseMetricValue(s,measurement)>0);
  const metricRows=measurement==='reps'?sets:sets.filter(x=>exerciseMetricValue(x,measurement)>0);
  const bestMetric=measurement==='reps'?0:Math.max(0,...metricRows.map(x=>exerciseMetricValue(x,measurement)));
  const bestWeight=measurement==='reps'&&type==='external'&&sets.length?Math.max(...sets.map(x=>Number(x.weight)||0)):0;
