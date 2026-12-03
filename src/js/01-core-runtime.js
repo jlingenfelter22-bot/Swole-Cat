@@ -721,17 +721,7 @@ function startRoutineFresh(id,programId=null){
      if(loadType!=='external'||exerciseMeasurementType(re.exerciseId,re)!=='reps'){normalConfig.adaptiveProgression=false;normalConfig.setStructure=null;normalConfig.progressionStrategy='double';}
      const reducedSets=isDeload?Math.max(1,Math.ceil((Number(re.sets)||1)/2)):Math.max(1,Number(re.sets)||1);
      const config=isDeload?{...normalConfig,sets:reducedSets,setStructure:null,adaptiveProgression:false}:normalConfig;
-     const normalRec=buildRecommendation(normalConfig,prev,re.exerciseId);
-     const priorWorking=progressionSets(prev);
-     const rec=isDeload?{
-       status:'deload',
-       weights:Array.from({length:reducedSets},(_,i)=>Number(priorWorking[i]?.weight??priorWorking[0]?.weight??0)),
-       targetReps:Array(reducedSets).fill(Math.max(1,Number(config.minReps)||8)),
-       targetValues:Array(reducedSets).fill(exerciseMovementProfile(re.exerciseId,config).min),
-       weight:Number(priorWorking[0]?.weight)||0,
-       headline:'Deload · Fewer working sets',
-       detail:'Lighter training stress by design. Performance from this week will not lower your normal progression baseline.'
-     }:normalRec;
+     const rec=isDeload?buildDeloadRecommendation(config,prev,re.exerciseId):buildRecommendation(normalConfig,prev,re.exerciseId);
      return {exerciseId:re.exerciseId,routineIndex,config,targetOverride:null,supersetId:re.supersetGroup||null,skipped:false,expanded:routineIndex===0,sets:activeSetsFromRoutineExercise({...re,sets:reducedSets,setStructure:config.setStructure},rec,exById(re.exerciseId)),notes:''};
    })
  };
