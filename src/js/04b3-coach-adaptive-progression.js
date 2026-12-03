@@ -8,10 +8,10 @@ const COACH_ADAPTIVE_VERSION='0.60.0';
 function coachProgressionExposureRows(exerciseId,referenceMs=Date.now(),limit=8){
  if(exerciseLoadType(exerciseId)!=='external')return [];
  const rows=exerciseHistory(exerciseId)
-   .filter(row=>row.programPhase!=='deload'&&new Date(row?.date||0).getTime()<=referenceMs)
+   .filter(row=>row.programPhase!=='deload'&&row.loadType==='external'&&row.measurementType==='reps'&&row.sets?.some(s=>Number(s.weight)>0&&Number(s.reps)>0)&&new Date(row?.date||0).getTime()<=referenceMs)
    .slice(-Math.max(2,Number(limit)||8));
  return rows.map(row=>{
-   const sets=(row.sets||[]).filter(s=>Number(s.weight)>=0&&Number(s.reps)>0);
+   const sets=(row.sets||[]).filter(s=>Number(s.weight)>0&&Number(s.reps)>0);
    const e1s=sets.map(s=>estimated1RM(s.weight,s.reps));
    const rir=sets.map(s=>s.rir).filter(v=>v!==''&&v!=null&&Number.isFinite(Number(v))).map(Number);
    const topRir=sets.filter(s=>s.role==='top').map(s=>s.rir).filter(v=>v!==''&&v!=null&&Number.isFinite(Number(v))).map(Number);
@@ -142,7 +142,7 @@ function coachAdaptiveReasonText(ex,request){
 function coachAdaptiveRecommendation(config,prev,exerciseId){
  const topBackoff=config?.progressionStrategy==='top_backoff'||config?.setStructure?.type==='top_backoff';
  if(!topBackoff&&!config?.adaptiveProgression)return null;
- const done=progressionSets(prev);
+ const done=comparableProgressionSets(prev,exerciseId,config);
  if(!topBackoff){
    if(!done.length||!exerciseId)return null;
    // The saved rep ceiling is authoritative. Once every required working set
@@ -178,14 +178,18 @@ function coachAdaptiveRecommendation(config,prev,exerciseId){
      detail:`Use a controlled top set for ${topMin}–${topMax} reps, then ${backoffSets} backoff set${backoffSets===1?'':'s'} for ${backMin}–${backMax}. Working weight still comes from you, not a population estimate.`
    };
  }
- const previousTop=done.find(s=>s.role==='top')||done[0],topWeight=Math.max(0,Number(previousTop?.weight)||0),topReps=Math.max(0,Number(previousTop?.reps)||0);
- const topRIR=previousTop?.rir!==''&&previousTop?.rir!=null&&Number.isFinite(Number(previousTop.rir))?Number(previousTop.rir):null;
- const targetRIR=Number.isFinite(Number(config.targetRIR))?Number(config.targetRIR):2;
+ const explicitRoles=done.some(s=>s.role==='top'||s.role==='backoff');
+ const previousTops=(explicitRoles?done.filter(s=>s.role==='top'):done.slice(0,topSets)).slice(0,topSets);
+ const topWeight=Math.max(0,Number(previousTops[0]?.weight??done[0]?.weight)||0);
+ const topReps=previousTops.length?Math.min(...previousTops.map(s=>Math.max(0,Number(s.reps)||0))):0;
+ const targetRIR=config.targetRIR!=null&&config.targetRIR!==''&&Number.isFinite(Number(config.targetRIR))?Number(config.targetRIR):2;
+ const topsComplete=previousTops.length===topSets&&previousTops.every(s=>Number(s.weight)===topWeight);
+ const effortAllows=previousTops.every(s=>s.rir==null||s.rir===''||!Number.isFinite(Number(s.rir))||Number(s.rir)>=Math.max(0,targetRIR-1));
  const profile=exerciseId?coachMultiWeekExerciseProfile(exerciseId,Date.now()):null;
  const adaptiveHold=!!config?.adaptiveProgression&&['plateau_high_effort','performance_dip'].includes(profile?.status);
  let nextTopWeight=topWeight,nextTopReps=Math.max(topMin,Math.min(topMax,topReps||topMin)),status=adaptiveHold?'adaptive_hold':'hold';
- const earnedLoad=!adaptiveHold&&topReps>=topMax&&(topRIR==null||topRIR>=Math.max(0,targetRIR-1));
- if(earnedLoad&&inc>0){
+ const earnedLoad=!adaptiveHold&&topsComplete&&topReps>=topMax&&effortAllows;
+ if(earnedLoad&&inc>0&&topWeight>0&&inc/topWeight<=.10){
    nextTopWeight=roundLoad(topWeight+inc);nextTopReps=topMin;status='load';
  }else if(!adaptiveHold&&topReps<topMax){
    nextTopReps=Math.min(topMax,Math.max(topMin,topReps+1));status='reps';
