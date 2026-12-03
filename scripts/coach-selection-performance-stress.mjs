@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {coachSelectionReferenceSource} from './fixtures/coach-selection-reference.mjs';
+import {coachSelectionReferenceSource,coachDurationReferenceSource} from './fixtures/coach-selection-reference.mjs';
 const dom=new JSDOM(fs.readFileSync('/tmp/swole-cat-test.html','utf8'),{
  runScripts:'dangerously',url:'https://swole-cat.test/',pretendToBeVisual:true,
  beforeParse(w){w.localStorage.setItem('overload_v3',JSON.stringify({ui:{onboardingDone:true,haptics:false,keepAwake:false}}));w.fetch=()=>Promise.reject(Error('Synthetic offline'));w.alert=()=>{};w.confirm=()=>true;w.scrollTo=()=>{};}
@@ -10,7 +10,7 @@ try{
  await new Promise(resolve=>setTimeout(resolve,180));
  const w=dom.window,now=Date.now();
  w.Date.now=()=>now;
- w.eval(coachSelectionReferenceSource);
+ w.eval(coachSelectionReferenceSource);w.eval(coachDurationReferenceSource);
  const fixture=w.installRegressionFixturePlan();
  w.startProgramWorkout(fixture.program.id);
  const history=Array.from({length:300},(_,i)=>({id:'coach-'+i,date:new Date(now-(i+1)*86400000).toISOString(),
@@ -58,5 +58,22 @@ try{
  w.eval('state.sessions=[];save()');
  compare(req,7);
  assert(optimizedCalls<referenceCalls,'representative prompts must reduce base scoring work');
+ const longReq=w.coachParsePrompt('75 minute full body strength workout at the gym','strength');
+ longReq.referenceDate=new Date(now).toISOString();
+ longReq.brainEquipment=longReq.brainEquipment||{choice:'gym'};
+ const defaults=w.coachProgrammingDefaults('strength',75);
+ const chosen=w.coachSelectExercises(longReq,6);
+ assert(chosen.length>=3);
+ const shortReq={...longReq,duration:15};
+ const prescribe=w.coachExercisePrescription;let prescriptionCalls=0;
+ w.coachExercisePrescription=function(...args){prescriptionCalls++;return prescribe.apply(this,args)};
+ try{
+   const reference=w.coachBrainTrimToTimeReference(chosen,shortReq,defaults);const oldCalls=prescriptionCalls;
+   prescriptionCalls=0;const optimized=w.coachBrainTrimToTime(chosen,shortReq,defaults);
+   assert.equal(JSON.stringify(optimized),JSON.stringify(reference),'trimmed plan and detailed time estimates match');
+   assert(prescriptionCalls<=chosen.length,'each selected exercise prescription is evaluated at most once');
+   assert(prescriptionCalls<oldCalls,'short time budget triggers repeated estimates in the reference');
+   console.log('V095_COACH_DURATION_PASS '+JSON.stringify({oldCalls,newCalls:prescriptionCalls}));
+ }finally{w.coachExercisePrescription=prescribe;}
  console.log('V095_COACH_SELECTION_PASS '+JSON.stringify({cases:cases.length,referenceCalls,optimizedCalls}));
 }finally{dom.window.close();}
