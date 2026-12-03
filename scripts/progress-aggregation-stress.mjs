@@ -64,5 +64,8 @@ try{
   for(let i=0;i<20;i++)assert.equal(w.lifetimeExerciseRecords(),cachedRecords);
   assert.equal(calls,0);
  }finally{w.exerciseMetricValue=metricFn;}
+ const beforeRebuild=w.lifetimeExerciseRecords();
+ w.rebuildAllPRs();
+ assert.notEqual(w.lifetimeExerciseRecords(),beforeRebuild,'PR reconstruction invalidates lifetime label cache even without array replacement');
  console.log('V095_PROGRESS_AGGREGATION_PASS: load-aware records, tie handling, warm cache, invalidation, bounded recent PRs and per-render muscle reuse');
 }finally{dom.window.close();}
