@@ -392,6 +392,7 @@ async function syncCaptureLocalChanges(){
   if(!user?.id||syncLoadLocal().pausedAfterErase||syncForeignAccountBlocked(user.id))return syncPublicSnapshot();
   const local=syncEnsureOwner(user.id);
   const projection=await syncProjectionWithHashes();
+  syncAssertAccount(user.id);
 
   for(const [key,record] of projection){
     if(local.conflicts[key])continue;
@@ -444,6 +445,7 @@ async function syncRegisterCurrentDevice(ownerId,local){
         last_seen_at:new Date().toISOString()
       }
     });
+    syncAssertAccount(ownerId);
     if(!result?.collision)return deviceId;
 
     local.deviceId=globalThis.crypto?.randomUUID?.()||uid();
@@ -476,6 +478,13 @@ async function syncPullRemote(ownerId,local){
     const localRecord=projection.get(key)||null;
     const manifest=local.manifest[key]||null;
     const remoteHash=remote.deletedAt?null:syncHashPayload(remote.payload);
+    // A push acknowledgement may already be in the manifest, but never
+    // advances the ordered pull cursor. Re-reading that row is harmless and
+    // must not conflict with edits made since the acknowledged upload.
+    if(manifest&&manifest.serverVersion===remote.version&&manifest.hash===remoteHash&&manifest.deleted===!!remote.deletedAt){
+      if(remote.changeSeq>Number(local.lastCursor||0))local.lastCursor=remote.changeSeq;
+      continue;
+    }
     let localDirty=false;
 
     if(manifest){
@@ -566,7 +575,8 @@ async function syncPushQueue(ownerId,local,deviceId){
     if(!remote?.version)throw new Error('Sync server did not return the saved record version.');
     local.manifest[mutation.key]=syncManifestEntry(remote,mutation.hash);
     local.queue=local.queue.filter(item=>item.mutationId!==mutation.mutationId);
-    if(remote.changeSeq>Number(local.lastCursor||0))local.lastCursor=remote.changeSeq;
+    // Only a sequential pull can advance the cursor. A write acknowledgement
+    // may have a higher sequence than unseen changes from another device.
     pushed++;
     syncSaveLocal(local);
   }
