@@ -55,7 +55,7 @@ function exerciseDefaultRoutineConfig(exerciseId,settings=state.settings,goal='g
  return {exerciseId,sets:Math.max(1,Number(settings?.defaultSets)||3),minReps:repRange[0],maxReps:Math.max(repRange[0],repRange[1]),
    minDurationSeconds:20,maxDurationSeconds:45,minDistanceMeters:state.profile.unit==='kg'?10:distanceToMeters(30),
    maxDistanceMeters:state.profile.unit==='kg'?30:distanceToMeters(100),
-   measurementType:'auto',loadType:'auto',increment:Math.max(0,Number(settings?.defaultIncrement)||5),mode:'double',
+   measurementType:'auto',loadType:'auto',increment:Math.max(0,finiteNumber(settings?.defaultIncrement??5,5)),mode:'double',
    restSeconds:profile.measurement==='duration'?75:profile.measurement==='distance'?90:120};
 }
 function exerciseMetricValue(set,measurement){
