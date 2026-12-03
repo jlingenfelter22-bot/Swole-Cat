@@ -971,7 +971,7 @@ function routineExerciseFromWorkout(e){
    supersetGroup:e.supersetId||null
  };
 }
-function syncActiveWorkoutStructureToRoutine(){
+function syncActiveWorkoutStructureToRoutine(options={}){
  const w=state.activeWorkout;if(!w)return false;
  if(w.programPhase==='deload'){
   showToast('Deload set counts are temporary. Edit the saved routine separately.');return false;
@@ -986,7 +986,7 @@ function syncActiveWorkoutStructureToRoutine(){
    e.supersetId=r.exercises[i]?.supersetGroup||null;
  });
  w.structureDirty=false;
- saveActiveWorkout();renderRoutines();renderHome();
+ if(options.persist!==false){saveActiveWorkout();renderRoutines();renderHome();}
  return true;
 }
 function workoutStructureRowsHtml(){
@@ -1963,7 +1963,14 @@ function finalizeWorkout(updateRoutine=false){
  const w=state.activeWorkout;if(!w)return;
  stopWorkoutHoldTimer(true);
  stopRestTimer();
- if(updateRoutine&&!syncActiveWorkoutStructureToRoutine())updateRoutine=false;
+ // Completion must commit the session, routine update and program advance together.
+ const previousWorkout=updateRoutine?cloneData(w):w;
+ const previousRoutines=state.routines.map(r=>updateRoutine&&r.id===w.routineId?cloneData(r):r);
+ const previousSessions=state.sessions;
+ const previousProgram=w.programId?programById(w.programId):null;
+ const previousNextIndex=previousProgram?.nextIndex;
+ const previousMeta=cloneData(state.meta);
+ if(updateRoutine&&!syncActiveWorkoutStructureToRoutine({persist:false}))updateRoutine=false;
  closeModal();
  const end=new Date(),duration=Math.max(0,Math.round(workoutElapsedMs(w,end.getTime())/60000));
  const session={id:w.id,routineId:w.routineId,routineName:w.routineName,trainingMode:normalizeTrainingMode(w.trainingMode),
@@ -1973,6 +1980,19 @@ function finalizeWorkout(updateRoutine=false){
  const progressHighlights=sessionProgressHighlights(session,state.sessions);
  state.sessions=[...state.sessions,session];
  advanceProgramAfterWorkout(session);
- state.activeWorkout=null;save();updateActiveWorkoutChrome();releaseWakeLock();haptic([40,45,100]);renderHome();go('home',{resetHistory:true});
+ state.activeWorkout=null;
+ if(!save()){
+   state.sessions=previousSessions;
+   state.routines=previousRoutines;
+   if(previousProgram)previousProgram.nextIndex=previousNextIndex;
+   state.activeWorkout=previousWorkout;
+   state.meta=previousMeta;
+   updateActiveWorkoutChrome();renderWorkout();
+   openModal('Workout not saved',
+    '<div class="notice"><b>Local storage could not save this workout.</b><br>Your workout is still open. Free device storage or resolve the storage issue before retrying. Do not close or reset the app while unsaved data remains.</div>'+
+    '<div class="actions"><button class="btn green" onclick="finalizeWorkout('+String(updateRoutine)+')">Retry finish</button><button class="btn secondary" onclick="closeModal()">Keep working out</button></div>');
+   return;
+ }
+ updateActiveWorkoutChrome();releaseWakeLock();haptic([40,45,100]);renderHome();go('home',{resetHistory:true});
  openModal('Workout complete',workoutRecapHtml(session,{updateRoutine,progressHighlights}));
 }
