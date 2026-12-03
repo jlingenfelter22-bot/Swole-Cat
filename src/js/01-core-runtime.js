@@ -186,15 +186,16 @@ SwoleCatRuntime.registerService('state',{
  requestSave(){return save()}
 });
 const navigationRenderRevision={home:-1,routines:-1,exercises:-1,history:-1,analytics:-1};
-let derivedSessionCacheSource=null,derivedSessionCacheLength=-1,derivedSessionCache=null;
+let derivedSessionCacheSource=null,derivedSessionCacheLength=-1,derivedSessionCatalogSource=null,derivedSessionCatalogLength=-1,derivedSessionCache=null;
 let exerciseCatalogCacheSource=null,exerciseCatalogCacheLength=-1,exerciseCatalogCache=null;
 let navigationRefreshFrame=null;
 
 function derivedSessionData(){
  const source=state.sessions;
- if(derivedSessionCache&&derivedSessionCacheSource===source&&derivedSessionCacheLength===source.length)return derivedSessionCache;
+ const catalog=state.customExercises;
+ if(derivedSessionCache&&derivedSessionCacheSource===source&&derivedSessionCacheLength===source.length&&derivedSessionCatalogSource===catalog&&derivedSessionCatalogLength===catalog.length)return derivedSessionCache;
  const sessionsDesc=source.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)));
- const sessionsByDate=new Map(),historyByExercise=new Map(),previousByExercise=new Map(),loggedExerciseIds=new Set(),sessionsByProgram=new Map(),sessionsByRoutine=new Map();
+ const sessionsByDate=new Map(),historyByExercise=new Map(),previousByExercise=new Map(),loggedExerciseIds=new Set(),sessionsByProgram=new Map(),sessionsByRoutine=new Map(),entriesByExercise=new Map();
  sessionsDesc.forEach(session=>{
    const dateKey=localDateKey(session.date);
    if(dateKey){
@@ -210,7 +211,11 @@ function derivedSessionData(){
      sessionsByRoutine.get(session.routineId).push(session);
    }
    (session.exercises||[]).forEach(e=>{
-     const working=progressionSets(e),all=completedSets(e);
+     // Keep references to original exercise entries so compatibility checks use
+     // current config and set data without repeatedly sorting the entire history.
+     if(!entriesByExercise.has(e.exerciseId))entriesByExercise.set(e.exerciseId,[]);
+     entriesByExercise.get(e.exerciseId).push({session,exercise:e});
+     const all=completedSets(e),working=all.filter(isProgressionSet);
      if(all.length)loggedExerciseIds.add(e.exerciseId);
      if(session.programPhase!=='deload'&&working.length&&!previousByExercise.has(e.exerciseId))previousByExercise.set(e.exerciseId,{date:session.date,...e});
      if(!working.length)return;
@@ -219,9 +224,10 @@ function derivedSessionData(){
    });
  });
  historyByExercise.forEach(rows=>rows.sort((a,b)=>String(a.date).localeCompare(String(b.date))));
- derivedSessionCache={sessionsDesc,sessionsByDate,sessionsByProgram,sessionsByRoutine,historyByExercise,previousByExercise,loggedExerciseIds};
+ derivedSessionCache={sessionsDesc,sessionsByDate,sessionsByProgram,sessionsByRoutine,historyByExercise,previousByExercise,loggedExerciseIds,entriesByExercise};
  derivedSessionCacheSource=source;
  derivedSessionCacheLength=source.length;
+ derivedSessionCatalogSource=catalog;derivedSessionCatalogLength=catalog.length;
  return derivedSessionCache;
 }
 
