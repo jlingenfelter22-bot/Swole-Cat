@@ -36,7 +36,8 @@ function coachPhase4ExerciseEvidence(exerciseId,referenceMs=Date.now()){
  // per training day. Its estimated trend cannot safely be reused if those
  // raw rows include duplicates or a session-level measurement/load override.
  // Fail closed instead of showing an apparently stronger multi-week claim.
- const raw=coachProgressionExposureRows(exerciseId,now,8);
+ // Inspect unfiltered evidence before the adaptive engine removes incompatible rows.
+ const raw=exerciseHistory(exerciseId).filter(r=>r.programPhase!=='deload'&&Number.isFinite(Date.parse(r.date))&&Date.parse(r.date)<=now).slice(-8);
  const rows=coachPhase4DistinctExposureRows(exerciseId,now);
  if(raw.some(r=>r.loadType!=='external'||r.measurementType!=='reps'))
   return {...base,reason:'mixed_load_or_measurement_history'};
