@@ -138,6 +138,8 @@ function rebuildAllPRs(){
        durationSeconds:Number(set.durationSeconds)||0,distanceMeters:Number(set.distanceMeters)||0});
    });
  }));
+ // A rebuild can change PR labels without changing the history array identity.
+ analyticsRecordsCache=null;
 }
 function editCompletedWorkout(id){
  const s=state.sessions.find(x=>x.id===id);if(!s)return;
