@@ -845,6 +845,7 @@ function advanceSupersetAfterSet(ei,si){
  for(const oi of ordered){
    const oe=w.exercises[oi],targetSi=workingSetIndexAtRound(oe,round);
    if(targetSi>=0&&!oe.sets[targetSi].done){
+     stopRestTimer(); // A round in progress must not retain a previous round's rest.
      w.focusExerciseIndex=oi;w.focusSetIndex=targetSi;
      w.deferredExerciseIndexes=(w.deferredExerciseIndexes||[]).filter(function(i){return i!==oi});
      w.exercises.forEach(function(x,i){x.expanded=i===oi});
@@ -1505,7 +1506,10 @@ function focusedCoachTargetHtml(e,ei,ex,prev){
 // The hold stopwatch records an actual duration, never a prescribed target.
 // It is transient, pauses if the app becomes hidden, and never auto-completes a set.
 let workoutHoldClock=null;
-function workoutHoldTimerMatches(ei,si){return !!workoutHoldClock&&workoutHoldClock.ei===ei&&workoutHoldClock.si===si}
+function workoutHoldTimerMatches(ei,si){
+ const clock=workoutHoldClock,w=state.activeWorkout,e=w?.exercises?.[ei];
+ return !!clock&&clock.workout===w&&clock.exercise===e&&clock.exerciseId===e?.exerciseId&&clock.set===e?.sets?.[si];
+}
 function holdTimerDisplay(ei,si){
  const elapsed=workoutHoldTimerMatches(ei,si)?Math.max(0,(Date.now()-workoutHoldClock.startedAt)/1000+workoutHoldClock.elapsed):0;
  const seconds=Math.floor(elapsed);return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
@@ -1517,8 +1521,9 @@ function paintWorkoutHoldTimer(){
 function stopWorkoutHoldTimer(record=true){
  const clock=workoutHoldClock;if(!clock)return false;
  clearInterval(clock.interval);workoutHoldClock=null;
- const e=state.activeWorkout?.exercises?.[clock.ei],set=e?.sets?.[clock.si];
- if(record&&set&&!set.done){
+ const w=state.activeWorkout,e=clock.exercise,set=clock.set;
+ // Only the original movement/set can receive this measured time, even after reordering.
+ if(record&&w===clock.workout&&w.exercises.includes(e)&&e.exerciseId===clock.exerciseId&&e.sets.includes(set)&&!set.done){
   const actual=Math.max(0,Math.round((clock.elapsed+(Date.now()-clock.startedAt)/1000)*10)/10);
   if(actual>0){set.durationSeconds=actual;set.metricRecorded=true;set.pr='';saveActiveWorkout()}
  }
@@ -1531,7 +1536,7 @@ function toggleWorkoutHoldTimer(ei,si){
   stopWorkoutHoldTimer(true);renderWorkout();return;
  }
  if(workoutHoldClock)stopWorkoutHoldTimer(true);
- workoutHoldClock={ei,si,startedAt:Date.now(),elapsed:0,interval:setInterval(paintWorkoutHoldTimer,200)};
+ workoutHoldClock={ei,si,workout:state.activeWorkout,exercise:e,exerciseId:e.exerciseId,set,startedAt:Date.now(),elapsed:0,interval:setInterval(paintWorkoutHoldTimer,200)};
  renderWorkout();
 }
 function repeatPreviousWorkoutSet(ei,si){
@@ -1667,7 +1672,7 @@ function renderWorkout(){
  document.documentElement.classList.remove('workout-keyboard-active');
  const w=state.activeWorkout;
  if(workoutHoldClock){
-  const same=w&&Number(w.focusExerciseIndex)===workoutHoldClock.ei&&Number(w.focusSetIndex)===workoutHoldClock.si;
+  const same=w&&workoutHoldTimerMatches(Number(w.focusExerciseIndex),Number(w.focusSetIndex))&&Number(w.focusExerciseIndex)===workoutHoldClock.ei&&Number(w.focusSetIndex)===workoutHoldClock.si;
   if(!same)stopWorkoutHoldTimer(true);
  }
  if(!w){document.getElementById('workoutArea').innerHTML='<div class="empty">No active workout.</div>';return;}
@@ -1790,7 +1795,7 @@ function toggleSet(ei,si){
  saveActiveWorkout();renderWorkout();
 }
 function updateNotes(ei,v){state.activeWorkout.exercises[ei].notes=v;saveActiveWorkout(true,false);}
-let restInterval=null,restLeft=0;
+let restInterval=null,restLeft=0,restDeadlineMs=null;
 function workoutHasRemainingProgrammedWork(w=state.activeWorkout){
  return !!w?.exercises?.some(e=>!e.skipped&&(e.sets||[]).some(s=>!s.done));
 }
@@ -1901,17 +1906,34 @@ function toggleRestTimerExpanded(){
 function startRestTimer(seconds){
  stopRestTimer();
  if(!workoutHasRemainingProgrammedWork())return;
- restLeft=Math.max(0,Number(seconds)||120);
+ const requested=Number(seconds);
+ restLeft=Math.max(0,Math.ceil(Number.isFinite(requested)&&requested!==0?requested:120));
+ if(!restLeft)return;
+ restDeadlineMs=Date.now()+restLeft*1000;
  syncRestTimerDock();
  const box=document.getElementById('restTimer');
  box?.classList.remove('expanded','rest-notch-obstructed');
  box?.classList.add('show');syncRestTrayControls();paintRestTimer();
  queueRestNotchClearance();
- restInterval=setInterval(()=>{restLeft--;paintRestTimer();if(restLeft<=0){stopRestTimer();haptic([120,80,120]);}},1000);
+ restInterval=setInterval(refreshRestCountdown,1000);
 }
-function adjustRestTimer(delta){restLeft=Math.max(0,restLeft+delta);paintRestTimer();if(restLeft===0)stopRestTimer();}
+function refreshRestCountdown(){
+ if(restDeadlineMs===null)return;
+ restLeft=Math.max(0,Math.ceil((restDeadlineMs-Date.now())/1000));
+ paintRestTimer();
+ if(restLeft===0){stopRestTimer();haptic([120,80,120]);}
+}
+function adjustRestTimer(delta){
+ if(restDeadlineMs===null||!Number.isFinite(Number(delta)))return;
+ if(restDeadlineMs<=Date.now()){refreshRestCountdown();return;}
+ restDeadlineMs+=Number(delta)*1000;
+ restLeft=Math.max(0,Math.ceil((restDeadlineMs-Date.now())/1000));
+ paintRestTimer();if(restLeft===0)stopRestTimer();
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshRestCountdown();});
+window.addEventListener('pageshow',refreshRestCountdown);
 function stopRestTimer(){
- if(restInterval)clearInterval(restInterval);restInterval=null;restLeft=0;
+ if(restInterval)clearInterval(restInterval);restInterval=null;restLeft=0;restDeadlineMs=null;
  const box=document.getElementById('restTimer');box?.classList.remove('show','expanded','rest-notch-obstructed');
  syncRestTrayControls();
 }
