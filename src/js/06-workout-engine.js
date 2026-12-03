@@ -118,6 +118,12 @@ function exerciseLoadExplanation(type){
   type==='bodyweight'?'Track repetitions and effort. No external weight is needed; use the weighted exercise variation if you add resistance.':
   'Build repetitions and increase resistance when the programmed sets meet the progression criteria.';
 }
+function comparableProgressionSets(prev,exerciseId,config){
+ if(!prev)return [];
+ const measure=exerciseMeasurementType(exerciseId,config),load=exerciseLoadType(exerciseId,config);
+ if(prev.exerciseId&&(loggedExerciseMeasurement(prev)!==measure||exerciseLoadType(prev.exerciseId,prev.config)!==load))return [];
+ return progressionSets(prev).filter(s=>exerciseMetricValue(s,measure)>0&&(load==='bodyweight'||Number(s.weight)>=0));
+}
 function progressionLoadSets(prev,type){
  return progressionSets(prev).filter(s=>type==='bodyweight'||Number(s.weight)>=0);
 }
@@ -128,8 +134,8 @@ function previousExercise(exerciseId,programId=state.activeWorkout?.programId||n
   .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
  const type=exerciseLoadType(exerciseId,config);
  const measure=exerciseMeasurementType(exerciseId,config);
- const eligible=s=>((s.exercises||[]).find(e=>e.exerciseId===exerciseId&&!e.skipped&&progressionSets(e).some(set=>
-    (measure==='reps'||exerciseMetricValue(set,measure)>0)&&(type!=='external'||measure!=='reps'||Number(set.weight)>0))));
+ const eligible=s=>((s.exercises||[]).find(e=>e.exerciseId===exerciseId&&!e.skipped&&comparableProgressionSets(e,exerciseId,config).some(set=>
+    (type!=='external'||measure!=='reps'||Number(set.weight)>0))));
  const selected=(programId?candidates.filter(s=>s.programId===programId):candidates).find(eligible)
     ||candidates.find(eligible);
  const exercise=selected&&eligible(selected);
@@ -202,7 +208,7 @@ function recentExerciseSessions(exerciseId,n=4){
 function coachSignal(exerciseId,config){
  if(normalizeTrainingMode(config.routineMode)==='track')return null;
  const hist=recentExerciseSessions(exerciseId,4);
- if(exerciseLoadType(exerciseId,config)!=='external')return null;
+ if(exerciseLoadType(exerciseId,config)!=='external'||exerciseMeasurementType(exerciseId,config)!=='reps')return null;
  if(hist.length<2)return {level:'info',title:'Building baseline',text:`Keep logging this movement. The coach waits for repeated sessions before calling anything a stall.`,stalled:false,canReset:false};
  const scores=hist.map(h=>({
    e1:Math.max(...h.sets.map(s=>estimated1RM(s.weight,s.reps))),
@@ -309,7 +315,7 @@ function buildMetricRecommendation(config,prev,exerciseId,measurement){
  const profile=exerciseMovementProfile(exerciseId,config,config.trainingGoal||'general');
  const count=Math.max(1,Math.trunc(Number(config.sets)||3));
  const key=measurement==='duration'?'durationSeconds':'distanceMeters';
- const done=progressionSets(prev).filter(set=>exerciseMetricValue(set,measurement)>0);
+ const done=comparableProgressionSets(prev,exerciseId,config);
  const prior=done.slice(0,count);
  const values=prior.map(set=>exerciseMetricValue(set,measurement));
  const previousWeights=prior.map(set=>Math.max(0,Number(set.weight)||0));
@@ -334,7 +340,7 @@ function buildMetricRecommendation(config,prev,exerciseId,measurement){
  const allAtMax=prior.length>=count&&prior.every(set=>exerciseMetricValue(set,measurement)>=max);
  const minMet=prior.length>=count&&prior.every(set=>exerciseMetricValue(set,measurement)>=min);
  const ready=allAtMax||(mode==='strength'&&minMet&&loadType==='external');
- if(ready&&loadType==='external'&&weight>0){
+ if(ready&&loadType==='external'&&weight>0&&previousWeights.every(value=>value===weight)){
   const increment=Math.max(0,Number(config.increment)||0);
   if(increment>0&&increment/weight<=.1){
    return {status:'load',weight:roundLoad(weight+increment),weights:Array(count).fill(roundLoad(weight+increment)),targetValues:Array(count).fill(min),
@@ -361,12 +367,12 @@ function buildRecommendation(config,prev,exerciseId=null){
  const measurement=exerciseMeasurementType(exerciseId,config);
  if(measurement!=='reps')return buildMetricRecommendation(config,prev,exerciseId,measurement);
  const loadType=exerciseLoadType(exerciseId,config);
- const done=progressionLoadSets(prev,loadType);
+ const done=comparableProgressionSets(prev,exerciseId,config);
  const goal=config.trainingGoal||'general';
  const routineMode=normalizeTrainingMode(config.routineMode);
  const avgRIR=averageLoggedRIR(done);
- if(loadType==='external'&&routineMode!=='track'&&typeof coachAdaptiveRecommendation==='function'){
-   const adaptive=coachAdaptiveRecommendation(config,prev,exerciseId);
+ if(loadType==='external'&&routineMode!=='track'&&config.mode!=='manual'&&typeof coachAdaptiveRecommendation==='function'){
+   const adaptive=coachAdaptiveRecommendation(config,done.length?{...prev,sets:done}:null,exerciseId);
    if(adaptive)return adaptive;
  }
  if(!done.length){
@@ -377,7 +383,7 @@ function buildRecommendation(config,prev,exerciseId=null){
  }
  const weights=done.map(s=>loadType==='bodyweight'?0:Math.max(0,finiteNumber(s.weight,0)));
  const reps=done.map(s=>Math.max(0,finiteNumber(s.reps,0)));
- const sameWeight=weights.every(w=>w===weights[0]);
+ const sameWeight=weights.slice(0,config.sets).every(w=>w===weights[0]);
  const baseWeight=weights[0]||0;
  const total=reps.reduce((a,b)=>a+b,0);
  if(routineMode==='track'){
@@ -413,16 +419,16 @@ function buildRecommendation(config,prev,exerciseId=null){
      detail:baseWeight===0?'You are already at zero assistance. Improve repetitions and technique or switch to an unassisted movement.':step===0?'Choose a positive assistance reduction step to progress the counterweight.':exerciseLoadExplanation(loadType)};
  }
 
- if(routineMode==='strength'){
+ if(routineMode==='strength'&&config.mode!=='manual'){
    const enoughSets=done.length>=config.sets;
    const completedMinimum=enoughSets&&done.slice(0,config.sets).every(s=>finiteNumber(s.reps,0)>=config.minReps);
    const inc=Math.max(0,finiteNumber(config.increment,0));
-   if(completedMinimum&&inc>0){
+   if(completedMinimum&&inc>0&&weights.slice(0,config.sets).every(w=>w>0&&inc/w<=.10)){
      const nextWeights=Array.from({length:config.sets},(_,i)=>roundLoad((weights[i]??baseWeight)+inc));
      return {status:'load',weight:nextWeights[0]||0,weights:nextWeights,targetReps:Array(config.sets).fill(config.minReps),headline:`Add ${inc} ${state.profile.unit} next time`,detail:`You completed at least ${config.minReps} reps across all programmed working sets. Strength Focus prioritizes a small load increase, then asks you to re-establish the bottom of the rep range.`};
    }
    const holdWeights=Array.from({length:config.sets},(_,i)=>weights[i]??baseWeight);
-   return {status:'hold',weight:baseWeight,weights:holdWeights,targetReps:Array(config.sets).fill(config.minReps),headline:`Hold the load and own ${config.minReps}+ reps`,detail:`Strength Focus is load-priority. Keep the current working weights until every programmed set reaches at least ${config.minReps} clean reps, then the configured load step becomes available.`};
+   return {status:'hold',weight:baseWeight,weights:holdWeights,targetReps:Array(config.sets).fill(config.minReps),headline:`Hold the load and own ${config.minReps}+ reps`,detail:`Strength Focus is load-priority. Reach ${config.minReps} clean reps on every programmed set and use a positive load step no greater than 10% of each working weight.`};
  }
  if(config.mode==='manual'){
    return {status:'manual',weight:baseWeight,weights:Array.from({length:config.sets},(_,i)=>weights[i]??baseWeight),targetReps:Array.from({length:config.sets},(_,i)=>reps[i]??config.minReps),
@@ -430,15 +436,17 @@ function buildRecommendation(config,prev,exerciseId=null){
  }
  if(config.mode==='total'){
    const target=distributeTarget(reps,config.minReps,config.maxReps,config.sets);
-   return {status:'reps',weight:baseWeight,weights:Array(config.sets).fill(baseWeight),targetReps:target,
-     headline:`Beat ${total} total reps at ${baseWeight} ${state.profile.unit}`,detail:`Keep the same load. A one-rep improvement anywhere counts as progress.`};
+   const targetWeights=Array.from({length:config.sets},(_,i)=>weights[i]??baseWeight);
+   const ceiling=done.length>=config.sets&&reps.slice(0,config.sets).every(r=>r>=config.maxReps);
+   return {status:ceiling?'hold':'reps',weight:baseWeight,weights:targetWeights,targetReps:target,
+     headline:ceiling?'Rep ceiling reached · hold or adjust targets':sameWeight?`Beat ${total} total reps at ${baseWeight} ${state.profile.unit}`:'Beat total reps at the previous set loads',detail:`Keep each working set's previous load. A one-rep improvement anywhere counts as progress.`};
  }
  // Double progression: add one rep to every programmed set on the next exposure, capped at the top of the rep range. Add load only after every set reaches the top of the range at one stable weight.
  const enoughSets=done.length>=config.sets;
  const allTop=enoughSets && done.slice(0,config.sets).every(s=>finiteNumber(s.reps,0)>=config.maxReps);
  if(sameWeight && allTop){
    const inc=Math.max(0,finiteNumber(config.increment,0));
-   if(config.programGuided&&(baseWeight<=0||inc<=0||inc/baseWeight>0.10)){
+   if(baseWeight<=0||inc<=0||inc/baseWeight>0.10){
      return {status:'hold',weight:baseWeight,weights:Array(config.sets).fill(baseWeight),
        targetReps:Array(config.sets).fill(config.maxReps),headline:'Repeat this load or choose a smaller increment',
        detail:baseWeight<=0?(exById(exerciseId)?.equipment==='bodyweight'?'You reached the top of the bodyweight rep range. Consider a harder variation or add external resistance manually when appropriate.':'Establish a positive external load before adding weight automatically.'):
@@ -461,7 +469,7 @@ function roundLoad(n){return Math.round(Number(n)*4)/4}
 
 function setReference(prev,workingIndex,exerciseId=null,config=null){
  const measurement=exerciseMeasurementType(exerciseId,config);
- const done=progressionSets(prev).filter(set=>measurement==='reps'||exerciseMetricValue(set,measurement)>0);
+ const done=comparableProgressionSets(prev,exerciseId,config);
  const set=done[workingIndex]||done[done.length-1];
  if(!set)return 'No comparable prior set';
  if(measurement!=='reps')return setMeasurementText({exerciseId,config},set)+(exerciseLoadType(exerciseId,config)==='external'&&Number(set.weight)>0?' @ '+set.weight+' '+state.profile.unit:'');
@@ -483,7 +491,7 @@ function liveSetTarget(e,si,prev){
  const wi=workingSetOrdinal(e,si);
  if(e.targetOverride)return {weight:roundLoad(e.targetOverride.weight),reps:Math.max(1,Number(e.targetOverride.reps)||e.config.minReps)};
  const base=buildRecommendation(e.config,prev,e.exerciseId);
- if(normalizeTrainingMode(e.config.routineMode)==='track')return {weight:roundLoad(Number(current?.weight??base.weights?.[wi]??base.weight??0)),reps:Math.max(1,Number(current?.reps??base.targetReps?.[wi]??e.config.minReps))};
+ if(normalizeTrainingMode(e.config.routineMode)==='track'||e.config.mode==='manual')return {weight:roundLoad(Number(current?.weight??base.weights?.[wi]??base.weight??0)),reps:Math.max(1,Number(current?.reps??base.targetReps?.[wi]??e.config.minReps))};
  let weight=Number(base.weights?.[wi]??base.weight??current?.weight??0);
  let reps=Number(base.targetReps?.[wi]??e.config.minReps);
  const roleRange=typeof coachAdaptiveSetRepRange==='function'
@@ -497,7 +505,7 @@ function liveSetTarget(e,si,prev){
    const miss=Number(last.reps)-expected;
    if(miss<=-2) reps=Math.max(Math.max(1,roleRange.min-2),reps-1);
    else if(miss>=2) reps=Math.min(roleRange.max,reps+1);
-   if(last.rir!=='' && Number(last.rir)===0) reps=Math.max(Math.max(1,roleRange.min-2),reps-1);
+   if(last.rir!=='' && last.rir!=null && Number(last.rir)===0) reps=Math.max(Math.max(1,roleRange.min-2),reps-1);
  }
  reps=Math.min(roleRange.max,reps);
  return {weight:roundLoad(weight),reps:Math.max(1,reps)};
