@@ -298,19 +298,20 @@ function openAppSelect(select,trigger){
 }
 function chooseAppSelect(index){
  const select=activeAppSelect;if(!select)return;
+ if(!select.isConnected||!activeAppSelectTrigger?.isConnected){closeAppSelect();return;}
  const option=select.options[index];if(!option||option.disabled)return;
  select.selectedIndex=index;
  syncAppSelect(select);
  select.dispatchEvent(new Event('change',{bubbles:true}));
  closeAppSelect();
 }
-function closeAppSelect(){
+function closeAppSelect({restoreFocus=true}={}){
  const overlay=document.getElementById('appSelectOverlay');
  overlay?.classList.remove('open');
  document.body.classList.remove('app-select-open');
  const trigger=activeAppSelectTrigger;
  activeAppSelect=null;activeAppSelectTrigger=null;
- if(trigger&&document.contains(trigger))setTimeout(()=>trigger.focus(),0);
+ if(restoreFocus&&trigger&&document.contains(trigger))setTimeout(()=>{if(!activeAppSelect&&trigger.isConnected)trigger.focus()},0);
 }
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&document.getElementById('appSelectOverlay')?.classList.contains('open')){
@@ -341,6 +342,7 @@ function resetModalModeClasses(modal){
  Array.from(modal.classList).filter(cls=>cls.startsWith('modal-mode-')).forEach(cls=>modal.classList.remove(cls));
 }
 function openModal(title,body,modeClass=''){
+ if(activeAppSelect)closeAppSelect({restoreFocus:false});
  const modal=document.getElementById('modal');
  resetModalModeClasses(modal);
  if(modeClass)modal.classList.add(modeClass);
