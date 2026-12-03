@@ -74,8 +74,16 @@ function openWorkoutSubstitute(ei){
  openModal(`Substitute ${esc(cur?.name||'exercise')}`,`<div class="notice">Recommended swaps prioritize movement and muscle match, then use your Favorite / Prefer / Avoid choices to break ties. Hidden exercises are excluded. <b>Today</b> changes only this session. <b>Routine</b> also replaces the exercise in your saved routine. Progress history stays separate for each exercise.</div><div style="margin:12px 0"><input id="subSearch" placeholder="Search any exercise..." oninput="refreshWorkoutSubs(${ei})"></div><div id="subList" class="picker-result-list">${subRowsHtml(e.exerciseId,ei)}</div>`);
 }
 function refreshWorkoutSubs(ei){const e=state.activeWorkout.exercises[ei];document.getElementById('subList').innerHTML=subRowsHtml(e.exerciseId,ei,document.getElementById('subSearch').value)}
-function swapWorkoutExercise(ei,newId,permanent){
- const w=state.activeWorkout,e=w?.exercises?.[ei];if(!e||!exById(newId))return;
+function swapWorkoutExercise(ei,newId,permanent,confirmed=false){
+ const w=state.activeWorkout,e=w?.exercises?.[ei];if(!e||!exById(newId)||e.exerciseId===newId)return;
+ if(!confirmed&&e.sets.some(set=>set.done)){
+  const oldId=e.exerciseId,oldSets=e.sets;
+  confirmAction('Replace logged exercise?','This substitution removes the sets already completed for this exercise from today’s workout. Keep the original exercise if you want to retain those results.',()=>{
+   if(state.activeWorkout===w&&w.exercises[ei]===e&&e.exerciseId===oldId&&e.sets===oldSets)swapWorkoutExercise(ei,newId,permanent,true);
+  });
+  return;
+ }
+ if(workoutHoldClock?.exercise===e)stopWorkoutHoldTimer(false);
  const defaults=exerciseDefaultRoutineConfig(newId);
  const cfg={...e.config,loadType:'auto',measurementType:'auto',
   minReps:defaults.minReps,maxReps:defaults.maxReps,
@@ -89,7 +97,8 @@ function swapWorkoutExercise(ei,newId,permanent){
   if(r&&Number.isInteger(e.routineIndex)&&r.exercises[e.routineIndex])
    r.exercises[e.routineIndex]={...r.exercises[e.routineIndex],...cfg,exerciseId:newId};
  }
- e.exerciseId=newId;e.config=cfg;e.targetOverride=null;e.skipped=false;
+ e.exerciseId=newId;e.config=cfg;e.targetOverride=null;e.skipped=false;e.firstWeightAutofillDone=false;
+ workoutSetEditSession=null;
  const prev=previousExercise(newId,w.programId,cfg),rec=buildRecommendation(cfg,prev,newId);
  const measure=exerciseMeasurementType(newId,cfg);
  e.sets=Array.from({length:cfg.sets},(_,i)=>({
