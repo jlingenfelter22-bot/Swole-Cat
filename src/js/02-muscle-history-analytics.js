@@ -610,10 +610,10 @@ function sessionsBetween(start,end,sessions=state.sessions){
    return Number.isFinite(d.getTime())&&d>=start&&d<end;
  });
 }
-function muscleCoverageSummary(sessions){
+function muscleCoverageSummary(sessions,scoreFor=sessionMuscleScores){
  const byMuscle={};
  (sessions||[]).forEach(session=>{
-   const scores=sessionMuscleScores(session),day=localDateKey(session.date);
+   const scores=scoreFor(session),day=localDateKey(session.date);
    Object.entries(scores).forEach(([muscle,setEq])=>{
      if(!(setEq>0))return;
      const row=byMuscle[muscle]||(byMuscle[muscle]={muscle,name:MUSCLE_REGION_LABELS[muscle]||muscle,setEq:0,sessions:0,days:new Set(),lastDate:''});
@@ -624,17 +624,17 @@ function muscleCoverageSummary(sessions){
  return Object.values(byMuscle).map(row=>({...row,days:row.days.size}))
    .sort((a,b)=>b.setEq-a.setEq||b.sessions-a.sessions||a.name.localeCompare(b.name));
 }
-function muscleCoveragePeriods(reference=new Date()){
+function muscleCoveragePeriods(reference=new Date(),scoreFor=sessionMuscleScores){
  const ref=new Date(reference),weekStart=startOfWeek(ref),weekEnd=new Date(weekStart);weekEnd.setDate(weekEnd.getDate()+7);
  const monthStart=new Date(ref.getFullYear(),ref.getMonth(),1);monthStart.setHours(0,0,0,0);
  const monthEnd=new Date(ref.getFullYear(),ref.getMonth()+1,1);monthEnd.setHours(0,0,0,0);
  const weekSessions=sessionsBetween(weekStart,weekEnd),monthSessions=sessionsBetween(monthStart,monthEnd);
  return {
-   week:{start:weekStart,end:weekEnd,sessions:weekSessions,rows:muscleCoverageSummary(weekSessions)},
-   month:{start:monthStart,end:monthEnd,sessions:monthSessions,rows:muscleCoverageSummary(monthSessions)}
+   week:{start:weekStart,end:weekEnd,sessions:weekSessions,rows:muscleCoverageSummary(weekSessions,scoreFor)},
+   month:{start:monthStart,end:monthEnd,sessions:monthSessions,rows:muscleCoverageSummary(monthSessions,scoreFor)}
  };
 }
-function muscleFrequencyWeeks(weeks=8,reference=new Date(),sessions=state.sessions){
+function muscleFrequencyWeeks(weeks=8,reference=new Date(),sessions=state.sessions,scoreFor=sessionMuscleScores){
  const count=Math.max(1,Math.round(Number(weeks)||8)),current=startOfWeek(reference),periods=[];
  for(let i=count-1;i>=0;i--){
    const start=new Date(current);start.setDate(start.getDate()-i*7);
@@ -642,7 +642,7 @@ function muscleFrequencyWeeks(weeks=8,reference=new Date(),sessions=state.sessio
    const weekSessions=sessionsBetween(start,end,sessions);
    const hits={};
    weekSessions.forEach(session=>{
-     Object.entries(sessionMuscleScores(session)).forEach(([muscle,score])=>{
+     Object.entries(scoreFor(session)).forEach(([muscle,score])=>{
        if(score>0)hits[muscle]=(hits[muscle]||0)+1;
      });
    });
@@ -677,11 +677,11 @@ function muscleFrequencyHtml(data){
    <div class="frequency-legend"><span>Cells = completed sessions involving that muscle during each week.</span><span>1 = light frequency · 2 = moderate · 3+ = high frequency</span></div>
  </div>`;
 }
-function muscleWorkloadComparison(){
+function muscleWorkloadComparison(scoreFor=sessionMuscleScores){
  const currentStart=startOfWeek(),currentEnd=new Date(currentStart);currentEnd.setDate(currentEnd.getDate()+7);
  const priorStart=new Date(currentStart);priorStart.setDate(priorStart.getDate()-28);
- const current=muscleCoverageSummary(sessionsBetween(currentStart,currentEnd));
- const prior=muscleCoverageSummary(sessionsBetween(priorStart,currentStart));
+ const current=muscleCoverageSummary(sessionsBetween(currentStart,currentEnd),scoreFor);
+ const prior=muscleCoverageSummary(sessionsBetween(priorStart,currentStart),scoreFor);
  const currentMap=Object.fromEntries(current.map(x=>[x.muscle,x.setEq]));
  const priorMap=Object.fromEntries(prior.map(x=>[x.muscle,x.setEq/4]));
  const muscles=[...new Set([...Object.keys(currentMap),...Object.keys(priorMap)])];
@@ -955,8 +955,15 @@ function renderAnalyticsContent(host){
  const recentDeloadCount=last30.filter(s=>s.programPhase==='deload').length;
  const volumeTrendText=volumeTrend.pct==null?'—':`${volumeTrend.pct>0?'+':''}${Math.round(volumeTrend.pct)}%`;
  const volumeTrendClass=volumeTrend.pct==null||recentDeloadCount&&volumeTrend.pct<-2?'trend-flat':volumeTrend.pct>2?'trend-up':volumeTrend.pct<-2?'trend-down':'trend-flat';
- const workloads=muscleWorkloadComparison(),maxWorkload=Math.max(1,...workloads.flatMap(x=>[x.current,x.average]));
- const coveragePeriods=muscleCoveragePeriods(),frequency=muscleFrequencyWeeks(8);
+ // Coverage, frequency and workload overlap in date ranges. Reuse each
+ // session's muscle scores for this render only; active/editable data stays live.
+ const scoreCache=new Map();
+ const scoreFor=session=>{
+   if(!scoreCache.has(session))scoreCache.set(session,sessionMuscleScores(session));
+   return scoreCache.get(session);
+ };
+ const workloads=muscleWorkloadComparison(scoreFor),maxWorkload=Math.max(1,...workloads.flatMap(x=>[x.current,x.average]));
+ const coveragePeriods=muscleCoveragePeriods(new Date(now),scoreFor),frequency=muscleFrequencyWeeks(8,new Date(now),state.sessions,scoreFor);
  const records=lifetimeExerciseRecords();
  const recordCards=[...records].sort((a,b)=>(b.lastPRDate||b.lastDate).localeCompare(a.lastPRDate||a.lastDate)).slice(0,6);
  const prEvents=recentPREvents(6);
