@@ -291,7 +291,7 @@ function saveTargetOverride(ei){
 }
 function clearTargetOverride(ei){
  const e=state.activeWorkout.exercises[ei];e.targetOverride=null;
- const prev=previousExercise(e.exerciseId,state.activeWorkout?.programId||null,e.config),rec=buildRecommendation(e.config,prev,e.exerciseId);
+ const prev=previousExercise(e.exerciseId,state.activeWorkout?.programId||null,e.config),rec=workoutExerciseRecommendation(e.config,prev,e.exerciseId);
  let wi=0;e.sets.forEach(s=>{if(!isProgressionSet(s))return;if(!s.done){
    s.weight=rec.weights?.[wi]??rec.weight??0;
    if(exerciseMeasurementType(e.exerciseId,e.config)==='reps')s.reps=rec.targetReps?.[wi]??e.config.minReps;
@@ -465,6 +465,17 @@ function buildRecommendation(config,prev,exerciseId=null){
    headline,
    detail:`Last session: ${done.map(s=>`${s.weight}×${s.reps}`).join(' · ')}. Next target: ${target.map((r,i)=>`${nextWeights[i]??baseWeight}×${r}`).join(' · ')}. Each set progresses by one rep until all ${config.sets} sets reach ${config.maxReps}, then the load increases by your configured increment. RIR remains optional context and never blocks a rep-range progression step. ${goalRIRText(goal)}`};
 }
+function buildDeloadRecommendation(config,prev,exerciseId){
+ const prior=comparableProgressionSets(prev,exerciseId,config),kind=exerciseLoadType(exerciseId,config);
+ const count=Math.max(1,Math.trunc(Number(config.sets)||1));
+ const weights=Array.from({length:count},(_,i)=>kind==='bodyweight'?0:Math.max(0,Number(prior[i]?.weight??prior[0]?.weight)||0));
+ return {status:'deload',weights,weight:weights[0],targetReps:Array(count).fill(Math.max(1,Number(config.minReps)||8)),
+  targetValues:Array(count).fill(exerciseMovementProfile(exerciseId,config).min),
+  headline:'Deload · Fewer working sets',detail:'Keep the previous working load or reduce it if needed. Use controlled reps and leave effort in reserve. Normal progression resumes after the deload.'};
+}
+function workoutExerciseRecommendation(config,prev,exerciseId){
+ return state.activeWorkout?.programPhase==='deload'?buildDeloadRecommendation(config,prev,exerciseId):buildRecommendation(config,prev,exerciseId);
+}
 function roundLoad(n){return Math.round(Number(n)*4)/4}
 
 function setReference(prev,workingIndex,exerciseId=null,config=null){
@@ -482,7 +493,7 @@ function liveSetTarget(e,si,prev){
  if(measurement!=='reps'){
   const key=measurement==='duration'?'durationSeconds':'distanceMeters';
   const kind=exerciseLoadType(e.exerciseId,e.config);
-  const base=type==='working'?buildRecommendation(e.config,prev,e.exerciseId):null;
+  const base=type==='working'?workoutExerciseRecommendation(e.config,prev,e.exerciseId):null;
   const wi=workingSetOrdinal(e,si);
   return {weight:roundLoad(Number(e.targetOverride?.weight??base?.weights?.[wi]??base?.weight??current?.weight??0)),
    [key]:Math.max(0,Number(e.targetOverride?.[key]??(normalizeTrainingMode(e.config.routineMode)==='track'?current?.[key]:base?.targetValues?.[wi])??current?.[key]??exerciseMovementProfile(e.exerciseId,e.config).min)||0)};
@@ -490,7 +501,8 @@ function liveSetTarget(e,si,prev){
  if(type!=='working')return {weight:roundLoad(Number(current?.weight)||0),reps:Math.max(1,Number(current?.reps)||e.config.minReps)};
  const wi=workingSetOrdinal(e,si);
  if(e.targetOverride)return {weight:roundLoad(e.targetOverride.weight),reps:Math.max(1,Number(e.targetOverride.reps)||e.config.minReps)};
- const base=buildRecommendation(e.config,prev,e.exerciseId);
+ const base=workoutExerciseRecommendation(e.config,prev,e.exerciseId);
+ if(state.activeWorkout?.programPhase==='deload')return {weight:roundLoad(base.weights[wi]??base.weight),reps:base.targetReps[wi]??e.config.minReps};
  if(normalizeTrainingMode(e.config.routineMode)==='track'||e.config.mode==='manual')return {weight:roundLoad(Number(current?.weight??base.weights?.[wi]??base.weight??0)),reps:Math.max(1,Number(current?.reps??base.targetReps?.[wi]??e.config.minReps))};
  let weight=Number(base.weights?.[wi]??base.weight??current?.weight??0);
  let reps=Number(base.targetReps?.[wi]??e.config.minReps);
@@ -688,7 +700,7 @@ function addWorkoutSet(ei,type='working'){
  const w=state.activeWorkout,e=w&&w.exercises&&w.exercises[ei];if(!e)return;
  type=['working','warmup','drop','failure'].includes(type)?type:'working';
  const existingWorking=workingSetIndexes(e);
- const prev=previousExercise(e.exerciseId,state.activeWorkout?.programId||null,e.config),rec=buildRecommendation(e.config,prev,e.exerciseId);
+ const prev=previousExercise(e.exerciseId,state.activeWorkout?.programId||null,e.config),rec=workoutExerciseRecommendation(e.config,prev,e.exerciseId);
  let weight=0,reps=e.config.minReps;
  const measurement=exerciseMeasurementType(e.exerciseId,e.config),profile=exerciseMovementProfile(e.exerciseId,e.config);
  if(type==='working'){
@@ -1496,7 +1508,7 @@ function openFocusedExerciseMore(ei){
   '<button class="btn danger" onclick="closeModal();cancelWorkout()">Cancel workout</button></div></div>');
 }
 function focusedCoachTargetHtml(e,ei,ex,prev){
- const rec=buildRecommendation(e.config,prev,e.exerciseId),coach=exerciseMeasurementType(e.exerciseId,e.config)==='reps'&&exerciseLoadType(e.exerciseId,e.config)==='external'?coachSignal(e.exerciseId,e.config):null;
+ const rec=workoutExerciseRecommendation(e.config,prev,e.exerciseId),coach=state.activeWorkout?.programPhase!=='deload'&&exerciseMeasurementType(e.exerciseId,e.config)==='reps'&&exerciseLoadType(e.exerciseId,e.config)==='external'?coachSignal(e.exerciseId,e.config):null;
  const firstWorking=firstWorkingSetIndex(e),firstTarget=liveSetTarget(e,firstWorking,prev),plateText=plateLoadText(firstTarget.weight,ex),compactTarget=compactTargetText(e,ex,prev);
  const measurement=exerciseMeasurementType(e.exerciseId,e.config);
  const title=e.targetOverride?targetBadgeText(firstTarget,ex,e.config):rec.headline;
