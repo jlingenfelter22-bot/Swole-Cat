@@ -470,6 +470,36 @@ assert(!backend.records.has(recordKey('sync-user-1','routine','never-synced')),'
  assert.equal(b.sync.snapshot().conflicts,0);
  console.log('V095_SYNC_RECOVERY_PASS: interrupted pagination, foreign record rejection, lost acknowledgement, newer edits and current conflict resolution');
 
+
+ // Legacy account unit changes must be rejected before any staged data is applied.
+ const originalUnit=b.w.eval('state.profile.unit');
+ const alternateUnit=originalUnit==='lb'?'kg':'lb';
+ const unitRaw=b.w.localStorage.getItem('overload_v3');
+ const unitCursor=JSON.parse(b.w.localStorage.getItem('swolecat-sync-local-v1')).lastCursor;
+ b.w.openSettings();
+ b.w.document.getElementById('pUnit').value=alternateUnit;
+ b.w.saveSettings();
+ assert.equal(b.w.localStorage.getItem('overload_v3'),unitRaw,'linked settings cannot convert weights in place');
+ b.w.closeModal();
+ assert.throws(()=>b.w.syncAssertWorkspaceUnit(alternateUnit),/locked for cloud-linked/);
+ const profileKey=recordKey('sync-user-1','profile','singleton');
+ const profileBefore=structuredClone(backend.records.get(profileKey));
+ // An earlier routine in the same pull must also remain unapplied.
+ const unitChangeRoutine=fixtureRow('legacy-unit-change-routine',++backend.seq);
+ backend.records.set(recordKey('sync-user-1','routine',unitChangeRoutine.record_id),unitChangeRoutine);
+ backend.records.set(profileKey,{...profileBefore,payload_json:{...profileBefore.payload_json,unit:alternateUnit},
+  record_version:profileBefore.record_version+1,server_change_seq:++backend.seq,last_mutation_id:'legacy-unit-change'});
+ await b.sync.registerProvider(backendProvider());
+ await assert.rejects(()=>b.sync.syncNow(),/Cloud weight units differ/);
+ assert.equal(b.w.localStorage.getItem('overload_v3'),unitRaw,'legacy conversion cannot partially change local history');
+ assert.equal(JSON.parse(b.w.localStorage.getItem('swolecat-sync-local-v1')).lastCursor,unitCursor);
+ assert(!b.w.eval('state.routines.some(r=>r.id==="legacy-unit-change-routine")'));
+ backend.records.delete(recordKey('sync-user-1','routine',unitChangeRoutine.record_id));
+ backend.records.set(profileKey,{...profileBefore,record_version:profileBefore.record_version+2,server_change_seq:++backend.seq,last_mutation_id:'legacy-unit-reverted'});
+ await b.sync.syncNow();
+ assert.equal(b.sync.snapshot().conflicts,0);
+ console.log('V095_UNIT_CONTAINMENT_PASS: linked unit change refused, mismatched legacy batch quarantined, local cursor and history preserved');
+
 a.dom.window.close();
 b.dom.window.close();
 
