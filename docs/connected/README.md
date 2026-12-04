@@ -1,7 +1,7 @@
 # Swole Cat Connected | Development entry point
 
 **Always read this file first when resuming Connected development.**
-Last updated: 2026-12-03. Branch: connected-phase-00-foundation.
+Last updated: 2026-12-04. Branch: connected-phase-00-foundation.
 Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7ec640802292ed389d49671381834. Stabilization PR #105 remains separate. Published Testing feed observed v0.94.1/147; Beta v0.94.2/148. Do not assume manual candidate installation means main or feed advanced.
 
 ## Source of truth
@@ -10,11 +10,13 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 - [Stabilization history](../STABILIZATION_V095.md) — v0.95 foundation, prior CI, migration draft and outstanding release gates.
 - [Ordering model](../../scripts/connected-sync-order-model.mjs) — first synthetic engineering experiment. Run `node scripts/connected-sync-order-model.mjs`.
 
+- [PostgreSQL ordering proof](POSTGRES_ORDERING.md): disposable real-transaction test and candidate repair designs.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
 | 00.1 Product specification | Initial spec committed | Owner direction recorded; proposed details distinguishable from approved requirements. |
-| 00.2 Cloud/local safety | Started | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
+| 00.2 Cloud/local safety | PostgreSQL proof authored; validation pending | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
 | 00.3 Technical architecture | Pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
 | 00.4 Prototype | Pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
 | 01 Identity | Pending | Explicit opt-in, private auth, unique handle, entitlement boundary. |
@@ -34,5 +36,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 - D006 ENGINEERING: stacked isolated branch from verified v0.95.0 candidate to retain fixes without promoting or merging the candidate into main. No user-data or live database changes.
 - D007 ENGINEERING: first investigate existing commit-order cursor gap. Abstract model committed at 2aae8c1; locally executed exact Git blob baa6fb29514d564623e245275a33afd45de3f621, passing all assertions. This demonstrates the abstract failure and candidate serialization contract, not a real PostgreSQL proof or fix.
 
+- D008 ENGINEERING 2026-12-04: new real-transaction proof uses PostgreSQL 16 disposable CI, exact legacy migration and mock auth identity. Candidate temporary trigger serializes authoritative sequence allocation per owner while retaining legacy API shape; compare against versioned journal before choosing production repair. No live migration. Test commit 009087e0, workflow 72ec45a9, design ab66879f. Await exact-head CI evidence.
+
 ## Next checkpoint
-Phase 00.2: reproduce ordering issue with actual independent transactions in an isolated PostgreSQL environment, compare safe revision/repair approaches and legacy compatibility. Then inventory unit fields/writers and account isolation. Do not activate production social features, change live accounts, deploy migrations or merge into Testing/Beta. Previous live Supabase metadata queries timed out; deployed security is not certified. Update this entry point and decision log after each checkpoint with exact commits, tests, unresolved issues and next action. No pricing change or billing implementation.
+Phase 00.2a: inspect isolated PostgreSQL proof result; if green, extend contention/deadlock/cutover and reconciliation coverage, then define versioned measurement and owner-bound persistence contracts. If failing, repair the fixture or proposed design before proceeding. Previous live Supabase metadata queries timed out; deployed security is not certified. Do not deploy migrations, use real accounts or merge into Testing/Beta. Update this entry point after each checkpoint with actual test evidence and blockers. Pricing remains open.
