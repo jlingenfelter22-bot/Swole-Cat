@@ -70,11 +70,43 @@ export function projectCompletedSet(s,{loadUnit,distanceUnit}){
  else{out.value=s.distanceMm/(distanceUnit==='m'?1000:304.8);out.valueUnit=distanceUnit}
  return out;
 }
-// Same owner/exercise and fixed recorded semantics, not a shared PR algorithm.
-// Slot ID can vary between workouts; exact exercise identity must be resolved.
+// Measurement compatibility ONLY, not a shared PR algorithm. Caller must
+// enforce same owner and exact exercise identity/load convention before use.
+// Slot ID can vary between workouts.
 export function comparableSets(a,b){
  validateCompletedSet(a);validateCompletedSet(b);
  return a.exerciseId===b.exerciseId&&a.loadType===b.loadType&&a.measurement===b.measurement&&a.setType==='working'&&b.setType==='working';
+}
+// Shared plan has targets for the chosen metric, never a person's weight,
+// increment, history, private notes, RIR or progression recommendation.
+const SLOT_KEYS=['format','version','slotId','exerciseId','loadType','measurement','workingSets','min','max'];
+function metricQuantity(measurement,value,unit){
+ if(measurement==='reps'){if(unit!=='reps')fail('Expected repetitions');return integer(value,1,MAX.reps)}
+ if(measurement==='duration'){choice(unit,['s','ms']);return scaled(value,unit==='s'?1000:1,MAX.duration)}
+ choice(unit,['m','ft','mm']);return scaled(value,{m:1000,ft:304.8,mm:1}[unit],MAX.distance);
+}
+export function validatePlanSlot(s){
+ record(s,SLOT_KEYS);
+ if(s.format!==MEASUREMENT_FORMAT||s.version!==MEASUREMENT_VERSION)fail('Unsupported measurement version');
+ identifier(s.slotId);identifier(s.exerciseId);
+ choice(s.loadType,LOAD);choice(s.measurement,METRIC);integer(s.workingSets,1,20);
+ const max={reps:MAX.reps,duration:MAX.duration,distance:MAX.distance}[s.measurement];
+ integer(s.min,1,max);integer(s.max,s.min,max);
+ return s;
+}
+export function encodePlanSlot(input){
+ record(input,['slotId','exerciseId','loadType','measurement','workingSets','min','max','valueUnit']);
+ const {slotId,exerciseId,loadType,measurement,workingSets}=input;
+ choice(measurement,METRIC);
+ return validatePlanSlot({format:MEASUREMENT_FORMAT,version:MEASUREMENT_VERSION,slotId,exerciseId,loadType,measurement,workingSets,
+ min:metricQuantity(measurement,input.min,input.valueUnit),max:metricQuantity(measurement,input.max,input.valueUnit)});
+}
+export function projectPlanSlot(s,distanceUnit){
+ validatePlanSlot(s);choice(distanceUnit,['m','ft']);
+ const factor=s.measurement==='reps'?1:s.measurement==='duration'?1000:distanceUnit==='m'?1000:304.8;
+ const {slotId,exerciseId,loadType,measurement,workingSets}=s;
+ return {slotId,exerciseId,loadType,measurement,workingSets,min:s.min/factor,max:s.max/factor,
+ valueUnit:measurement==='reps'?'reps':measurement==='duration'?'s':distanceUnit};
 }
 const METRICS=['workingSets','externalReps','assistedReps','bodyweightReps','externalVolumeMgReps','durationMs','distanceMm'];
 const empty=()=>Object.fromEntries(METRICS.map(k=>[k,0]));
@@ -106,7 +138,9 @@ export function selectSharedMetrics(summary,allowed){
  for(const key of METRICS)integer(summary[key],0,Number.MAX_SAFE_INTEGER);
  return Object.fromEntries(allowed.map(key=>[key,summary[key]]));
 }
-// One latest authoritative summary per owner + completed personal workout.
+// Caller must supply only rows authorized for the viewer, including explicit
+// consent to reveal the workout's existence/count. One latest authoritative
+// summary per owner + completed personal workout.
 // Duplicate delivery of identical revision is harmless; conflicting duplicate
 // or mixed revisions fail closed, requiring caller to resolve authoritative row.
 export function aggregateSharedSummaries(rows){
