@@ -93,7 +93,7 @@ begin
 end $$;
 create function connected_identity_api.create_profile(p_handle text,p_name text,p_opt_in boolean,p_discoverable boolean)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
-declare actor uuid:=auth.uid(); p connected_identity_private.profiles%rowtype;
+declare actor uuid:=auth.uid(); p connected_identity_private.profiles%rowtype; violated_constraint text;
 begin
  if actor is null then raise exception 'access denied' using errcode='42501'; end if;
  perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
@@ -102,11 +102,18 @@ begin
  perform connected_identity_private.check_handle(p_handle);
  perform connected_identity_private.check_name(p_name);
  -- Unique indexes arbitrate concurrent claims. No overwrite/upsert and no
- -- owner reassignment. Generic unavailable response for both conflicts.
+ -- owner reassignment. Return a specific safe error, never the owner's identity.
  begin
   insert into connected_identity_private.profiles(owner_id,handle,display_name,opted_in,discoverable)
   values(actor,p_handle,p_name,true,p_discoverable) returning * into p;
- exception when unique_violation then raise exception 'profile or username unavailable' using errcode='23505';
+ exception when unique_violation then
+  get stacked diagnostics violated_constraint = CONSTRAINT_NAME;
+  if violated_constraint='profiles_pkey' or exists(select 1 from connected_identity_private.profiles where owner_id=actor) then
+   raise exception 'profile already exists' using errcode='P1002';
+  elsif violated_constraint='profiles_handle_key' then
+   raise exception 'username already taken' using errcode='P1001';
+  else raise exception 'profile creation conflict' using errcode='23505';
+  end if;
  end;
  return connected_identity_private.self_json(p);
 end $$;
