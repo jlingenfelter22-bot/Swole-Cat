@@ -12,11 +12,13 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [PostgreSQL ordering proof](POSTGRES_ORDERING.md): disposable real-transaction test and candidate repair designs.
 
+- [Connected measurement contract](MEASUREMENT_CONTRACT.md): explicit units, plan targets, completed sets, summary math, privacy and legacy inventory.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
 | 00.1 Product specification | Initial spec committed | Owner direction recorded; proposed details distinguishable from approved requirements. |
-| 00.2 Cloud/local safety | 00.2a/b experiments passed; measurement and cutover gates open | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
+| 00.2 Cloud/local safety | 00.2a/b/c experiments passed; owner isolation and cutover gates open | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
 | 00.3 Technical architecture | Pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
 | 00.4 Prototype | Pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
 | 01 Identity | Pending | Explicit opt-in, private auth, unique handle, entitlement boundary. |
@@ -40,5 +42,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D009 ENGINEERING 2026-12-04: Phase 00.2b actual PostgreSQL concurrent CAS, lost receipt, trigger lock inversion, lock-first multi-record and consistent snapshot boundary tests passed (d78a1f81, run 47358858392). Combined PostgreSQL and abstract reconciliation model run 47359019999 on code/workflow head 4332c468 passed all 12 workflow steps. Prefer per-session lock-first command protocol with current server permissions, expected revision and durable receipts for new Connected sessions. Do not deploy legacy trigger as standalone fix: it can deadlock and cannot recover previously missed rows. Non-destructive reconciliation model preserves local edits and flags divergent versions; production adapter and migration remain open. See POSTGRES_ORDERING.md and scripts/connected-reconciliation-model.mjs.
 
+- D010 ENGINEERING 2026-12-04: Phase 00.2c strict versioned canonical measurement and plan-slot prototype, reuse existing load codec, working-set-only external recorded load volume, explicit assistance/bodyweight/metric separation, consent-filtered aggregates with unknown values and owner+workout deduplication. Source commits 01d5d063/9e462c90, test b94b8295, CI head f5bab7c3 passed run 47360095132 (13 successful steps). Full field inventory and caveats in MEASUREMENT_CONTRACT.md. No runtime wiring or legacy migration; owner, catalog conventions, consent and permissions must be validated separately.
+
 ## Next checkpoint
-Phase 00.2c: inventory load, distance, duration, repetitions, assistance, bodyweight and progression fields in current runtime, backups and shares; define explicit canonical units for new Connected payloads and compatible statistics. Prototype conversion and validation with synthetic mixed-unit users; do not migrate existing private records. Phase 00.2d owner-bound persistence, account switching and permission isolation, then Phase 00.3 technical architecture. Existing private-sync cutover, durable local reconciliation, legacy writer compatibility and live Supabase verification remain release gates. Do not deploy migrations, use real accounts or merge into Testing/Beta. Update this entry point after each checkpoint. Pricing remains open.
+Phase 00.2d: design and prototype owner-bound durable local association/outbox, account switching, stale callbacks and consent/permission isolation with fault injection, without touching live account state. Then Phase 00.3 technical architecture (server commands, profiles, membership, permission and lifecycle schemas, RLS threat model). Private legacy measurement/sync migration, old-client compatibility, actual Supabase authorization and device acceptance remain release gates. Do not deploy migrations, use real accounts or merge into Testing/Beta. Update this entry point after each checkpoint. Pricing remains open.
