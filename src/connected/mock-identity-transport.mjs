@@ -12,7 +12,8 @@ export function createMockIdentityTransport({getIdentity,accounts}){
   async create(t,raw){
    const owner=ctx(t),p=createProfileInput(raw);
    if(!eligible.get(owner))throw error('42501');
-   if(records.has(owner)||[...records.values()].some(x=>x.handle===p.handle))throw error('23505');
+   if(records.has(owner))throw error('P1002');
+   if([...records.values()].some(x=>x.handle===p.handle))throw error('P1001');
    records.set(owner,{publicId:'fixture-'+owner,handle:p.handle,displayName:p.displayName,optedIn:true,discoverable:p.discoverable,revision:1});
   },
   async update(t,raw){
