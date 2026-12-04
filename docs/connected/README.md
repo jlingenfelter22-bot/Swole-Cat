@@ -27,6 +27,8 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [Profile experience](PROFILE_FLOW.md): isolated onboarding, owner-bound controller, preview and recovery tests.
 
+- [Friendship foundation](FRIENDSHIP_FOUNDATION.md): quick add/invite UX, relationship consent, privacy and database tests.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
@@ -35,7 +37,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 | 00.3 Technical architecture | Draft architecture and reference command tests passed; implementation pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
 | 00.4 Prototype | 00.4a simulation and 00.4b isolated database proof passed; live integration pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
 | 01 Identity | 01a/b isolated identity persistence and profile flow passed; live integration pending | Explicit opt-in, private auth, unique handle, entitlement boundary. |
-| 02 Friends/invites | Next checkpoint: isolated relationship foundation | Consent, block, revoke, rate limit, secure membership. |
+| 02 Friends/invites | 02a relationship database proof passed; 02b UI/controller next | Consent, block, revoke, rate limit, secure membership. |
 | 03 Co-op lifecycle | Pending | Create, invite, accept, start, leave, finish, recovery. |
 | 04 Shared plan engine | Pending | Revisioned changes, stable slots, own progression, offline-safe logging. |
 | 05 Recaps/copy | Pending | Minimal consented summary and independent routine copy. |
@@ -71,5 +73,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D017 OWNER-APPROVED 2026-12-04: global, case-normalized username uniqueness, first successful committed claim owns the handle. Duplicate claim must explicitly say username already taken; allow correction after confirmed own profile state, never overwrite another owner. Display names may duplicate; opt-out retains claim. Handle rename/deletion reuse remains deferred. Isolated DB constraint distinguishes P1001 (taken) from P1002 (own profile exists), mock and controller aligned, tests include simultaneous claims, case variants and opt-out reservation. Code/test head 0b367a90; combined CI run 47433977881 passed all 20 workflow steps, including identity database and profile flow tests. Production migration/auth/runtime still gated.
 
+- D018 OWNER DIRECTION / ENGINEERING 2026-12-04: fast uncluttered friend add and training invitation UX, exact username search, one-tap send/accept, accepted friend picker, compact dark design. Proposed lobby-only workout invite first; active-workout shortcut later. Phase 02a relationship DB fixture eca6f317, tests b84560ed, code/workflow head 23e09120 passed run 47440127964, 21 successful steps and four CONNECTED_FRIEND markers. Crossed sends share one pending pair; no automatic acceptance; recipient only accepts, sender cancels, either removes, block denies both ways and removes relationship, unblock never restores. Identity graph shared for discovery; co-op session fixture still separate. Opt-out cancels pending, masks accepted relationships; accepted links resume on eligible re-enable (proposed). See FRIENDSHIP_FOUNDATION.md. No real app/network/session invitation integration.
+
 ## Next checkpoint
-Phase 02a: isolated friendship and invitation foundation using profile public ID, unique unordered pair, recipient-only acceptance, decline/cancel/remove/block, current entitlement and opt-in, minimal projections and concurrent relationship/permission tests. Integrate fixture graph with identity discovery. Phase 01 live provider and UI integration remains open; actual authenticated Supabase/API/RLS/Realtime, unified graph, durable core storage, private legacy migration/cutover and physical device acceptance remain release gates. No production migrations, real accounts, billing changes or Testing/Beta promotion. Update hub after each checkpoint.
+Phase 02b: isolated Friends controller and compact UI, exact search, request/accept/decline/cancel/remove/block/unblock, pending/error/empty states, owner generation fencing and recovery after uncertain writes. Add own blocked list and bounded request expiry/abuse controls before live integration. Phase 03 connect workout invitations to canonical friendship graph; lobby-only first. Actual authenticated Supabase/API/RLS/Realtime, unified session access graph, durable core storage, private legacy migration/cutover and physical device acceptance remain release gates. No production migrations, real accounts, pricing changes or Testing/Beta promotion. Update hub after each checkpoint.
