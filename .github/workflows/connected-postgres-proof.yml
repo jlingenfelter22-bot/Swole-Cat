@@ -57,3 +57,5 @@ jobs:
         run: node scripts/connected-coop-prototype-stress.mjs
       - name: Test actual independent transactions and RLS fixtures
         run: python scripts/connected-postgres-order-proof.py
+      - name: Test database-backed Connected session commands and access
+        run: python scripts/connected-session-postgres-proof.py
