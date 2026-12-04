@@ -60,7 +60,9 @@ def main():
     try:
         assert execute(admin,"select current_database()")[0][0]=="connected_isolated_test"
         assert execute(admin,"select to_regnamespace(%s)",(P,))[0][0] is None
-        execute(admin,(path/"fixtures/connected-session-postgres.sql").read_text())
+        # Execute literal fixture DDL without parameter interpolation (%rowtype).
+        with admin.cursor() as q:
+            q.execute((path/"fixtures/connected-session-postgres.sql").read_text())
         for owner in [A,B,C,D,E]:
             execute(admin,f"insert into {P}.accounts values(%s,true)",(owner,))
         for x,y in [(A,B),(D,E)]:
