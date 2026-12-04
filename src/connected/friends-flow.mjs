@@ -20,10 +20,16 @@ function rows(raw){
  }
  return copy(raw);
 }
+function blockedRows(raw){
+ if(!Array.isArray(raw)||raw.length>1000)bad();
+ const ids=new Set();
+ for(const p of raw){if(!exact(p,['publicId','handle'])||!id(p.publicId)||normalizeHandle(p.handle)!==p.handle||ids.has(p.publicId))bad();ids.add(p.publicId);}
+ return copy(raw);
+}
 const messages={'42501':'This action is unavailable. Refresh to check your connections.','40001':'This request changed elsewhere. Refresh before continuing.','54000':'Please try again later.'};
-const blank=phase=>({phase,busy:false,error:null,rows:[],result:null,searched:false,view:0});
+const blank=phase=>({phase,busy:false,error:null,rows:[],blocked:[],result:null,searched:false,view:0});
 export function createFriendsFlow({getIdentity,transport}){
- if(typeof getIdentity!=='function'||!transport||['list','find','request','respond','block','unblock'].some(k=>typeof transport[k]!=='function'))throw Error('Adapters required');
+ if(typeof getIdentity!=='function'||!transport||['list','listBlocked','find','request','respond','block','unblock'].some(k=>typeof transport[k]!=='function'))throw Error('Adapters required');
  let current=null,sequence=0,state=blank('signed-out');
  const listeners=new Set();
  function identity(){const t=getIdentity();if(t===null)return null;if(!id(t?.ownerId)||!id(t?.generation))throw Error('Invalid identity');return {ownerId:t.ownerId,generation:t.generation};}
@@ -47,7 +53,9 @@ export function createFriendsFlow({getIdentity,transport}){
     // peer. Server still checks current access on the subsequent mutation.
     const fresh=rows(await transport.list(copy(t)));
     if(!valid(t,n))return false;
-    set({...blank('ready'),rows:fresh,result:copy(p),searched:true});
+    const blocked=blockedRows(await transport.listBlocked(copy(t)));
+    if(!valid(t,n))return false;
+    set({...blank('ready'),rows:fresh,blocked,result:copy(p),searched:true});
    }else{
     if(kind!=='list'){
      await transport[kind](copy(t),copy(payload));
@@ -55,7 +63,9 @@ export function createFriendsFlow({getIdentity,transport}){
     }
     const fresh=rows(await transport.list(copy(t)));
     if(!valid(t,n))return false;
-    set({...blank('ready'),rows:fresh});
+    const blocked=blockedRows(await transport.listBlocked(copy(t)));
+    if(!valid(t,n))return false;
+    set({...blank('ready'),rows:fresh,blocked});
    }
    return true;
   }catch(e){
@@ -83,9 +93,7 @@ export function createFriendsFlow({getIdentity,transport}){
    return run('respond',{requestId,revision:r.revision,action});
   },
   block(publicId,view){if(!available(view)||!id(publicId)||!target(publicId))return Promise.resolve(false);return run('block',publicId);},
-  // The management list is a separate future server projection; a caller
-  // may pass an explicitly selected, previously known own blocked ID.
-  unblock(publicId,view){if(!available(view)||!id(publicId))return Promise.resolve(false);return run('unblock',publicId);},
+  unblock(publicId,view){if(!available(view)||!id(publicId)||!state.blocked.some(p=>p.publicId===publicId))return Promise.resolve(false);return run('unblock',publicId);},
   invitationCandidates(){reset();return state.phase==='ready'&&!state.busy?copy(state.rows.filter(r=>r.status==='accepted').map(r=>r.profile)):[];}
  });
 }
