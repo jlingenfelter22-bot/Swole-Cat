@@ -24,26 +24,26 @@ function validateSlots(slots,catalog){
 }
 export function createSession({sessionId,hostId,slots,catalog,access}){
  id(sessionId);id(hostId);
- if(!access?.eligible(hostId))fail('Access denied');
+ if(!access?.authenticated(hostId)||!access.accountCurrent(hostId)||!access.eligible(hostId))fail('Access denied');
  return {version:1,sessionId,hostId,status:'lobby',revision:0,planRevision:0,topicGeneration:1,
   members:[makeMember(hostId,'host','accepted','member-1')],invites:[],slots:validateSlots(slots,catalog),retired:[],receipts:[],events:[],summaries:[]};
 }
 function visible(s,actor,access){
  const member=findMember(s,actor);
- return !!(access.eligible(actor)&&member&&allowed(member)&&s.status!=='cancelled'&&
+ return !!(access.authenticated(actor)&&access.accountCurrent(actor)&&access.eligible(actor)&&member&&allowed(member)&&s.status!=='cancelled'&&
   (actor===s.hostId||access.friends(actor,s.hostId))&&!s.members.some(m=>m.ownerId!==actor&&allowed(m)&&access.blocked(actor,m.ownerId)));
 }
 export function sessionSnapshot(s,actor,access){
  if(!visible(s,actor,access))fail('Access denied');
  const m=findMember(s,actor);
- return clone({version:1,sessionId:s.sessionId,revision:s.revision,planRevision:s.planRevision,status:s.status,hostActive:findMember(s,s.hostId)?.status==='active',
+ return clone({version:1,sessionId:s.sessionId,revision:s.revision,planRevision:s.planRevision,status:s.status,hostActive:findMember(s,s.hostId)?.status==='active'&&access.eligible(s.hostId)&&access.accountCurrent(s.hostId),
   topicGeneration:s.topicGeneration,viewer:{ownerId:actor,participantId:m.participantId,role:m.role,status:m.status,authorityRevision:m.authorityRevision,workoutId:m.workoutId,consent:m.consent},
   roster:s.members.filter(allowed).map(x=>({participantId:x.participantId,role:x.role,status:x.status})),
   slots:s.slots,retired:s.retired,summaries:s.summaries.filter(x=>visible(s,x.ownerId,access)).map(x=>({ownerId:x.ownerId,workoutId:x.workoutId,revision:x.revision,metrics:x.metrics}))});
 }
 export function pendingInvite(s,actor,access,now){
  const invite=s.invites.find(i=>i.recipientId===actor&&i.status==='pending'&&i.expiresAt>now);
- if(!invite||!access.eligible(actor)||!access.eligible(s.hostId)||!access.friends(actor,s.hostId)||access.blocked(actor,s.hostId)||s.status!=='lobby')return null;
+ if(!invite||!access.authenticated(actor)||!access.accountCurrent(actor)||!access.eligible(actor)||!access.eligible(s.hostId)||!access.friends(actor,s.hostId)||access.blocked(actor,s.hostId)||s.status!=='lobby')return null;
  return clone({sessionId:s.sessionId,inviteId:invite.inviteId,revision:s.revision,expiresAt:invite.expiresAt});
 }
 function context(s,actor,c,access,now){
@@ -52,12 +52,12 @@ function context(s,actor,c,access,now){
  const recipient=c.payload.recipientId??actor;
  return {authenticated:access.authenticated(actor),accountCurrent:access.accountCurrent(actor),sessionId:s.sessionId,
   entitled:access.eligible(actor),optedIn:access.eligible(actor),blocked:s.members.some(x=>x.ownerId!==actor&&allowed(x)&&access.blocked(actor,x.ownerId)),
-  member:!!m,ownAssociation:!!m,actorRole:m?.role,actorStatus:m?.status,sessionStatus:s.status,hostActive:findMember(s,s.hostId)?.status==='active',
+  member:!!m,ownAssociation:!!m,actorRole:m?.role,actorStatus:m?.status,sessionStatus:s.status,hostActive:findMember(s,s.hostId)?.status==='active'&&access.eligible(s.hostId)&&access.accountCurrent(s.hostId),
   targetOwnerId:c.payload.recipientId,targetParticipantId:target?.participantId,targetRole:target?.role,targetStatus:target?.status,
   targetIsSelf:(target?.ownerId??recipient)===actor,targetEligible:access.eligible(recipient),
   friendAccepted:access.friends(s.hostId,recipient)&&!access.blocked(s.hostId,recipient)&&access.eligible(s.hostId),
   inviteId:invite?.inviteId,inviteCurrent:!!invite&&invite.status==='pending'&&invite.expiresAt>now,
-  partnerAccepted:s.members.some(x=>x.role!=='host'&&x.status==='accepted'),allTerminal:s.members.filter(x=>x.status!=='invited').every(terminal),
+  partnerAccepted:s.members.some(x=>x.role!=='host'&&x.status==='accepted'&&access.eligible(x.ownerId)&&access.friends(s.hostId,x.ownerId)&&!access.blocked(s.hostId,x.ownerId)),allTerminal:s.members.filter(x=>x.status!=='invited').every(terminal),
   ownWorkoutId:m?.workoutId,consentRevision:m?.consent.revision,shareEnabled:m?.consent.enabled,allowedMetrics:m?.consent.metrics};
 }
 function memberChange(m,status,rev){m.status=status;m.authorityRevision=rev;}
