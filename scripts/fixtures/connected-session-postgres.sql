@@ -119,13 +119,13 @@ $$;
 -- Always graph lock FIRST, then session row lock, then inspect current state.
 create function connected_fixture_api.snapshot(p_session text)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
-declare actor uuid:=auth.uid(); s connected_fixture_private.sessions%rowtype; m connected_fixture_private.members%rowtype;
+declare v_actor uuid:=auth.uid(); s connected_fixture_private.sessions%rowtype; m connected_fixture_private.members%rowtype;
 begin
- if actor is null then raise exception 'access denied' using errcode='42501'; end if;
+ if v_actor is null then raise exception 'access denied' using errcode='42501'; end if;
  perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
  select * into s from connected_fixture_private.sessions where session_id=p_session for share;
- if not found or not connected_fixture_private.can_read(p_session,actor) then raise exception 'access denied' using errcode='42501'; end if;
- select * into strict m from connected_fixture_private.members where session_id=p_session and owner_id=actor;
+ if not found or not connected_fixture_private.can_read(p_session,v_actor) then raise exception 'access denied' using errcode='42501'; end if;
+ select * into strict m from connected_fixture_private.members where session_id=p_session and owner_id=v_actor;
  return jsonb_build_object('sessionId',s.session_id,'revision',s.revision,'planRevision',s.plan_revision,
   'status',s.status,'topicGeneration',s.topic_generation,'slots',s.slots,'retired',s.retired,
   'viewer',jsonb_build_object('participantId',m.participant_id,'role',m.role,'status',m.status,'workoutId',m.workout_id,'authorityRevision',m.authority_revision),
@@ -135,11 +135,11 @@ end
 $$;
 create function connected_fixture_api.command(p_session text,p_operation text,p_expected bigint,p_kind text,p_payload jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
-declare actor uuid:=auth.uid(); s connected_fixture_private.sessions%rowtype; m connected_fixture_private.members%rowtype;
+declare v_actor uuid:=auth.uid(); s connected_fixture_private.sessions%rowtype; m connected_fixture_private.members%rowtype;
  target connected_fixture_private.members%rowtype; prior connected_fixture_private.receipts%rowtype;
  request jsonb; result jsonb; next_revision bigint; old_slot jsonb; new_slot jsonb; host_active boolean;
 begin
- if actor is null then raise exception 'access denied' using errcode='42501'; end if;
+ if v_actor is null then raise exception 'access denied' using errcode='42501'; end if;
  if p_session is null or p_session !~ '^[A-Za-z0-9_:-]{1,180}$' or p_operation is null or p_operation !~ '^[A-Za-z0-9_:-]{1,180}$'
   or p_expected is null or p_expected<0 or p_expected>=9007199254740990
   or p_kind is null or p_kind not in ('replace_slot','grant_editor','revoke_editor','remove_member','finish_self','close')
@@ -147,10 +147,10 @@ begin
  then raise exception 'invalid command' using errcode='22023'; end if;
  perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
  select * into s from connected_fixture_private.sessions where session_id=p_session for update;
- if not found or not connected_fixture_private.can_read(p_session,actor) then raise exception 'access denied' using errcode='42501'; end if;
- select * into strict m from connected_fixture_private.members where session_id=p_session and owner_id=actor;
+ if not found or not connected_fixture_private.can_read(p_session,v_actor) then raise exception 'access denied' using errcode='42501'; end if;
+ select * into strict m from connected_fixture_private.members where session_id=p_session and owner_id=v_actor;
  request:=jsonb_build_object('expectedRevision',p_expected,'type',p_kind,'payload',p_payload);
- select * into prior from connected_fixture_private.receipts where session_id=p_session and receipts.actor=command.actor and operation_id=p_operation;
+ select * into prior from connected_fixture_private.receipts where session_id=p_session and receipts.actor=v_actor and operation_id=p_operation;
  if found then
   if prior.command is distinct from request then raise exception 'operation identity reused' using errcode='22023'; end if;
   return prior.receipt;
@@ -191,7 +191,7 @@ begin
   if p_kind='remove_member' then s.topic_generation:=s.topic_generation+1; end if;
  elsif p_kind='finish_self' then
   if m.status<>'active' or p_payload is distinct from jsonb_build_object('workoutId',m.workout_id) then raise exception 'access denied' using errcode='42501'; end if;
-  update connected_fixture_private.members set status='finished',authority_revision=next_revision where session_id=p_session and owner_id=actor;
+  update connected_fixture_private.members set status='finished',authority_revision=next_revision where session_id=p_session and owner_id=v_actor;
  elsif p_kind='close' then
   if m.role<>'host' or m.status<>'finished' or p_payload is distinct from '{}'::jsonb
    or exists(select 1 from connected_fixture_private.members where session_id=p_session and status='active')
@@ -201,8 +201,8 @@ begin
  update connected_fixture_private.sessions set revision=next_revision,plan_revision=s.plan_revision,slots=s.slots,
   retired=s.retired,status=s.status,topic_generation=s.topic_generation where session_id=p_session;
  result:=jsonb_build_object('operationId',p_operation,'acceptedRevision',next_revision,'planRevision',s.plan_revision,'resultCode','accepted');
- insert into connected_fixture_private.events values(p_session,next_revision,actor,p_kind);
- insert into connected_fixture_private.receipts values(p_session,actor,p_operation,request,result);
+ insert into connected_fixture_private.events values(p_session,next_revision,v_actor,p_kind);
+ insert into connected_fixture_private.receipts values(p_session,v_actor,p_operation,request,result);
  return result;
 end
 $$;
