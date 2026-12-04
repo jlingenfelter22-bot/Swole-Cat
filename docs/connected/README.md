@@ -29,6 +29,8 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [Friendship foundation](FRIENDSHIP_FOUNDATION.md): quick add/invite UX, relationship consent, privacy and database tests.
 
+- [Functional Friends experience](FRIENDS_FLOW.md): owner-approved functionality-first direction, validated controller and minimal test interface.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
@@ -37,7 +39,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 | 00.3 Technical architecture | Draft architecture and reference command tests passed; implementation pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
 | 00.4 Prototype | 00.4a simulation and 00.4b isolated database proof passed; live integration pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
 | 01 Identity | 01a/b isolated identity persistence and profile flow passed; live integration pending | Explicit opt-in, private auth, unique handle, entitlement boundary. |
-| 02 Friends/invites | 02a relationship database proof passed; 02b UI/controller next | Consent, block, revoke, rate limit, secure membership. |
+| 02 Friends/invites | 02a/b isolated database and functional controller passed; live integration pending | Consent, block, revoke, rate limit, secure membership. |
 | 03 Co-op lifecycle | Pending | Create, invite, accept, start, leave, finish, recovery. |
 | 04 Shared plan engine | Pending | Revisioned changes, stable slots, own progression, offline-safe logging. |
 | 05 Recaps/copy | Pending | Minimal consented summary and independent routine copy. |
@@ -75,5 +77,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D018 OWNER DIRECTION / ENGINEERING 2026-12-04: fast uncluttered friend add and training invitation UX, exact username search, one-tap send/accept, accepted friend picker, compact dark design. Proposed lobby-only workout invite first; active-workout shortcut later. Phase 02a relationship DB fixture eca6f317, tests b84560ed, code/workflow head 23e09120 passed run 47440127964, 21 successful steps and four CONNECTED_FRIEND markers. Crossed sends share one pending pair; no automatic acceptance; recipient only accepts, sender cancels, either removes, block denies both ways and removes relationship, unblock never restores. Identity graph shared for discovery; co-op session fixture still separate. Opt-out cancels pending, masks accepted relationships; accepted links resume on eligible re-enable (proposed). See FRIENDSHIP_FOUNDATION.md. No real app/network/session invitation integration.
 
+- D019 OWNER-APPROVED / ENGINEERING 2026-12-04: prioritize functional front-end workflows, reliability and integration before extensive appearance polish; keep interface basic, quick and usable until owner comfortable with functionality. Phase 02b Friends controller 0032bad2/5ac80e7e, synthetic transport f0584b28, minimal preview 59f63f1a, tests 93d3a8b1, own-block list e00e8c94/647156cc and DB tests a696d1cd. Initial run 47446407350 failed SQL dollar quote syntax, corrected. Exact code/workflow head 647156cc run 47446508633 passed all 22 steps, including friends actions/recovery/owner markers and DB regressions. Controller and preview not live integrated or browser/device tested. See FRIENDS_FLOW.md. No production or release changes.
+
 ## Next checkpoint
-Phase 02b: isolated Friends controller and compact UI, exact search, request/accept/decline/cancel/remove/block/unblock, pending/error/empty states, owner generation fencing and recovery after uncertain writes. Add own blocked list and bounded request expiry/abuse controls before live integration. Phase 03 connect workout invitations to canonical friendship graph; lobby-only first. Actual authenticated Supabase/API/RLS/Realtime, unified session access graph, durable core storage, private legacy migration/cutover and physical device acceptance remain release gates. No production migrations, real accounts, pricing changes or Testing/Beta promotion. Update hub after each checkpoint.
+Phase 03a: connect lobby invitation and session lifecycle to the SAME isolated identity/friendship graph, using accepted friends only, recipient-bound expiring invitations, explicit acceptance/decline/cancel, host start, role checks, revocation and independent completion; actual PostgreSQL transactions and negative authorization tests. Then minimal functional UI and actual authenticated isolated transport, durable core integration and device testing. Functionality first, appearance refinement after working experience. Stronger request expiry/abuse controls, legacy private migration/cutover, live Supabase/RLS/Realtime verification and physical acceptance remain release gates. No production migrations, real accounts, pricing changes or Testing/Beta promotion. Update hub each checkpoint.
