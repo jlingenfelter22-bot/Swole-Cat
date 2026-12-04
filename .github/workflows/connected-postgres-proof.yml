@@ -65,3 +65,5 @@ jobs:
         run: python scripts/connected-identity-postgres-proof.py
       - name: Test Connected profile onboarding and owner-bound transport flow
         run: node scripts/connected-profile-flow-stress.mjs
+      - name: Test Connected friendship requests and privacy graph
+        run: python scripts/connected-friends-postgres-proof.py
