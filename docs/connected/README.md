@@ -23,6 +23,8 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [Database session proof](DATABASE_SESSION_PROOF.md): validated independent PostgreSQL connections, atomic commands and permission checks.
 
+- [Online identity foundation](IDENTITY_FOUNDATION.md): profile contract, unique handles, privacy and isolated database tests.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
@@ -30,7 +32,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 | 00.2 Cloud/local safety | 00.2a/b/c/d initial safety prototypes passed; production integration gates open | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
 | 00.3 Technical architecture | Draft architecture and reference command tests passed; implementation pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
 | 00.4 Prototype | 00.4a simulation and 00.4b isolated database proof passed; live integration pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
-| 01 Identity | Next checkpoint: isolated profile contract and persistence | Explicit opt-in, private auth, unique handle, entitlement boundary. |
+| 01 Identity | 01a profile contract and isolated persistence passed; 01b profile flow next | Explicit opt-in, private auth, unique handle, entitlement boundary. |
 | 02 Friends/invites | Pending | Consent, block, revoke, rate limit, secure membership. |
 | 03 Co-op lifecycle | Pending | Create, invite, accept, start, leave, finish, recovery. |
 | 04 Shared plan engine | Pending | Revisioned changes, stable slots, own progression, offline-safe logging. |
@@ -61,5 +63,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D014 ENGINEERING 2026-12-04: Phase 00.4b isolated PostgreSQL private-schema session commands/snapshots (65af54b8/d8db991c), independent connection tests (74ea44a1/25070638), CI def21c1e. Initial run 47418426308 failed on literal SQL %rowtype interpolation in Python driver, fixed fixture loading. Combined corrected head 25070638 run 47418566015 passed all 17 workflow steps, including CONNECTED_DB_SESSION_PROOF_PASS and seven detailed DB markers. Actual transactions prove same-revision conflict, unrelated session concurrency, duplicate receipts, atomic rollback, editor revocation, independent finish, removal and graph fence; direct private access denied. Active sessions seeded; subset of commands only, mock auth and coarse locks. No actual Supabase auth/Realtime/runtime integration or production migration. See DATABASE_SESSION_PROOF.md.
 
+- D015 ENGINEERING 2026-12-04: Phase 01a profile contract a7550c01, isolated PostgreSQL identity fixture 0131e995, contract/DB tests b0405801/56776d08; exact code/workflow head aefb16ed passed run 47419645711, all 19 steps. Verified concurrent username uniqueness, stable separate public identity, one profile per owner, explicit opt-in, exact-handle discovery, revisioned owner edits, symmetric block denial, opt-out, entitlement checks and limited lookup budget. Initial username immutable; display name editable; proposed discovery default private. Mock auth only, distinct fixture identity and session graph, no production account/billing/runtime changes. See IDENTITY_FOUNDATION.md.
+
 ## Next checkpoint
-Phase 01a online identity: strict profile contract and isolated persistence, unique normalized handle, private Google-linked owner ID, opt-in and minimal exact-handle discovery, server-owned entitlement boundary, concurrent uniqueness and unauthorized read/write tests. No production billing/auth changes or real account use. Then isolated profile UI/transport and Phase 02 friendships. Initial Phase 00 foundation and prototype experiments passed, not production certification. Private legacy migration/cutover, durable local adapter, actual authenticated Supabase/RLS/Realtime and physical device acceptance remain release gates. No Testing/Beta promotion. Update hub after each checkpoint.
+Phase 01b: isolated profile UI and transport flow, explicit opt-in, default private discovery, create/edit/opt-out, username unavailable and entitlement/auth changes, stale owner callback safeguards, accessibility. Reuse existing Google identity service interface without modifying provider or solo mode. Mock transport first; later unify entitlement/graph, verify actual authenticated Supabase/API/RLS/Realtime, durable core storage, private legacy migration and physical device acceptance. No production migrations, real accounts, billing changes or Testing/Beta promotion. Then Phase 02 friends/invitations. Update hub after each checkpoint.
