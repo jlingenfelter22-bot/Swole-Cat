@@ -1,0 +1,49 @@
+name: Connected isolated PostgreSQL safety proof
+
+on:
+  pull_request:
+    branches: [stabilization-v0.95-updater-audit]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connected-pg-proof-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-proof:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: connected_isolated_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: connected-fixture-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d connected_isolated_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - name: Checkout exact Connected head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned fixture driver
+        run: python -m pip install --disable-pip-version-check psycopg2-binary==2.9.10
+      - name: Run abstract ordering model
+        run: node scripts/connected-sync-order-model.mjs
+      - name: Test actual independent transactions and RLS fixtures
+        run: python scripts/connected-postgres-order-proof.py
