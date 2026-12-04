@@ -147,9 +147,12 @@ export function createConnectedWorkspace(store,{getSelection}={}){
    });
   },
   async canEditSharedPlan(t,workoutId,proof){
-   const {workspace:w}=await inspect(t),a=association(w,workoutId);
-   authorityMatches(a,proof,w.ownerId);
-   return !a.revoked&&w.active?.workoutId===workoutId&&!w.active.detached&&proof.status==='active'&&['host','editor'].includes(proof.role);
+   return mutate(t,w=>{
+    const a=association(w,workoutId);
+    applyAuthority(w,a,proof);
+    if(a.revoked&&w.active?.workoutId===workoutId)w.active.detached=true;
+    return !a.revoked&&w.active?.workoutId===workoutId&&!w.active.detached&&a.status==='active'&&['host','editor'].includes(a.role);
+   });
   },
   async finish(t,workoutId){
    id(workoutId);
