@@ -66,10 +66,11 @@ def main():
             future=pool.submit(competing_claim)
             wait_blocked(admin,a.get_backend_pid(),b.get_backend_pid())
             a.commit()
-            assert future.result(timeout=15)=="23505"
+            assert future.result(timeout=15)=="P1001"
         assert commit_rpc(a,"mine")["profile"]==first
         assert commit_rpc(b,"mine")["profile"] is None
-        reject(a,lambda:rpc(a,"create_profile","anothername","Other",True,True),"23505")
+        reject(a,lambda:rpc(a,"create_profile","anothername","Other",True,True),"P1002")
+        reject(b,lambda:rpc(b,"create_profile","jakeswole","Other",True,False),"P1001")
         second=commit_rpc(b,"create_profile","trainingpartner","Zoë 猫",True,True)
         assert first["publicId"]!=second["publicId"]
         assert set(first)=={"publicId","handle","displayName","optedIn","discoverable","revision"}
@@ -106,6 +107,7 @@ def main():
         execute(graph,f"delete from {P}.blocks where blocker=%s and blocked=%s",(A,B));graph.commit()
         off=commit_rpc(a,"set_participation",2,False)
         assert off["revision"]==3 and not off["optedIn"] and not off["discoverable"]
+        reject(c,lambda:rpc(c,"create_profile","jakeswole","Other",True,False),"P1001")
         assert commit_rpc(b,"find_handle","jakeswole") is None
         reject(a,lambda:rpc(a,"find_handle","trainingpartner"),"42501")
         resumed=commit_rpc(a,"set_participation",3,True)
