@@ -63,3 +63,5 @@ jobs:
         run: node scripts/connected-identity-contract-stress.mjs
       - name: Test database-backed Connected profile and discovery
         run: python scripts/connected-identity-postgres-proof.py
+      - name: Test Connected profile onboarding and owner-bound transport flow
+        run: node scripts/connected-profile-flow-stress.mjs
