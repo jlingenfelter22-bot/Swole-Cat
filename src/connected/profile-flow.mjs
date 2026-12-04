@@ -22,6 +22,8 @@ function phaseFor({eligible,profile}){
  return profile.optedIn?'profile':'disabled';
 }
 const errors={
+ 'P1001':'That username is already taken. Choose another username.',
+ 'P1002':'You already have a profile. Refresh to open it.',
  '23505':'That username is unavailable, or a profile already exists. Refresh your profile before trying again.',
  '40001':'Your profile changed elsewhere. Refresh and review your changes.',
  '42501':'Online access or account permissions changed. Refresh to continue.',
@@ -66,6 +68,17 @@ export function createProfileFlow({getIdentity,transport}){
    apply(result);emit();return true;
   }catch(e){
    if(!valid(t,request))return false;
+   if(kind==='create'&&e?.code==='P1001'){
+    // Definitive uniqueness denial, not an uncertain write. Confirm the
+    // actor still has no profile and is eligible before allowing another try.
+    try{
+     const result=await transport.mine(copy(t));
+     if(!valid(t,request))return false;
+     apply(result);
+     if(state.phase==='create')state.error=errors.P1001;
+     emit();return false;
+    }catch{if(!valid(t,request))return false;}
+   }
    // An uncertain response may follow a successful remote commit. Do not
    // blindly retry or keep edit controls enabled on an unverified profile.
    state={...blank(),phase:'refresh-required',error:errors[e?.code]||'Could not confirm your profile. Refresh before making changes.'};
