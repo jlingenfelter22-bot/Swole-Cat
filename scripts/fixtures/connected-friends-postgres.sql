@@ -132,6 +132,23 @@ begin
  where b.blocker=actor and b.blocked=p.owner_id and p.public_id=p_public_id;
  return true; -- no reverse-block disclosure; never restores friendship.
 end $$;
+-- Own block management only. Return immutable handle, not a blocked user's
+-- fresh display name, activity or reverse-block status.
+create function connected_identity_api.own_blocks()
+returns jsonb language plpgsql volatile security definer set search_path='' as $
+declare actor uuid:=auth.uid(); result jsonb;
+begin
+ perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
+ if actor is null or not exists(select 1 from connected_identity_private.profiles where owner_id=actor)
+ then raise exception 'access denied' using errcode='42501'; end if;
+ select coalesce(jsonb_agg(jsonb_build_object('publicId',p.public_id,'handle',p.handle) order by p.handle),'[]'::jsonb) into result
+ from connected_identity_private.blocks b join connected_identity_private.profiles p on p.owner_id=b.blocked
+ where b.blocker=actor;
+ if jsonb_array_length(result)>1000 then raise exception 'block list limit' using errcode='54000'; end if;
+ return result;
+end $;
+revoke all on function connected_identity_api.own_blocks() from public,anon,authenticated;
+grant execute on function connected_identity_api.own_blocks() to authenticated;
 revoke all on function connected_identity_private.social_active(uuid),connected_identity_private.pair_blocked(uuid,uuid),connected_identity_private.friend_json(connected_identity_private.friendships,uuid),connected_identity_private.cancel_pending_on_optout() from public,anon,authenticated;
 revoke all on function connected_identity_api.friends(),connected_identity_api.request_friend(uuid),connected_identity_api.respond_friend(uuid,bigint,text),connected_identity_api.block_friend(uuid),connected_identity_api.unblock_friend(uuid) from public,anon,authenticated;
 grant execute on function connected_identity_api.friends(),connected_identity_api.request_friend(uuid),connected_identity_api.respond_friend(uuid,bigint,text),connected_identity_api.block_friend(uuid),connected_identity_api.unblock_friend(uuid) to authenticated;
