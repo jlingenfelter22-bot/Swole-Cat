@@ -25,6 +25,8 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [Online identity foundation](IDENTITY_FOUNDATION.md): profile contract, unique handles, privacy and isolated database tests.
 
+- [Profile experience](PROFILE_FLOW.md): isolated onboarding, owner-bound controller, preview and recovery tests.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
@@ -32,8 +34,8 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 | 00.2 Cloud/local safety | 00.2a/b/c/d initial safety prototypes passed; production integration gates open | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
 | 00.3 Technical architecture | Draft architecture and reference command tests passed; implementation pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
 | 00.4 Prototype | 00.4a simulation and 00.4b isolated database proof passed; live integration pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
-| 01 Identity | 01a profile contract and isolated persistence passed; 01b profile flow next | Explicit opt-in, private auth, unique handle, entitlement boundary. |
-| 02 Friends/invites | Pending | Consent, block, revoke, rate limit, secure membership. |
+| 01 Identity | 01a/b isolated identity persistence and profile flow passed; live integration pending | Explicit opt-in, private auth, unique handle, entitlement boundary. |
+| 02 Friends/invites | Next checkpoint: isolated relationship foundation | Consent, block, revoke, rate limit, secure membership. |
 | 03 Co-op lifecycle | Pending | Create, invite, accept, start, leave, finish, recovery. |
 | 04 Shared plan engine | Pending | Revisioned changes, stable slots, own progression, offline-safe logging. |
 | 05 Recaps/copy | Pending | Minimal consented summary and independent routine copy. |
@@ -65,5 +67,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D015 ENGINEERING 2026-12-04: Phase 01a profile contract a7550c01, isolated PostgreSQL identity fixture 0131e995, contract/DB tests b0405801/56776d08; exact code/workflow head aefb16ed passed run 47419645711, all 19 steps. Verified concurrent username uniqueness, stable separate public identity, one profile per owner, explicit opt-in, exact-handle discovery, revisioned owner edits, symmetric block denial, opt-out, entitlement checks and limited lookup budget. Initial username immutable; display name editable; proposed discovery default private. Mock auth only, distinct fixture identity and session graph, no production account/billing/runtime changes. See IDENTITY_FOUNDATION.md.
 
+- D016 ENGINEERING 2026-12-04: Phase 01b profile controller 91df6268/f2e655e8, synthetic transport 88dc9cb3, standalone preview fbe0437a/9efac4c2, tests 1c9ec6e4. Exact code/workflow head 1ae3bc73 run 47433128317 passed all 20 workflow steps including CONNECTED_PROFILE_FLOW_PASS and four detailed recovery markers. Explicit opt-in, private discovery, profile edits, access changes, lost response recovery and stale owner callbacks validated in controller/mock. Preview outside app build; browser/device/accessibility tests and actual authenticated transport remain pending. See PROFILE_FLOW.md.
+
 ## Next checkpoint
-Phase 01b: isolated profile UI and transport flow, explicit opt-in, default private discovery, create/edit/opt-out, username unavailable and entitlement/auth changes, stale owner callback safeguards, accessibility. Reuse existing Google identity service interface without modifying provider or solo mode. Mock transport first; later unify entitlement/graph, verify actual authenticated Supabase/API/RLS/Realtime, durable core storage, private legacy migration and physical device acceptance. No production migrations, real accounts, billing changes or Testing/Beta promotion. Then Phase 02 friends/invitations. Update hub after each checkpoint.
+Phase 02a: isolated friendship and invitation foundation using profile public ID, unique unordered pair, recipient-only acceptance, decline/cancel/remove/block, current entitlement and opt-in, minimal projections and concurrent relationship/permission tests. Integrate fixture graph with identity discovery. Phase 01 live provider and UI integration remains open; actual authenticated Supabase/API/RLS/Realtime, unified graph, durable core storage, private legacy migration/cutover and physical device acceptance remain release gates. No production migrations, real accounts, billing changes or Testing/Beta promotion. Update hub after each checkpoint.
