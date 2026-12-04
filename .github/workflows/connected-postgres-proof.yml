@@ -69,3 +69,5 @@ jobs:
         run: python scripts/connected-friends-postgres-proof.py
       - name: Test Connected Friends controller and accepted partner picker
         run: node scripts/connected-friends-flow-stress.mjs
+      - name: Test friendship-backed workout lobby and session lifecycle
+        run: python scripts/connected-lobby-postgres-proof.py
