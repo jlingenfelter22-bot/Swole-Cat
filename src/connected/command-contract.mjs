@@ -55,7 +55,9 @@ export function authorizeCommand(command,state){
  const c=command,p=c.payload,s=state;
  if(!s||s.authenticated!==true||s.sessionId!==c.sessionId||s.accountCurrent!==true)return false;
  // Self privacy/exit escape hatches never return other members' data.
- if(c.type==='withdraw_summary'||c.type==='leave_self')return s.ownAssociation===true;
+ if(c.type==='withdraw_summary')return s.ownAssociation===true&&s.ownWorkoutId===p.workoutId;
+ if(c.type==='leave_self')return s.ownAssociation===true;
+ if(c.type==='set_consent'&&!p.enabled)return s.ownAssociation===true&&s.consentRevision===p.consentRevision;
  if(s.entitled!==true||s.optedIn!==true||s.blocked!==false)return false;
  if(c.type==='accept_invite'||c.type==='decline_invite')return s.sessionStatus==='lobby'&&s.actorStatus==='invited'&&s.inviteId===p.inviteId&&s.inviteCurrent===true&&s.friendAccepted===true;
  if(s.member!==true||!['host','editor','participant'].includes(s.actorRole)||!['accepted','active','finished'].includes(s.actorStatus))return false;
