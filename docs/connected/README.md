@@ -21,14 +21,16 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [Co-op prototype](COOP_PROTOTYPE.md): validated two-person simulation, local reconciliation and backend experiment gates.
 
+- [Database session proof](DATABASE_SESSION_PROOF.md): validated independent PostgreSQL connections, atomic commands and permission checks.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
 | 00.1 Product specification | Initial spec committed | Owner direction recorded; proposed details distinguishable from approved requirements. |
 | 00.2 Cloud/local safety | 00.2a/b/c/d initial safety prototypes passed; production integration gates open | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
 | 00.3 Technical architecture | Draft architecture and reference command tests passed; implementation pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
-| 00.4 Prototype | 00.4a two-person simulation passed; 00.4b backend proof pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
-| 01 Identity | Pending | Explicit opt-in, private auth, unique handle, entitlement boundary. |
+| 00.4 Prototype | 00.4a simulation and 00.4b isolated database proof passed; live integration pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
+| 01 Identity | Next checkpoint: isolated profile contract and persistence | Explicit opt-in, private auth, unique handle, entitlement boundary. |
 | 02 Friends/invites | Pending | Consent, block, revoke, rate limit, secure membership. |
 | 03 Co-op lifecycle | Pending | Create, invite, accept, start, leave, finish, recovery. |
 | 04 Shared plan engine | Pending | Revisioned changes, stable slots, own progression, offline-safe logging. |
@@ -57,5 +59,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D013 ENGINEERING 2026-12-04: Phase 00.4a pure two-person session reducer (1af80bf3/f9f4c603), local plan reconciliation (a7754d6b), integration test (94bc2bb7), combined workflow head d0665b3f passed run 47417579626, all 16 workflow steps. Invite/accept/start, scoped actor/permissions, stable receipt replay, conflicting edit rejection, skipped replacement chain, private completed and draft preservation, explicit review, independent finish, consent-limited recap/withdrawal and removal/detach tested. No runtime, authenticated transport, database command implementation or actual device storage. See COOP_PROTOTYPE.md for limitations.
 
+- D014 ENGINEERING 2026-12-04: Phase 00.4b isolated PostgreSQL private-schema session commands/snapshots (65af54b8/d8db991c), independent connection tests (74ea44a1/25070638), CI def21c1e. Initial run 47418426308 failed on literal SQL %rowtype interpolation in Python driver, fixed fixture loading. Combined corrected head 25070638 run 47418566015 passed all 17 workflow steps, including CONNECTED_DB_SESSION_PROOF_PASS and seven detailed DB markers. Actual transactions prove same-revision conflict, unrelated session concurrency, duplicate receipts, atomic rollback, editor revocation, independent finish, removal and graph fence; direct private access denied. Active sessions seeded; subset of commands only, mock auth and coarse locks. No actual Supabase auth/Realtime/runtime integration or production migration. See DATABASE_SESSION_PROOF.md.
+
 ## Next checkpoint
-Phase 00.4b: isolated PostgreSQL-backed session command/receipt and authorized snapshot spike, real transaction locks, expected revisions, concurrent requests, receipt rollback and duplicate retry, role revocation, denied direct writes/outsider reads. Use disposable service and synthetic auth fixtures only, no production migration. Actual authenticated Supabase/RLS/Realtime, durable core storage integration, private legacy sync/measurement cutover and physical acceptance remain release gates. After isolated proof proceed to Phase 01 identity. Do not merge into Testing/Beta or change pricing. Update hub after each checkpoint.
+Phase 01a online identity: strict profile contract and isolated persistence, unique normalized handle, private Google-linked owner ID, opt-in and minimal exact-handle discovery, server-owned entitlement boundary, concurrent uniqueness and unauthorized read/write tests. No production billing/auth changes or real account use. Then isolated profile UI/transport and Phase 02 friendships. Initial Phase 00 foundation and prototype experiments passed, not production certification. Private legacy migration/cutover, durable local adapter, actual authenticated Supabase/RLS/Realtime and physical device acceptance remain release gates. No Testing/Beta promotion. Update hub after each checkpoint.
