@@ -14,11 +14,13 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [Connected measurement contract](MEASUREMENT_CONTRACT.md): explicit units, plan targets, completed sets, summary math, privacy and legacy inventory.
 
+- [Owner isolation and local durability](OWNER_ISOLATION.md): account-bound workspace, fault injection, consent and integration requirements.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
 | 00.1 Product specification | Initial spec committed | Owner direction recorded; proposed details distinguishable from approved requirements. |
-| 00.2 Cloud/local safety | 00.2a/b/c experiments passed; owner isolation and cutover gates open | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
+| 00.2 Cloud/local safety | 00.2a/b/c/d initial safety prototypes passed; production integration gates open | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
 | 00.3 Technical architecture | Pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
 | 00.4 Prototype | Pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
 | 01 Identity | Pending | Explicit opt-in, private auth, unique handle, entitlement boundary. |
@@ -44,5 +46,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D010 ENGINEERING 2026-12-04: Phase 00.2c strict versioned canonical measurement and plan-slot prototype, reuse existing load codec, working-set-only external recorded load volume, explicit assistance/bodyweight/metric separation, consent-filtered aggregates with unknown values and owner+workout deduplication. Source commits 01d5d063/9e462c90, test b94b8295, CI head f5bab7c3 passed run 47360095132 (13 successful steps). Full field inventory and caveats in MEASUREMENT_CONTRACT.md. No runtime wiring or legacy migration; owner, catalog conventions, consent and permissions must be validated separately.
 
+- D011 ENGINEERING 2026-12-04: Phase 00.2d isolated owner workspace CAS prototype; identity generation/epoch, A/B/A isolation, role downgrade/removal, private offline completion, consent-filtered summary outbox and stable retries. Source b965859e/e56d40d2, tests ac58d6c9, CI 78f837f7. Combined run 47415755562 at head 0c6d5a31 passed all 14 workflow steps, including owner fault injection and previous database/measurement regressions. In-memory storage adapter and trusted identity/authority fixtures only; no real auth, transport, runtime persistence or server revocation implemented. See OWNER_ISOLATION.md.
+
 ## Next checkpoint
-Phase 00.2d: design and prototype owner-bound durable local association/outbox, account switching, stale callbacks and consent/permission isolation with fault injection, without touching live account state. Then Phase 00.3 technical architecture (server commands, profiles, membership, permission and lifecycle schemas, RLS threat model). Private legacy measurement/sync migration, old-client compatibility, actual Supabase authorization and device acceptance remain release gates. Do not deploy migrations, use real accounts or merge into Testing/Beta. Update this entry point after each checkpoint. Pricing remains open.
+Phase 00.3: actual technical architecture, server command/receipt transaction and authorization boundary, identity/profile, friendship/block, session membership/lifecycle, consent revision, private Realtime hints, threat model and isolated negative test matrix. Evaluate transactional durable adapter and core integration. Phase 00.2 initial safety prototypes complete, not production certification. Private legacy measurement/sync cutover, old-client compatibility, actual Supabase authorization/entitlement, durable storage and device acceptance remain release gates. No production migrations, real account testing, billing change or merge into Testing/Beta. Update this entry point each checkpoint.
