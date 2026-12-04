@@ -49,5 +49,7 @@ jobs:
         run: node scripts/connected-reconciliation-model.mjs
       - name: Test Connected measurement consistency
         run: node scripts/connected-measurement-stress.mjs
+      - name: Test owner-bound local workspace and publication recovery
+        run: node scripts/connected-owner-workspace-stress.mjs
       - name: Test actual independent transactions and RLS fixtures
         run: python scripts/connected-postgres-order-proof.py
