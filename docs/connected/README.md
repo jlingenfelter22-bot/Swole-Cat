@@ -31,6 +31,8 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [Functional Friends experience](FRIENDS_FLOW.md): owner-approved functionality-first direction, validated controller and minimal test interface.
 
+- [Workout lobby integration](WORKOUT_LOBBY.md): validated friendship-backed invitations and atomic session launch.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
@@ -79,5 +81,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D019 OWNER-APPROVED / ENGINEERING 2026-12-04: prioritize functional front-end workflows, reliability and integration before extensive appearance polish; keep interface basic, quick and usable until owner comfortable with functionality. Phase 02b Friends controller 0032bad2/5ac80e7e, synthetic transport f0584b28, minimal preview 59f63f1a, tests 93d3a8b1, own-block list e00e8c94/647156cc and DB tests a696d1cd. Initial run 47446407350 failed SQL dollar quote syntax, corrected. Exact code/workflow head 647156cc run 47446508633 passed all 22 steps, including friends actions/recovery/owner markers and DB regressions. Controller and preview not live integrated or browser/device tested. See FRIENDS_FLOW.md. No production or release changes.
 
+- D020 ENGINEERING 2026-12-04: Phase 03a isolated friendship-backed lobby fixture bbb6f736, tests 592c9a13, exact code/workflow head d7766206 passed run 47449858104, all 23 steps. Accepted friends only, scoped expiring invitations, duplicate retry, explicit recipient acceptance, host start, atomic session/member creation, existing commands and graph revocation validated. Provisional two-person and one active/outstanding co-op per account, ten-minute lobby expiry. Existing active session fixture shares canonical graph for new lobbies; legacy seeded fallback test-only. Revocation prevents stale lobby/session resurrection, personal workout independent. See WORKOUT_LOBBY.md. No actual runtime/network/auth integration.
+
 ## Next checkpoint
-Phase 03a: connect lobby invitation and session lifecycle to the SAME isolated identity/friendship graph, using accepted friends only, recipient-bound expiring invitations, explicit acceptance/decline/cancel, host start, role checks, revocation and independent completion; actual PostgreSQL transactions and negative authorization tests. Then minimal functional UI and actual authenticated isolated transport, durable core integration and device testing. Functionality first, appearance refinement after working experience. Stronger request expiry/abuse controls, legacy private migration/cutover, live Supabase/RLS/Realtime verification and physical acceptance remain release gates. No production migrations, real accounts, pricing changes or Testing/Beta promotion. Update hub each checkpoint.
+Phase 03b: minimal functional owner-fenced lobby controller/preview, accepted friend picker, invite/accept/decline/cancel/start, expiry and revocation, uncertain-response recovery and session handoff. Then Phase 04 live workout integration. Actual Supabase authentication/API/RLS/Realtime, durable device adapter, private legacy migration, full command/catalog coverage, retention, abuse limits and real device acceptance remain release gates. No production migrations, real accounts, pricing or Testing/Beta promotion. Functionality first, visual polish later. Update hub each checkpoint.
