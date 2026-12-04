@@ -51,5 +51,7 @@ jobs:
         run: node scripts/connected-measurement-stress.mjs
       - name: Test owner-bound local workspace and publication recovery
         run: node scripts/connected-owner-workspace-stress.mjs
+      - name: Test Connected command and reference permission contract
+        run: node scripts/connected-command-contract-stress.mjs
       - name: Test actual independent transactions and RLS fixtures
         run: python scripts/connected-postgres-order-proof.py
