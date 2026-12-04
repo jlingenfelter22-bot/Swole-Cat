@@ -67,3 +67,5 @@ jobs:
         run: node scripts/connected-profile-flow-stress.mjs
       - name: Test Connected friendship requests and privacy graph
         run: python scripts/connected-friends-postgres-proof.py
+      - name: Test Connected Friends controller and accepted partner picker
+        run: node scripts/connected-friends-flow-stress.mjs
