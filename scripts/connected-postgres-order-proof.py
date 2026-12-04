@@ -184,6 +184,119 @@ def main():
         other.rollback()
         assert pull(reader,OWNER_A,after)==rows
         print("CONNECTED_PG_OWNER_ISOLATION_PASS",flush=True)
+        # Competing edits to the same record: PostgreSQL rechecks the version
+        # predicate after the first writer commits. No implicit overwrite.
+        edit=update(a,OWNER_A,DEVICE_A,"ordered-B",1)
+        assert len(edit)==1 and edit[0][0]==2
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(update,b,OWNER_A,DEVICE_A,"ordered-B",1)
+            wait_blocked(admin,a.get_backend_pid(),b.get_backend_pid())
+            a.commit()
+            assert future.result(timeout=10)==[]
+            b.rollback()
+        assert [r[2] for r in pull(reader,OWNER_A) if r[0]=="ordered-B"]==[2]
+        print("CONNECTED_PG_CONCURRENT_VERSION_PASS",flush=True)
+
+        # Lost acknowledgement: the legacy last_mutation_id identifies the
+        # latest accepted mutation only. A subsequent valid edit replaces it.
+        mutation=str(uuid.uuid4())
+        receipt_sql="""update public.sync_records set payload_json=%s,
+            client_updated_at=now(),last_mutation_id=%s
+            where owner_id=%s and record_type='routine' and record_id=%s
+              and record_version=%s returning record_version,server_change_seq"""
+        args=(Json({"name":"ordered-B","edit":"lost-ack"}),mutation,OWNER_A,"ordered-B",2)
+        receipt=execute(a,receipt_sql,args)
+        assert len(receipt)==1 and receipt[0][0]==3
+        a.commit()
+        assert execute(b,receipt_sql,args)==[]
+        b.rollback()
+        lookup="select record_version from public.sync_records where owner_id=%s and last_mutation_id=%s"
+        assert execute(reader,lookup,(OWNER_A,mutation))==[(3,)]
+        assert update(b,OWNER_A,DEVICE_A,"ordered-B",3)[0][0]==4
+        b.commit()
+        assert execute(reader,lookup,(OWNER_A,mutation))==[]
+        print("CONNECTED_PG_LEGACY_RECEIPT_LIMIT_PASS",flush=True)
+
+        # Demonstrate the limitation of acquiring an owner lock from a row
+        # trigger: A owns the advisory lock, B owns a different row lock.
+        # B waits for A's advisory lock; A then requests B's row.
+        # One transaction must be aborted, and its partial changes roll back.
+        first_edit=update(a,OWNER_A,DEVICE_A,"ordered-B",4)
+        assert first_edit[0][0]==5
+        def transaction_attempt(c, name, version):
+            try:
+                result=update(c,OWNER_A,DEVICE_A,name,version)
+                assert len(result)==1
+                c.commit()
+                return "committed"
+            except psycopg2.errors.DeadlockDetected:
+                c.rollback()
+                return "deadlock"
+            except Exception:
+                c.rollback()
+                raise
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempt_b=pool.submit(transaction_attempt,b,"after-rollback",1)
+            wait_blocked(admin,a.get_backend_pid(),b.get_backend_pid())
+            attempt_a=pool.submit(transaction_attempt,a,"after-rollback",1)
+            result_a=attempt_a.result(timeout=15)
+            result_b=attempt_b.result(timeout=15)
+        assert sorted([result_a,result_b])==["committed","deadlock"]
+        versions={r[0]:r[2] for r in pull(reader,OWNER_A)}
+        assert versions["after-rollback"]==2
+        assert versions["ordered-B"]==(5 if result_a=="committed" else 4)
+        # Recovery uses fresh versions; it does not silently replay stale values.
+        if result_a=="deadlock":
+            assert update(a,OWNER_A,DEVICE_A,"ordered-B",4)[0][0]==5
+            a.commit()
+        assert {r[0]:r[2] for r in pull(reader,OWNER_A)}["ordered-B"]==5
+        print("CONNECTED_PG_TRIGGER_DEADLOCK_LIMIT_PASS",flush=True)
+
+        # Lock-first transaction contract: both writers obtain the same owner
+        # lock BEFORE touching any rows. The losing writer sees fresh versions.
+        # This is a fixture for the future command/RPC boundary, not a client API.
+        lock_sql="select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s::text,908175))"
+        execute(a,lock_sql,(OWNER_A,))
+        assert update(a,OWNER_A,DEVICE_A,"ordered-B",5)[0][0]==6
+        def lock_first_writer():
+            try:
+                execute(b,lock_sql,(OWNER_A,))
+                assert update(b,OWNER_A,DEVICE_A,"ordered-B",5)==[]
+                assert update(b,OWNER_A,DEVICE_A,"ordered-B",6)[0][0]==7
+                assert update(b,OWNER_A,DEVICE_A,"after-rollback",3)[0][0]==4
+                b.commit()
+                return True
+            except Exception:
+                b.rollback()
+                raise
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(lock_first_writer)
+            wait_blocked(admin,a.get_backend_pid(),b.get_backend_pid())
+            assert update(a,OWNER_A,DEVICE_A,"after-rollback",2)[0][0]==3
+            a.commit()
+            assert future.result(timeout=15)
+        versions={r[0]:r[2] for r in pull(reader,OWNER_A)}
+        assert versions["ordered-B"]==7 and versions["after-rollback"]==4
+        print("CONNECTED_PG_LOCK_FIRST_PASS",flush=True)
+
+        # A new ordering trigger does NOT recover earlier skipped records.
+        # A read-only repeatable-read snapshot can capture all current records
+        # including a previously skipped record and a tombstone at one boundary.
+        snapshot=client(OWNER_A)
+        snapshot.set_session(isolation_level="REPEATABLE READ",readonly=True)
+        captured=pull(snapshot,OWNER_A)
+        boundary=max(r[1] for r in captured)
+        assert any(r[0]=="legacy-delayed" for r in captured)
+        assert any(r[0]=="ordered-A" and r[3] for r in captured)
+        late=insert(other,OWNER_B,DEVICE_B,"snapshot-independent")
+        other.commit()
+        new_seq=insert(a,OWNER_A,DEVICE_A,"after-snapshot")
+        a.commit()
+        assert new_seq>boundary
+        assert pull(snapshot,OWNER_A)==captured
+        snapshot.commit()
+        assert [r[0] for r in pull(reader,OWNER_A,boundary)]==["after-snapshot"]
+        print("CONNECTED_PG_SNAPSHOT_BOUNDARY_PASS",flush=True)
         print("CONNECTED_PG_PROOF_PASS",flush=True)
     finally:
         for c in clients:
