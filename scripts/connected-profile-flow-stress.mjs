@@ -28,10 +28,10 @@ assert(await flow.setParticipation(false));assert.equal(flow.getState().phase,'d
 assert(await flow.setParticipation(true));assert.equal(flow.getState().profile.discoverable,false);
 select('B','b1');assert.equal(flow.getState().profile,null);
 assert(await flow.refresh());
-assert.equal(await flow.create(make('jakeswole','Partner')),false);
-assert.equal(flow.getState().phase,'refresh-required');
-assert.match(flow.getState().error,/unavailable/);
-assert(await flow.refresh());
+assert.equal(await flow.create(make(' @JAKEswole ','Partner')),false);
+assert.equal(flow.getState().phase,'create');
+assert.equal(flow.getState().error,'That username is already taken. Choose another username.');
+assert.equal(flow.getState().profile,null);
 loseAck=true;
 assert.equal(await flow.create(make('partner','Partner')),false);
 assert.equal(flow.getState().phase,'refresh-required');
