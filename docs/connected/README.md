@@ -16,12 +16,15 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [Owner isolation and local durability](OWNER_ISOLATION.md): account-bound workspace, fault injection, consent and integration requirements.
 
+- [Technical architecture](TECHNICAL_ARCHITECTURE.md): relational model, lifecycle, commands, server permissions, Realtime and durability boundaries.
+- [Threat model](THREAT_MODEL.md): negative authorization and integration acceptance matrix.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
 | 00.1 Product specification | Initial spec committed | Owner direction recorded; proposed details distinguishable from approved requirements. |
 | 00.2 Cloud/local safety | 00.2a/b/c/d initial safety prototypes passed; production integration gates open | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
-| 00.3 Technical architecture | Pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
+| 00.3 Technical architecture | Draft architecture and reference command tests passed; implementation pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
 | 00.4 Prototype | Pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
 | 01 Identity | Pending | Explicit opt-in, private auth, unique handle, entitlement boundary. |
 | 02 Friends/invites | Pending | Consent, block, revoke, rate limit, secure membership. |
@@ -48,5 +51,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D011 ENGINEERING 2026-12-04: Phase 00.2d isolated owner workspace CAS prototype; identity generation/epoch, A/B/A isolation, role downgrade/removal, private offline completion, consent-filtered summary outbox and stable retries. Source b965859e/e56d40d2, tests ac58d6c9, CI 78f837f7. Combined run 47415755562 at head 0c6d5a31 passed all 14 workflow steps, including owner fault injection and previous database/measurement regressions. In-memory storage adapter and trusted identity/authority fixtures only; no real auth, transport, runtime persistence or server revocation implemented. See OWNER_ISOLATION.md.
 
+- D012 ENGINEERING 2026-12-04: Phase 00.3 architecture, threat model and versioned command/reference authorization contract. Docs 87870440/ab0d6c49; command contract 97f88bd9, 3c69d30c, 6147cab0; tests f4cbffe2/4d5f9100; exact code/workflow head 4b7001de passed run 47416801450, 15 successful steps including CONNECTED_COMMAND_CONTRACT_PASS and earlier safety regressions. Preferred private server-controlled schema, session lock-first commands/receipts, coarse graph fence in isolated prototype, no raw private logs in server, Realtime invalidation hints only with topic generation rotation (authorization cache risk); no actual endpoint, RLS implementation, receipt engine or migration. Architecture choices remain draft, pricing open. Reference policy is synthetic trusted state only, not authentication or deployed security.
+
 ## Next checkpoint
-Phase 00.3: actual technical architecture, server command/receipt transaction and authorization boundary, identity/profile, friendship/block, session membership/lifecycle, consent revision, private Realtime hints, threat model and isolated negative test matrix. Evaluate transactional durable adapter and core integration. Phase 00.2 initial safety prototypes complete, not production certification. Private legacy measurement/sync cutover, old-client compatibility, actual Supabase authorization/entitlement, durable storage and device acceptance remain release gates. No production migrations, real account testing, billing change or merge into Testing/Beta. Update this entry point each checkpoint.
+Phase 00.4: build pure two-participant session reducer and shared-plan reconciliation prototype. Validate host invite/accept/start, editor delegation/revocation, revisioned add/replace/retire/reorder/targets, exact idempotent receipt retry, frozen plan after host finish, local logged-set preservation, owner-specific finish and reconnect from authorized snapshots. Use existing measurement/owner-workspace prototypes and strict command contract; resolve mismatches and test failure paths. Then isolated server transaction/authorization spike with actual database tests. Private legacy migration/cutover, actual Supabase authentication/entitlements/RLS, durable core storage integration, Realtime revocation and Android/PWA acceptance remain independent release gates. No production migrations, real account testing, billing change or Testing/Beta promotion. Update hub after each checkpoint.
