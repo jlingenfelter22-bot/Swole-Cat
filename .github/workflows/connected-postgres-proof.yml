@@ -59,3 +59,7 @@ jobs:
         run: python scripts/connected-postgres-order-proof.py
       - name: Test database-backed Connected session commands and access
         run: python scripts/connected-session-postgres-proof.py
+      - name: Test Connected identity contract
+        run: node scripts/connected-identity-contract-stress.mjs
+      - name: Test database-backed Connected profile and discovery
+        run: python scripts/connected-identity-postgres-proof.py
