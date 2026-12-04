@@ -50,7 +50,7 @@ export function createProfileFlow({getIdentity,transport}){
  function getState(){reset();return copy(state);}
  function apply(raw){const next=decodeMine(raw);state={...next,phase:phaseFor(next),busy:false,error:null};}
  function valid(t,request){reset();return same(current,t)&&request===sequence;}
- async function run(kind,payload,prior){
+ async function run(kind,payload){
   const t=copy(current),request=++sequence;
   state={...state,busy:true,error:null};emit();
   try{
@@ -80,18 +80,18 @@ export function createProfileFlow({getIdentity,transport}){
   getState,
   subscribe(fn){listeners.add(fn);fn(getState());return ()=>listeners.delete(fn);},
   identityChanged(){reset();},
-  async refresh(){reset();if(!current||state.busy)return false;return run('mine',null,state);},
+  async refresh(){reset();if(!current||state.busy)return false;return run('mine',null);},
   create(raw){
    if(!available(['create']))return Promise.resolve(false);
-   try{return run('create',createProfileInput(raw),state);}catch(e){return invalid(e);}
+   try{return run('create',createProfileInput(raw));}catch(e){return invalid(e);}
   },
   update(raw){
    if(!available(['profile']))return Promise.resolve(false);
-   try{return run('update',updateProfileInput({expectedRevision:state.profile.revision,...raw}),state);}catch(e){return invalid(e);}
+   try{if(!exact(raw,['displayName','discoverable']))throw Error('Unexpected profile fields');return run('update',updateProfileInput({...raw,expectedRevision:state.profile.revision}));}catch(e){return invalid(e);}
   },
   setParticipation(enabled){
    if(!available(['profile','disabled','unavailable'])||!state.profile||(!state.eligible&&enabled))return Promise.resolve(false);
-   try{return run('participation',participationInput({expectedRevision:state.profile.revision,enabled}),state);}catch(e){return invalid(e);}
+   try{return run('participation',participationInput({expectedRevision:state.profile.revision,enabled}));}catch(e){return invalid(e);}
   }
  });
 }
