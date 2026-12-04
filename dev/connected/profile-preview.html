@@ -70,6 +70,8 @@ flow.subscribe(s=>{
  el('create').hidden=s.phase!=='create';el('edit').hidden=s.phase!=='profile';
  el('create-fields').disabled=s.busy;el('edit-fields').disabled=s.busy;
  el('refresh').disabled=!selected||s.busy;
+ el('entitled').disabled=!selected||s.busy||s.phase==='idle';
+ if(selected&&!s.busy&&['create','profile','disabled','unavailable'].includes(s.phase))el('entitled').checked=s.eligible;
  const p=s.profile;
  if(p&&lastRevision!==p.revision){
   el('current-handle').textContent='@'+p.handle;
@@ -82,7 +84,7 @@ flow.subscribe(s=>{
 el('account').addEventListener('change',async()=>{
  const ownerId=el('account').value;
  selected=ownerId?{ownerId,generation:String(++generation)}:null;
- flow.identityChanged();if(selected){el('entitled').checked=(await transport.mine(selected)).eligible;await flow.refresh();}
+ flow.identityChanged();if(selected)await flow.refresh();
 });
 el('entitled').addEventListener('change',async()=>{
  if(selected){transport.setEligible(selected.ownerId,el('entitled').checked);await flow.refresh();}
