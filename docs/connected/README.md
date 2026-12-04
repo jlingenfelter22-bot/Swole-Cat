@@ -19,13 +19,15 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 - [Technical architecture](TECHNICAL_ARCHITECTURE.md): relational model, lifecycle, commands, server permissions, Realtime and durability boundaries.
 - [Threat model](THREAT_MODEL.md): negative authorization and integration acceptance matrix.
 
+- [Co-op prototype](COOP_PROTOTYPE.md): validated two-person simulation, local reconciliation and backend experiment gates.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
 | 00.1 Product specification | Initial spec committed | Owner direction recorded; proposed details distinguishable from approved requirements. |
 | 00.2 Cloud/local safety | 00.2a/b/c/d initial safety prototypes passed; production integration gates open | Source inventory, actual isolated transaction tests, private sync repair design, explicit measurement and migration plan, account isolation tests. |
 | 00.3 Technical architecture | Draft architecture and reference command tests passed; implementation pending | Schema/command/state-machine contracts, threat model, RLS/role test matrix, isolated environment. |
-| 00.4 Prototype | Pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
+| 00.4 Prototype | 00.4a two-person simulation passed; 00.4b backend proof pending | Synthetic and isolated two-device co-op reconciliation, independent logs, permissions, failure recovery. |
 | 01 Identity | Pending | Explicit opt-in, private auth, unique handle, entitlement boundary. |
 | 02 Friends/invites | Pending | Consent, block, revoke, rate limit, secure membership. |
 | 03 Co-op lifecycle | Pending | Create, invite, accept, start, leave, finish, recovery. |
@@ -53,5 +55,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D012 ENGINEERING 2026-12-04: Phase 00.3 architecture, threat model and versioned command/reference authorization contract. Docs 87870440/ab0d6c49; command contract 97f88bd9, 3c69d30c, 6147cab0; tests f4cbffe2/4d5f9100; exact code/workflow head 4b7001de passed run 47416801450, 15 successful steps including CONNECTED_COMMAND_CONTRACT_PASS and earlier safety regressions. Preferred private server-controlled schema, session lock-first commands/receipts, coarse graph fence in isolated prototype, no raw private logs in server, Realtime invalidation hints only with topic generation rotation (authorization cache risk); no actual endpoint, RLS implementation, receipt engine or migration. Architecture choices remain draft, pricing open. Reference policy is synthetic trusted state only, not authentication or deployed security.
 
+- D013 ENGINEERING 2026-12-04: Phase 00.4a pure two-person session reducer (1af80bf3/f9f4c603), local plan reconciliation (a7754d6b), integration test (94bc2bb7), combined workflow head d0665b3f passed run 47417579626, all 16 workflow steps. Invite/accept/start, scoped actor/permissions, stable receipt replay, conflicting edit rejection, skipped replacement chain, private completed and draft preservation, explicit review, independent finish, consent-limited recap/withdrawal and removal/detach tested. No runtime, authenticated transport, database command implementation or actual device storage. See COOP_PROTOTYPE.md for limitations.
+
 ## Next checkpoint
-Phase 00.4: build pure two-participant session reducer and shared-plan reconciliation prototype. Validate host invite/accept/start, editor delegation/revocation, revisioned add/replace/retire/reorder/targets, exact idempotent receipt retry, frozen plan after host finish, local logged-set preservation, owner-specific finish and reconnect from authorized snapshots. Use existing measurement/owner-workspace prototypes and strict command contract; resolve mismatches and test failure paths. Then isolated server transaction/authorization spike with actual database tests. Private legacy migration/cutover, actual Supabase authentication/entitlements/RLS, durable core storage integration, Realtime revocation and Android/PWA acceptance remain independent release gates. No production migrations, real account testing, billing change or Testing/Beta promotion. Update hub after each checkpoint.
+Phase 00.4b: isolated PostgreSQL-backed session command/receipt and authorized snapshot spike, real transaction locks, expected revisions, concurrent requests, receipt rollback and duplicate retry, role revocation, denied direct writes/outsider reads. Use disposable service and synthetic auth fixtures only, no production migration. Actual authenticated Supabase/RLS/Realtime, durable core storage integration, private legacy sync/measurement cutover and physical acceptance remain release gates. After isolated proof proceed to Phase 01 identity. Do not merge into Testing/Beta or change pricing. Update hub after each checkpoint.
