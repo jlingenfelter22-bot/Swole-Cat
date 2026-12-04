@@ -11,7 +11,7 @@ A,B,C,D,E=f.A,f.B,f.C,f.D,f.E
 P,API=f.P,f.API
 
 def rpc(c,name,*args):
-    assert name in ["mine","create_profile","update_profile","set_participation","find_handle","friends","request_friend","respond_friend","block_friend","unblock_friend"]
+    assert name in ["mine","create_profile","update_profile","set_participation","find_handle","friends","request_friend","respond_friend","block_friend","unblock_friend","own_blocks"]
     return execute(c,f"select {API}.{name}({','.join(['%s']*len(args))})",args)[0][0]
 def commit_rpc(c,name,*args):
     result=rpc(c,name,*args);c.commit();return result
@@ -68,12 +68,16 @@ def main():
         assert commit_rpc(a,"request_friend",bid)["status"]=="accepted"
         # Block updates the same identity graph atomically.
         assert commit_rpc(a,"block_friend",bid)
+        assert commit_rpc(a,"own_blocks")==[{"publicId":bid,"handle":pb["handle"]}]
+        assert commit_rpc(b,"own_blocks")==[]
+        assert commit_rpc(c,"own_blocks")==[]
         assert commit_rpc(a,"friends")==commit_rpc(b,"friends")==[]
         reject(b,lambda:rpc(b,"request_friend",aid),"42501")
         assert commit_rpc(b,"find_handle",pa["handle"]) is None
         assert commit_rpc(b,"unblock_friend",aid) # cannot remove A's block
         reject(b,lambda:rpc(b,"request_friend",aid),"42501")
         assert commit_rpc(a,"unblock_friend",bid)
+        assert commit_rpc(a,"own_blocks")==[]
         assert commit_rpc(a,"friends")==[]
         reject(b,lambda:rpc(b,"request_friend",aid),"54000")
         execute(admin,f"update {P}.friendships set changed_at=now()-interval '2 minutes'")
