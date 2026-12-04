@@ -64,7 +64,7 @@ export function authorizeCommand(command,state){
  if(s.sessionStatus==='cancelled')return false;
  const host=s.actorRole==='host',active=s.actorStatus==='active',lobby=s.sessionStatus==='lobby',running=s.sessionStatus==='active';
  if(STRUCTURE.includes(c.type))return running&&active&&s.hostActive===true&&(host||s.actorRole==='editor');
- if(c.type==='invite')return host&&lobby&&s.actorStatus==='accepted'&&s.targetIsSelf===false&&s.friendAccepted===true&&s.targetEligible===true;
+ if(c.type==='invite')return host&&lobby&&s.actorStatus==='accepted'&&s.targetIsSelf===false&&s.targetOwnerId===p.recipientId&&s.friendAccepted===true&&s.targetEligible===true;
  if(c.type==='start')return host&&lobby&&s.actorStatus==='accepted'&&s.partnerAccepted===true;
  if(c.type==='cancel')return host&&lobby&&s.actorStatus==='accepted';
  if(c.type==='close')return host&&running&&s.actorStatus==='finished'&&s.allTerminal===true;
