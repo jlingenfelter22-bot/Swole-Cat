@@ -45,5 +45,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check psycopg2-binary==2.9.10
       - name: Run abstract ordering model
         run: node scripts/connected-sync-order-model.mjs
+      - name: Test non-destructive snapshot reconciliation model
+        run: node scripts/connected-reconciliation-model.mjs
       - name: Test actual independent transactions and RLS fixtures
         run: python scripts/connected-postgres-order-proof.py
