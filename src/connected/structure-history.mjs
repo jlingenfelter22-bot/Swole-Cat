@@ -52,7 +52,7 @@ export function validateStructureHistory(snapshot,events){
 // Reconstruct the exact applied baseline before accepting later edits.
 // This also supports associations created by the earlier replacement-only
 // bridge, provided the full v2 prefix reconstructs their stored state.
-export function deriveStructureChanges(applied,snapshot,events){
+export function deriveStructureChanges(applied,snapshot,events,{allowReplacement=false}={}){
  const {initialSlots}=validateStructureHistory(snapshot,events);
  if(!int(applied?.planRevision)||applied.planRevision>snapshot.planRevision)fail('Stale structural baseline');
  let slots=structuredClone(initialSlots),retired=[];
@@ -64,6 +64,32 @@ export function deriveStructureChanges(applied,snapshot,events){
  }
  if(!eq(slots,applied.slots)||!eq(retired,applied.retired||[])||(applied.planEvents&&!eq(applied.planEvents,events.slice(0,applied.planRevision))))fail('Structural baseline mismatch');
  const changes=events.slice(applied.planRevision);
- if(changes.some(e=>e.type==='replace_slot'))fail('Mixed replacement requires separate review');
+ if(!allowReplacement&&changes.some(e=>e.type==='replace_slot'))fail('Mixed replacement requires separate review');
  return structuredClone(changes);
+}
+
+// Collapse interleaved replacements, orders and targets into terminal
+// lineages. A retired intermediate slot never becomes a personal exercise.
+export function deriveUnifiedStructure(applied,snapshot,events){
+ const changes=deriveStructureChanges(applied,snapshot,events,{allowReplacement:true});
+ const lines=applied.slots.map(s=>({originalSlotId:s.slotId,currentSlotId:s.slotId,replaced:false,targetsChanged:false}));
+ for(const event of changes){
+  const p=event.payload;
+  if(event.type==='replace_slot'){
+   const line=lines.find(l=>l.currentSlotId===p.oldSlotId);
+   if(!line)fail('Unmapped replacement lineage');
+   line.currentSlotId=p.slot.slotId;line.replaced=true;
+  }else if(event.type==='change_targets'){
+   const line=lines.find(l=>l.currentSlotId===p.slotId);
+   if(!line)fail('Unmapped target lineage');
+   line.targetsChanged=true;
+  }
+ }
+ const ordered=snapshot.slots.map(s=>{
+  const line=lines.find(l=>l.currentSlotId===s.slotId);
+  if(!line)fail('Unmapped terminal slot');
+  return {...line,slot:structuredClone(s)};
+ });
+ if(ordered.length!==lines.length||new Set(ordered.map(l=>l.originalSlotId)).size!==lines.length)fail('Invalid terminal lineages');
+ return {events:changes,lines:ordered,reorder:changes.some(e=>e.type==='reorder_slots')};
 }
