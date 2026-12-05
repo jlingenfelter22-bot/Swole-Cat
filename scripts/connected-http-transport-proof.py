@@ -48,6 +48,7 @@ ROUTES = {
     "dropin_invites": (API + ".dropin_invites", (), ()),
     "join_dropin": (API + ".join_dropin", ("lobbyId", "revision", "operationId"), ()),
     "snapshot": ("connected_fixture_api.snapshot", ("sessionId",), ()),
+    "structure_snapshot": ("connected_fixture_api.structure_snapshot", ("sessionId",), ()),
     "command": ("connected_fixture_api.command", ("sessionId", "operationId", "revision", "type", "payload"), (4,)),
 }
 STATUS = {"42501": 403, "40001": 409, "55000": 409, "22023": 400, "22P02": 400,
