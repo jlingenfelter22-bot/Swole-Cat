@@ -77,6 +77,8 @@ jobs:
         run: node scripts/connected-workout-promotion-stress.mjs
       - name: Test active-host drop-in lifecycle and join transactions
         run: python scripts/connected-dropin-postgres-proof.py
+      - name: Test credential-bound HTTP transport against isolated PostgreSQL
+        run: python scripts/connected-http-transport-proof.py
       - name: Test owner-bound guest drop-in handoff
         run: node scripts/connected-dropin-handoff-stress.mjs
       - name: Build actual core bundle for isolated local integration
