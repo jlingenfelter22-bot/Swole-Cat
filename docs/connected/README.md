@@ -40,6 +40,8 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [Drop-in lifecycle](DROPIN_LIFECYCLE.md): validated isolated active-host invitations, late join and guest handoff.
 
+- [Core local integration](CORE_LOCAL_INTEGRATION.md): actual bundled runtime save/reload/finish proof, developer-only.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
@@ -97,5 +99,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D024 ENGINEERING 2026-12-04: Phase 04b isolated drop-in DB lifecycle c87fbf2c/e02d5f23, tests 90177e48, guest handoff d5153544 and tests ffeef956. Exact tested head 5e9f380c run 47460530820 passed all 27 workflow steps on first combined run. Host-only promotion, pending guest denied, latest-plan join, atomic guest membership/receipt retry, terminal cancellation tombstone, finish/expiry/block races, independent completion and active guest workout refusal/stale owner handoff verified. DB and JS separate fixtures, no actual runtime/network integration. See DROPIN_LIFECYCLE.md for remaining cleanup and mode/transport gates.
 
+- D025 ENGINEERING 2026-12-04: Phase 04c.1 inactive core save/finish hooks 1dcc497f/3b07fca6, dev-only bridge 85098edd, actual bundle DOM tests bc059ca9/bfd53006 and CI 9b7ffb7a. Initial run 47461169345 passed live reference proof, failed routine comparison after existing default archivedAt normalization; corrected test baseline. Exact tested head bfd53006 run 47461335771 passed all 30 steps, CONNECTED_CORE_LOCAL_PROOF_PASS and two detailed markers. Actual local save, stable reorder identity, stale set-count rejection, live rest deadline/set references, storage failure rollback, reload, stale owner rejection, one history and program advance verified. Dev bridge excluded normal build; synthetic identity, single-context localStorage, no actual network or full runtime adapter. See CORE_LOCAL_INTEGRATION.md.
+
 ## Next checkpoint
-Phase 04c durable local workout integration: stable exercise occurrence IDs, structure and owner fences across real core writers, transactional persistence/reload, safe host association and guest launch, live timer/set reference preservation and exactly-once finish. Feature gated/off by default; isolated build and actual runtime tests, then authenticated isolated transport and two-device acceptance. Shared recap and persistent shared programs required, followed by Crews, functional acceptance and visual polish. Existing private legacy sync/measurement cutover, actual Supabase JWT/API/RLS/Realtime, full catalog/commands, retention/cleanup and abuse controls remain gates. No production migrations, real accounts, pricing or Testing/Beta promotion. Update hub each checkpoint.
+Phase 04c.2 safe guest launch using existing personal workout initialization and own progression, no mutation of saved routines/programs, owner-bound handoff and local idempotency; expand actual runtime substitution, duplicate occurrence, hold-clock and draft tests. Unify durable promotion/outbox and private backup/cloud isolation before enabling; 04c.3 authenticated isolated transport and reconciliation/device acceptance. Shared recaps, persistent shared programs required, then Crews and functional acceptance before polish. Legacy cloud/measurement migration, real JWT/RLS/Realtime, cross-context durability, full command coverage and device acceptance remain release gates. No production account/database, pricing or Testing/Beta promotion. Update hub each checkpoint.
