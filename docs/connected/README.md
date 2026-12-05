@@ -33,6 +33,9 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - [Workout lobby integration](WORKOUT_LOBBY.md): validated friendship-backed invitations and atomic session launch.
 
+- [Functional lobby flow](LOBBY_FLOW.md): tested pre-start invitation controller and launch handoff.
+- [Drop-in Co-op and shared programs](SHARED_PROGRAMS_AND_DROP_IN.md): owner-approved requirements and roadmap impact.
+
 ## Roadmap and evidence
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
@@ -83,5 +86,8 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D020 ENGINEERING 2026-12-04: Phase 03a isolated friendship-backed lobby fixture bbb6f736, tests 592c9a13, exact code/workflow head d7766206 passed run 47449858104, all 23 steps. Accepted friends only, scoped expiring invitations, duplicate retry, explicit recipient acceptance, host start, atomic session/member creation, existing commands and graph revocation validated. Provisional two-person and one active/outstanding co-op per account, ten-minute lobby expiry. Existing active session fixture shares canonical graph for new lobbies; legacy seeded fallback test-only. Revocation prevents stale lobby/session resurrection, personal workout independent. See WORKOUT_LOBBY.md. No actual runtime/network/auth integration.
 
+- D021 OWNER-APPROVED 2026-12-04: invite accepted friends before or during an ongoing workout, no restart/forced simultaneous start. Persistent shared programs across solo and together training, independent personal workout logs and progression. Scope supersedes earlier late-join/linked-program deferrals. Detailed requirements and proposed defaults in SHARED_PROGRAMS_AND_DROP_IN.md (ad35740b), PRODUCT_SPEC.md updated (8f729dc3). Late join and shared programs not yet implemented.
+- D022 ENGINEERING 2026-12-04: Phase 03b functional pre-start lobby controller 767bd437, mock transport 86504ba0, tests 7f12f6d8, workflow 49d25728, minimal preview 60ac0e38. Exact tested head 60ac0e38 run 47459296685 passed all 24 workflow steps including CONNECTED_LOBBY_FLOW_PASS and prior actual PostgreSQL regressions. Earlier run cancelled by preview commit. Safe launch handoff only, no actual workout creation, browser/device testing or real transport. Existing active-workout guard intentionally retained pending promotion proof. See LOBBY_FLOW.md.
+
 ## Next checkpoint
-Phase 03b: minimal functional owner-fenced lobby controller/preview, accepted friend picker, invite/accept/decline/cancel/start, expiry and revocation, uncertain-response recovery and session handoff. Then Phase 04 live workout integration. Actual Supabase authentication/API/RLS/Realtime, durable device adapter, private legacy migration, full command/catalog coverage, retention, abuse limits and real device acceptance remain release gates. No production migrations, real accounts, pricing or Testing/Beta promotion. Functionality first, visual polish later. Update hub each checkpoint.
+Phase 04a: isolated local workout association/promotion adapter, preserve original personal workout ID, completed and draft sets, exercise identity, current rest timer and progression state; transactional local association and retry without duplicate workout. Then 04b late-join session invitation/lifecycle, current-plan snapshot and host/guest independent logs, concurrency/expiry/revocation and guest active-workout refusal; real authenticated isolated transport and device integration. Dedicated shared program membership/version/independent execution work before feature acceptance (proposed 05b); Crews remain separate. Functionality first, polish later. Actual Supabase JWT/API/RLS/Realtime, durable core storage, legacy private sync/measurement cutover, full catalog/commands, retention/abuse controls and device acceptance remain release gates. No live accounts, production migrations, pricing changes or Testing/Beta promotion. Update hub each checkpoint.
