@@ -44,6 +44,9 @@ ROUTES = {
     "lobbies": (API + ".workout_lobbies", (), ()),
     "respond": (API + ".respond_workout", ("lobbyId", "revision", "action"), ()),
     "start": (API + ".start_workout", ("lobbyId", "revision"), ()),
+    "promote": (API + ".promote_workout", ("peer", "operationId", "slots"), (2,)),
+    "dropin_invites": (API + ".dropin_invites", (), ()),
+    "join_dropin": (API + ".join_dropin", ("lobbyId", "revision", "operationId"), ()),
     "snapshot": ("connected_fixture_api.snapshot", ("sessionId",), ()),
     "command": ("connected_fixture_api.command", ("sessionId", "operationId", "revision", "type", "payload"), (4,)),
 }
@@ -210,6 +213,22 @@ def main():
         subprocess.run(["node", str(path/"connected-http-client-stress.mjs")],
             input=json.dumps({"baseUrl":base,"accounts":node_accounts}), text=True,
             check=True, timeout=90)
+        # Test only two explicitly selected real core catalog IDs.
+        # This is not a production catalog migration.
+        for exercise in ("lib_0", "lib_2"):
+            execute(admin, f"insert into {S}.catalog values(%s,'external','reps') on conflict do nothing", (exercise,))
+        browser_accounts = []
+        for _ in range(2):
+            owner = str(uuid.uuid4())
+            token = secrets.token_urlsafe(32)
+            execute(admin, "insert into auth.users(id) values(%s)", (owner,))
+            execute(admin, f"insert into {P}.entitlements values(%s,true,now()+interval '1 day')", (owner,))
+            tokens[token] = owner
+            browser_accounts.append({"ownerId":owner,"token":token})
+        subprocess.run(["node", str(path/"connected-two-browser-core-stress.mjs")],
+            input=json.dumps({"baseUrl":base,"accounts":browser_accounts}), text=True,
+            check=True, timeout=120)
+
 
     finally:
         if server:
