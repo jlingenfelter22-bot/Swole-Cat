@@ -6,6 +6,7 @@ import {createHostRecovery} from '../../src/connected/host-recovery.mjs';
 import {createGuestRecovery} from '../../src/connected/guest-recovery.mjs';
 import {encodePlanSlot,validatePlanSlot} from '../../src/connected/measurement.mjs';
 import {deriveReplacementLineages} from '../../src/connected/replacement-lineages.mjs';
+import {deriveStructureChanges} from '../../src/connected/structure-history.mjs';
 const key='connected-browser-proof-owner-v1',dbName='connected-browser-proof-v1';
 let lease=null,journal=null,selected=null;
 const identity=()=>selected&&structuredClone(selected);
@@ -29,7 +30,7 @@ async function boot(t){
   lease=acquired;coreStarted=true;
   await script('/www/app.js');await script('/scripts/test-runtime-fixture.js');await script('/dev/connected/core-local-proof.js');
   window.proofIdentity=()=>{lease.assertHeld();return identity()};
-  window.bridge=installConnectedLocalProof(window.proofIdentity,validatePlanSlot,encodePlanSlot,deriveReplacementLineages);
+  window.bridge=installConnectedLocalProof(window.proofIdentity,validatePlanSlot,encodePlanSlot,deriveReplacementLineages,deriveStructureChanges);
   window.journal=journal;window.identity=identity;
   window.host=createHostRecovery({journal,core:window.bridge,getIdentity:window.proofIdentity});
   window.guest=createGuestRecovery({journal,core:window.bridge,getIdentity:window.proofIdentity});
