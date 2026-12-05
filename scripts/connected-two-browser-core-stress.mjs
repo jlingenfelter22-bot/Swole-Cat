@@ -138,6 +138,17 @@ try{
  assert.equal(staged.status,'review-required');
  assert.equal((await read(b.p)).activeWorkout.exercises.length,1);
  assert.equal((await read(b.p)).activeWorkout.connectedLocalProof.association.pendingReplacement.replacement.slotId,replacement.slotId);
+ const rollback=await b.p.evaluate(s=>{
+  const storage=SwoleCatRuntime.getService('storage'),original=storage.setItem;
+  const before=localStorage.getItem('overload_v3'),q=window.reconcileRefs;
+  let message=null;
+  storage.setItem=function(k,v){if(k==='overload_v3')throw Error('Synthetic quota failure');return original.call(this,k,v)};
+  try{bridge.reviewSharedReplacement(identity(),s,'accept')}catch(e){message=e.message}finally{storage.setItem=original}
+  return {message,unchanged:localStorage.getItem('overload_v3')===before&&state.activeWorkout===q.w&&q.w.exercises===q.array&&q.array.length===1&&q.e.sets[0]===q.set&&workoutSetEditSession===q.edit&&restDeadlineMs===q.deadline};
+ },fresh);
+ assert.equal(rollback.message,'Local save failed');
+ assert.equal(rollback.unchanged,true);
+ console.log('CONNECTED_TWO_BROWSER_REPLACEMENT_ROLLBACK_PASS');
  const applied=await b.p.evaluate(async sid=>{
   const snapshot=await net.session.snapshot(identity(),sid),result=bridge.reviewSharedReplacement(identity(),snapshot,'accept'),q=window.reconcileRefs;
   return {result,refs:state.activeWorkout===q.w&&state.activeWorkout.exercises===q.array&&q.array[0]===q.e&&q.e.sets[0]===q.set&&workoutSetEditSession===q.edit&&q.edit.draft.reps===13&&restDeadlineMs===q.deadline};
