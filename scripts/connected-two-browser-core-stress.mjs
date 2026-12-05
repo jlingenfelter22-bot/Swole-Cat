@@ -339,6 +339,10 @@ try{
   const r=await net.dropin.join(t,intent);
   await journal.recordReceipt(t,operationId,{ownerId:t.ownerId,operationId,...r});
   const snapshot=await net.session.snapshot(t,sid);
+  const malformed=structuredClone(snapshot);malformed.retired=[];
+  let denied=false;
+  try{bridge.launchGuest(t,{context:t,snapshot:malformed},operationId)}catch(e){denied=/retirement baseline/.test(e.message)}
+  if(!denied||state.activeWorkout)throw Error('Invalid late join baseline must fail without local workout');
   const result=await guest.launch(t,operationId,{context:t,snapshot});
   updateSet(0,0,'weight','65');updateSet(0,0,'reps','11');toggleSet(0,0);
   updateNotes(1,'Personal preference');save();
