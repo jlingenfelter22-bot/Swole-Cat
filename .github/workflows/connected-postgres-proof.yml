@@ -91,3 +91,25 @@ jobs:
         run: node scripts/connected-durable-journal-stress.mjs
       - name: Test recoverable journal to actual guest core commit
         run: node scripts/connected-guest-recovery-stress.mjs
+
+      - name: Prepare bundled DOM smoke-test fixture
+        run: |
+          node <<'JS'
+          const fs=require('fs');
+          let html=fs.readFileSync('www/index.html','utf8');
+          const css=fs.readFileSync('www/app.css','utf8').replace(/<\/style/gi,'<\\/style');
+          const js=fs.readFileSync('www/app.js','utf8').replace(/<\/script/gi,'<\\/script');
+          const testRuntime=fs.readFileSync('scripts/test-runtime-fixture.js','utf8').replace(/<\/script/gi,'<\\/script');
+          html=html.replace('<link rel="stylesheet" href="./app.css">',()=>`<style>${css}</style>`);
+          html=html.replace('<script src="./app.js"></script>',()=>`<script>${js}</script><script>${testRuntime}</script>`);
+          fs.writeFileSync('/tmp/swole-cat-test.html',html);
+          JS
+
+      - name: Verify ordinary workout flow with Connected disabled
+        run: node scripts/beta-live-workout-flow-stress.mjs
+      - name: Verify ordinary account lifecycle
+        run: node scripts/cloud-account-lifecycle-stress.mjs
+      - name: Verify ordinary backup and restore
+        run: node scripts/cloud-backup-stress.mjs
+      - name: Verify ordinary private record sync
+        run: node scripts/cloud-sync-stress.mjs
