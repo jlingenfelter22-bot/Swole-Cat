@@ -19,7 +19,7 @@ export function createHostRecovery({journal,core,getIdentity}){
  }
  return Object.freeze({
   async prepare(t,op,peerId){
-   guard(t);const intent=core.hostIntent(t,op,peerId);guard(t);
+   guard(t);const intent=structuredClone(core.hostIntent(t,op,peerId));guard(t);
    return journal.prepare(t,intent);
   },
   recover,
