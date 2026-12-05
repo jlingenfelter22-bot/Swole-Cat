@@ -15,7 +15,7 @@ concurrency:
 jobs:
   postgres-proof:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
       postgres:
