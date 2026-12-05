@@ -459,8 +459,9 @@ try{
  // Exercise the preflight failure separately. A deferred private edit
  // remains in memory and scheduled for retry; shared order is unchanged.
  const preflight=await h.p.evaluate(({s,d})=>{
-  const w=state.activeWorkout,first=w.exercises[2],second=w.exercises[3],set=second.sets[0],proof=w.connectedLocalProof;
+  const w=state.activeWorkout,first=w.exercises[2],second=w.exercises[3],set=second.sets[0];
   if(!save())throw Error('Fixture baseline save failed');
+  const proof=w.connectedLocalProof;
   const storage=SwoleCatRuntime.getService('storage'),original=storage.setItem,before=localStorage.getItem('overload_v3');
   updateSet(3,0,'reps','7');
   if(!pendingStateSave)throw Error('Expected deferred private save');
