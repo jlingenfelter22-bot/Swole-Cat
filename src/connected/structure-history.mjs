@@ -48,3 +48,22 @@ export function validateStructureHistory(snapshot,events){
  if(retired.length)fail('Unmatched retirement history');
  return {initialSlots:active,planRevision:s.planRevision};
 }
+
+// Reconstruct the exact applied baseline before accepting later edits.
+// This also supports associations created by the earlier replacement-only
+// bridge, provided the full v2 prefix reconstructs their stored state.
+export function deriveStructureChanges(applied,snapshot,events){
+ const {initialSlots}=validateStructureHistory(snapshot,events);
+ if(!int(applied?.planRevision)||applied.planRevision>snapshot.planRevision)fail('Stale structural baseline');
+ let slots=structuredClone(initialSlots),retired=[];
+ for(const e of events.slice(0,applied.planRevision)){
+  const p=e.payload;
+  if(e.type==='reorder_slots')slots=order(p.slotIds,slots);
+  else if(e.type==='change_targets')slots=slots.map(s=>s.slotId===p.slotId?{...s,workingSets:p.workingSets,min:p.min,max:p.max}:s);
+  else {slots=slots.map(s=>s.slotId===p.oldSlotId?structuredClone(p.slot):s);retired.push({slot:structuredClone(e.before),retiredRevision:e.revision,replacedBy:p.slot.slotId})}
+ }
+ if(!eq(slots,applied.slots)||!eq(retired,applied.retired||[])||(applied.planEvents&&!eq(applied.planEvents,events.slice(0,applied.planRevision))))fail('Structural baseline mismatch');
+ const changes=events.slice(applied.planRevision);
+ if(changes.some(e=>e.type==='replace_slot'))fail('Mixed replacement requires separate review');
+ return structuredClone(changes);
+}
