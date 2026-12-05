@@ -218,6 +218,61 @@ try{
  assert.deepEqual(declinedDisk.activeWorkout.connectedLocalProof.association.mapping,[{slotId:nextSlot.slotId,occurrenceId:null,declined:true}]);
  assert.equal(declinedDisk.activeWorkout.connectedLocalProof.association.personalContinuations.length,2);
  console.log('CONNECTED_TWO_BROWSER_AUTO_REPLACEMENT_DECLINE_PASS');
+ // Guest sees one proposal, then misses two further substitutions. A
+ // stale proposal cannot authorize the latest replacement. Intermediate
+ // retired exercises must never be inserted into the personal workout.
+ async function remoteReplace(exerciseId){
+  return a.p.evaluate(async ({sid,exerciseId})=>{
+   const t=identity(),s=await net.session.snapshot(t,sid);
+   const slot={...s.slots[0],slotId:crypto.randomUUID(),exerciseId};
+   await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'replace_slot',payload:{oldSlotId:s.slots[0].slotId,slot}});
+   return slot;
+  },{sid,exerciseId});
+ }
+ const intermediate=await remoteReplace('lib_2');
+ const firstProposal=await b.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid);
+  return {snapshot:s,review:bridge.reviewSharedReplacement(t,s)};
+ },sid);
+ assert.equal(firstProposal.review.status,'review-required');
+ assert.equal(firstProposal.review.replacement.slotId,intermediate.slotId);
+ const skipped=await remoteReplace('lib_0');
+ const latest=await remoteReplace('lib_2');
+ const latestSnapshot=await b.p.evaluate(s=>net.session.snapshot(identity(),s),sid);
+ const beforeCatchup=await read(b.p);
+ await assert.rejects(b.p.evaluate(s=>bridge.reviewSharedReplacement(identity(),s,'accept'),latestSnapshot),/Replacement review changed/);
+ const badHistory=structuredClone(latestSnapshot);
+ badHistory.retired.at(-1).replacedBy=intermediate.slotId;
+ await assert.rejects(b.p.evaluate(s=>bridge.reviewSharedReplacement(identity(),s),badHistory),/replacement chain/);
+ assert.deepEqual((await read(b.p)).activeWorkout,beforeCatchup.activeWorkout);
+ const refreshed=await b.p.evaluate(s=>bridge.reviewSharedReplacement(identity(),s),latestSnapshot);
+ assert.equal(refreshed.status,'review-required');
+ assert.equal(refreshed.replacement.slotId,latest.slotId);
+ await assert.rejects(b.p.evaluate(s=>bridge.reviewSharedReplacement(identity(),s,'accept'),firstProposal.snapshot),/Stale snapshot/);
+ const catchup=await b.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),w=state.activeWorkout,old=[...w.exercises];
+  const result=bridge.reviewSharedReplacement(t,s,'accept');
+  return {result,preserved:old.every((e,i)=>e===w.exercises[i])};
+ },sid);
+ assert.equal(catchup.result.status,'applied');assert.equal(catchup.preserved,true);
+ const caught=await read(b.p),caughtAssociation=caught.activeWorkout.connectedLocalProof.association;
+ assert.equal(caught.activeWorkout.exercises.length,3);
+ assert.equal(caught.activeWorkout.exercises[0].sets[0].reps,11);
+ assert.equal(caught.activeWorkout.exercises[1].notes,'Keep my current movement');
+ assert.equal(caughtAssociation.mapping[0].slotId,latest.slotId);
+ assert.equal(caughtAssociation.retired.length,5);
+ assert.equal(caughtAssociation.pendingReplacement,null);
+ assert(!caughtAssociation.mapping.some(m=>[intermediate.slotId,skipped.slotId].includes(m.slotId)));
+ // Host missed the same three revisions but its generated current exercise
+ // is untouched. It should replace in place once, not append three times.
+ const hostCatchup=await a.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),w=state.activeWorkout,first=w.exercises[0];
+  return {result:bridge.reviewSharedReplacement(t,s),preserved:first===w.exercises[0]};
+ },sid);
+ assert.equal(hostCatchup.result.status,'auto-applied');assert.equal(hostCatchup.preserved,true);
+ assert.equal((await read(a.p)).activeWorkout.exercises.length,2);
+ console.log('CONNECTED_TWO_BROWSER_MISSED_REPLACEMENT_CHAIN_PASS');
+
 
 
  // Complete independently, using current authorized snapshot revisions.
