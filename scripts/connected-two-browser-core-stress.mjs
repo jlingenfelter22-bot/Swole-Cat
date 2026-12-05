@@ -455,6 +455,25 @@ try{
  await h.p.evaluate(()=>{cancelWorkoutSetEdit();setWorkoutFocus(2,0);startRestTimer(120);save()});
  // Let any index-bound deferred input work settle before the safe commit.
  await h.p.waitForFunction(()=>!firstExerciseWeightSeedTimers.size&&!workoutIncomingExerciseCue&&!workoutSetAdvanceCue);
+
+ // Exercise the preflight failure separately. A deferred private edit
+ // remains in memory and scheduled for retry; shared order is unchanged.
+ const preflight=await h.p.evaluate(({s,d})=>{
+  const w=state.activeWorkout,first=w.exercises[2],second=w.exercises[3],set=second.sets[0],proof=w.connectedLocalProof;
+  if(!save())throw Error('Fixture baseline save failed');
+  const storage=SwoleCatRuntime.getService('storage'),original=storage.setItem,before=localStorage.getItem('overload_v3');
+  updateSet(3,0,'reps','7');
+  if(!pendingStateSave)throw Error('Expected deferred private save');
+  storage.setItem=function(k,v){if(k==='overload_v3')throw Error('Synthetic quota failure');return original.call(this,k,v)};
+  let failure;
+  try{bridge.reviewSharedStructure(identity(),s,d)}catch(e){failure=e.message}finally{storage.setItem=original}
+  const preserved=state.activeWorkout===w&&w.exercises[2]===first&&w.exercises[3]===second&&second.sets[0]===set&&set.reps===7&&w.connectedLocalProof===proof&&localStorage.getItem('overload_v3')===before;
+  const pending=pendingStateSave;
+  if(!save())throw Error('Fixture retry failed');
+  return {failure,preserved,pending};
+ },{s:proposedStructure,d:accept});
+ assert.equal(preflight.failure,'Pending local save failed');assert.equal(preflight.preserved,true);assert.equal(preflight.pending,true);
+ console.log('CONNECTED_TWO_BROWSER_STRUCTURE_PREFLIGHT_RETRY_PASS');
  const structureApplied=await h.p.evaluate(({s,d})=>{
   // An ordinary deferred input save can be scheduled after the previous
   // browser turn. Flush it in the same synchronous callback, BEFORE
