@@ -99,5 +99,23 @@ export function createIsolatedHttpTransport({baseUrl,getIdentity,getCredential,f
    return r;
   }
  });
- return Object.freeze({profile,friends,lobby,session});
+ const dropin=Object.freeze({
+  list:t=>rpc(t,'dropin_invites'),
+  async promote(context,{peerId,operationId,slots}){
+   const t=structuredClone(context);
+   if(!id(peerId)||!id(operationId))throw Error('Invalid promotion');
+   const shared=plan(slots),r=await rpc(t,'promote',{peer:peerId,operationId,slots:shared});assertCurrent(t);
+   if(!exact(r,['ownerId','operationId','sessionId','participantId','remoteWorkoutId','role','status','revision','planRevision','slots'])||r.ownerId!==t.ownerId||r.operationId!==operationId||!id(r.sessionId)||!id(r.participantId)||!id(r.remoteWorkoutId)||r.role!=='host'||r.status!=='active'||!int(r.revision)||!int(r.planRevision)||r.planRevision>r.revision)throw fail('UNCONFIRMED','Invalid promotion proof');
+   plan(r.slots);return r;
+  },
+  async join(context,{lobbyId,revision,operationId}){
+   const t=structuredClone(context);
+   if(!id(lobbyId)||!id(operationId)||!int(revision)||revision<1)throw Error('Invalid join');
+   const r=await rpc(t,'join_dropin',{lobbyId,revision,operationId});assertCurrent(t);
+   if(!exact(r,['sessionId','participantId','remoteWorkoutId'])||r.sessionId!==lobbyId||!id(r.participantId)||!id(r.remoteWorkoutId))throw fail('UNCONFIRMED','Invalid join proof');
+   return r;
+  },
+  snapshot:lobby.snapshot
+ });
+ return Object.freeze({profile,friends,lobby,session,dropin});
 }
