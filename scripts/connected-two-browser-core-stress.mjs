@@ -456,6 +456,12 @@ try{
  // Let any index-bound deferred input work settle before the safe commit.
  await h.p.waitForFunction(()=>!firstExerciseWeightSeedTimers.size&&!workoutIncomingExerciseCue&&!workoutSetAdvanceCue);
  const structureApplied=await h.p.evaluate(({s,d})=>{
+  // An ordinary deferred input save can be scheduled after the previous
+  // browser turn. Flush it in the same synchronous callback, BEFORE
+  // injecting the structural commit failure. Otherwise the injection
+  // tests the preflight autosave instead of the mutation rollback.
+  if(pendingStateSave&&!save())throw Error('Fixture preflight save failed');
+  if(pendingStateSave)throw Error('Fixture has outstanding autosave');
   const w=state.activeWorkout,array=w.exercises,first=array[2],second=array[3],set=first.sets[0],draft=second.sets[0],deadline=restDeadlineMs,config=first.config;
   const storage=SwoleCatRuntime.getService('storage'),original=storage.setItem,before=localStorage.getItem('overload_v3');
   storage.setItem=function(k,v){if(k==='overload_v3')throw Error('Synthetic quota failure');return original.call(this,k,v)};
