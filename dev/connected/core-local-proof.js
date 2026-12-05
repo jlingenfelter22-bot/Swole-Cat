@@ -196,12 +196,16 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   if(!save()){w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
   return true;
  }
+ // Baseline for automatically generated replacement exercises. Capture
+ // private editable fields, not UI expansion or index. Stored only inside
+ // private association metadata; never sent to the server or ordinary sync.
+ const untouchedBaseline=e=>canonical({exerciseId:e.exerciseId,config:e.config,sets:e.sets,notes:e.notes,targetOverride:e.targetOverride,skipped:e.skipped,supersetId:e.supersetId});
  // First real-core reconciliation slice: one revisioned replacement at a
  // time, explicit acceptance, append-only personal continuation. Never
  // delete, skip or move a predecessor that may have private work.
  // Only the developer harness supplies a freshly authorized snapshot.
  function reviewSharedReplacement(t,raw,decision='observe'){
-  if(!['observe','accept'].includes(decision))throw Error('Explicit replacement decision required');
+  if(!['observe','accept','decline'].includes(decision))throw Error('Explicit replacement decision required');
   const w=checked(t),m=w.connectedLocalProof,a=m.association,s=copy(raw),v=s?.viewer;
   const rev=n=>Number.isSafeInteger(n)&&n>=0;
   if(!a||a.detached||a.needsReconcile||fingerprint(w)!==m.shape||storageWriteBlocked)throw Error('Local structure requires review');
@@ -221,22 +225,44 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   validateSharedSlot(retirement.slot);
   const index=a.slots.findIndex(x=>x.slotId===retirement.slot.slotId),replacement=s.slots[index];
   if(index<0||canonical(retirement.slot)!==canonical(a.slots[index])||replacement.slotId!==retirement.replacedBy||a.slots.some(x=>x.slotId===replacement.slotId)||oldRetired.some(x=>x.slot.slotId===replacement.slotId)||s.slots.some((x,i)=>i!==index&&canonical(x)!==canonical(a.slots[i])))throw Error('Unsupported shared plan replacement');
-  if(!Array.isArray(a.mapping)||a.mapping.length!==a.slots.length||new Set(a.mapping.map(x=>x.slotId)).size!==a.mapping.length||new Set(a.mapping.map(x=>x.occurrenceId)).size!==a.mapping.length)throw Error('Invalid local slot mapping');
+  if(!Array.isArray(a.mapping)||a.mapping.length!==a.slots.length||new Set(a.mapping.map(x=>x.slotId)).size!==a.mapping.length||new Set(a.mapping.filter(x=>x.declined!==true).map(x=>x.occurrenceId)).size!==a.mapping.filter(x=>x.declined!==true).length)throw Error('Invalid local slot mapping');
   for(const slot of a.slots){
    const mapped=a.mapping.find(x=>x.slotId===slot.slotId);
-   const matches=w.exercises.filter(e=>e.connectedOccurrence?.id===mapped?.occurrenceId&&e.exerciseId===slot.exerciseId);
+   if(mapped?.declined===true&&mapped.occurrenceId===null)continue;
+   if(!validId(mapped?.occurrenceId)||mapped.declined!==undefined)throw Error('Invalid local slot mapping');
+   const matches=w.exercises.filter(e=>e.connectedOccurrence?.id===mapped.occurrenceId&&e.exerciseId===slot.exerciseId);
    if(matches.length!==1)throw Error('Local slot mapping changed');
   }
   const oldMapping=a.mapping.find(x=>x.slotId===retirement.slot.slotId);
   const review={planRevision:s.planRevision,retiredSlotId:retirement.slot.slotId,replacement:copy(replacement)};
   if(a.pendingReplacement&&canonical(a.pendingReplacement)!==canonical(review))throw Error('Replacement review changed');
-  if(decision==='accept'&&!a.pendingReplacement)throw Error('Observe replacement before accepting');
+  if(decision!=='observe'&&!a.pendingReplacement)throw Error('Observe replacement before accepting or declining');
   // Flush any queued ordinary edit first; do not silently lose pending work.
   if(pendingStateSave){if(!save())throw Error('Pending local save failed');return reviewSharedReplacement(t,s,decision)}
   const disk=JSON.parse(swoleCatStorage.getItem(LSKEY)||'null');
   if(disk?.activeWorkout?.id!==w.id||canonical(disk.activeWorkout.connectedLocalProof)!==canonical(m))throw Error('Persisted workout changed');
   const meta=copy(state.meta);
-  if(decision==='observe'){
+  const oldIndex=w.exercises.findIndex(e=>e.connectedOccurrence?.id===oldMapping.occurrenceId),oldExercise=w.exercises[oldIndex];
+  const baseline=a.untouchedBaselines?.[oldMapping.occurrenceId];
+  // Initial host/guest exercises have no trustworthy generated baseline
+  // yet. Only newly created replacement exercises are candidates here.
+  // Never automatically discard even untouched work while focused or
+  // while any live timer/editor could depend on the current structure.
+  const auto=decision==='observe'&&!a.pendingReplacement&&oldIndex>=0&&typeof baseline==='string'&&baseline===untouchedBaseline(oldExercise)&&
+   !oldExercise.sets.some(x=>x.done)&&!oldExercise.notes&&w.focusExerciseIndex!==oldIndex&&
+   !w.deferredExerciseIndexes?.includes(oldIndex)&&!workoutSetEditSession&&!workoutHoldClock&&restDeadlineMs===null;
+  const nextBaseline={...(a.untouchedBaselines||{})};
+  delete nextBaseline[oldMapping.occurrenceId];
+  if(decision==='decline'){
+   const next={...a,planRevision:s.planRevision,slots:copy(s.slots),retired:copy(s.retired),lastObservedRevision:s.revision,pendingReplacement:null,
+    mapping:a.mapping.map(x=>x.slotId===oldMapping.slotId?{slotId:replacement.slotId,occurrenceId:null,declined:true}:x),
+    personalContinuations:[...(a.personalContinuations||[]),...(oldMapping.declined?[]:[copy(oldMapping)])],
+    untouchedBaselines:nextBaseline,needsReconcile:false};
+   w.connectedLocalProof={...m,association:next};
+   if(!save()){w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
+   return {status:'declined',planRevision:s.planRevision};
+  }
+  if(decision==='observe'&&!auto){
    if(a.pendingReplacement&&a.lastObservedRevision===s.revision)return {status:'review-required',...copy(review)};
    w.connectedLocalProof={...m,association:{...a,pendingReplacement:review,lastObservedRevision:s.revision}};
    if(!save()){w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
@@ -244,7 +270,7 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   }
   const ex=exById(replacement.exerciseId);
   if(!ex||exerciseMeasurementType(replacement.exerciseId)!==replacement.measurement||exerciseLoadType(replacement.exerciseId)!==replacement.loadType)throw Error('Catalog semantics mismatch');
-  if(w.exercises.length>=80||m.structureRevision>=Number.MAX_SAFE_INTEGER-1)throw Error('Local workout capacity exceeded');
+  if((!auto&&w.exercises.length>=80)||m.structureRevision>=Number.MAX_SAFE_INTEGER-1)throw Error('Local workout capacity exceeded');
   const config={...exerciseDefaultRoutineConfig(replacement.exerciseId),sets:replacement.workingSets,measurementType:replacement.measurement,loadType:replacement.loadType,routineMode:'guided',trainingGoal:'general',programGuided:false,adaptiveProgression:false,setStructure:null};
   if(replacement.measurement==='reps'){config.minReps=replacement.min;config.maxReps=replacement.max}
   else if(replacement.measurement==='duration'){config.minDurationSeconds=replacement.min/1000;config.maxDurationSeconds=replacement.max/1000}
@@ -254,15 +280,17 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   // Append only. All previous indices, focus, active edit and timer object
   // references remain stable. Old exercise is now personal continuation,
   // not part of the current shared mapping; its work still counts in history.
-  w.exercises.push(exercise);
+  if(auto)w.exercises[oldIndex]=exercise;else w.exercises.push(exercise);
+  nextBaseline[occurrenceId]=untouchedBaseline(exercise);
   const next={...a,planRevision:s.planRevision,slots:copy(s.slots),retired:copy(s.retired),lastObservedRevision:s.revision,pendingReplacement:null,
    mapping:a.mapping.map(x=>x.slotId===oldMapping.slotId?{slotId:replacement.slotId,occurrenceId}:x),
-   personalContinuations:[...(a.personalContinuations||[]),copy(oldMapping)],needsReconcile:false};
+   personalContinuations:[...(a.personalContinuations||[]),...(!auto&&!oldMapping.declined?[copy(oldMapping)]:[])],
+   untouchedBaselines:nextBaseline,needsReconcile:false};
   w.connectedLocalProof={...m,shape:fingerprint(w),structureRevision:m.structureRevision+1,association:next};
-  if(!save()){w.exercises.pop();w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
+  if(!save()){if(auto)w.exercises[oldIndex]=oldExercise;else w.exercises.pop();w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
   // UI refresh is deliberately separate: rendering during an active editor
   // or timer may disturb focus; this gate is the storage/core contract only.
-  return {status:'applied',planRevision:s.planRevision,occurrenceId};
+  return {status:auto?'auto-applied':'applied',planRevision:s.planRevision,occurrenceId};
  }
  return Object.freeze({prepare,attach,launchGuest,guestEvidence,captureGuestCommit,hostIntent,hostEvidence,captureHostCommit,detachHost,reviewSharedReplacement,inspect(t){return copy(checked(t).connectedLocalProof)}});
 }
