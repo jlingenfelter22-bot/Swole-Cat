@@ -13,6 +13,8 @@ const BACKUP_FORMAT_VERSION=1;
 const RECOVERYKEY='overload_v3_recovery_v1';
 const IMPORTSNAPSHOTKEY='overload_v3_pre_import_v1';
 const MAX_RECOVERY_SNAPSHOT_CHARS=1500000;
+// Isolated development hook; normal builds never install a Connected bridge.
+let connectedLocalProofHooks=null;
 let storageWriteBlocked=false,startupStorageNotice='',recoveredFromSnapshot=false,recoverySnapshotWritten=false,lastStorageError='';
 
 function freshState(){
@@ -283,6 +285,7 @@ function renderNavigationView(id){
 
 function save(options={}){
  if(storageWriteBlocked)return false;
+ let rollbackConnectedProof=null;
  const syncRelevant=options?.syncRelevant!==false;
  if(pendingStateSaveTimer){clearTimeout(pendingStateSaveTimer);pendingStateSaveTimer=null}
  pendingStateSave=false;
@@ -295,13 +298,16 @@ function save(options={}){
    state.schemaVersion=DATA_SCHEMA_VERSION;
    state.meta=isPlainObject(state.meta)?state.meta:{};
    state.meta.lastSavedAt=new Date().toISOString();
+   if(connectedLocalProofHooks)rollbackConnectedProof=connectedLocalProofHooks.beforeSave(state);
    const serialized=JSON.stringify(state);
    swoleCatStorage.setItem(LSKEY,serialized);
+   rollbackConnectedProof=null;
    stateRevision++;
    lastStorageError='';
    SwoleCatRuntime.events.dispatchEvent(new CustomEvent('state:saved',{detail:{revision:stateRevision,savedAt:state.meta.lastSavedAt,syncRelevant}}));
    return true;
  }catch(e){
+   if(rollbackConnectedProof)rollbackConnectedProof();
    lastStorageError=e?.message||String(e);
    try{showToast('Could not save locally');}catch(_){}
    return false;
