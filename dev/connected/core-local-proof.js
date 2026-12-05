@@ -219,12 +219,28 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
    if(canonical(s.slots)!==canonical(a.slots)||canonical(s.retired)!==canonical(oldRetired)||a.pendingReplacement)throw Error('Contradictory plan revision');
    return {status:'current',planRevision:a.planRevision};
   }
-  if(s.planRevision!==a.planRevision+1||s.retired.length!==oldRetired.length+1||canonical(s.retired.slice(0,-1))!==canonical(oldRetired)||s.slots.length!==a.slots.length)throw Error('Multiple or unsupported plan changes require review');
-  const retirement=s.retired.at(-1);
-  if(!retirement||!rev(retirement.retiredRevision)||retirement.retiredRevision<1||retirement.retiredRevision>s.revision||!validId(retirement.replacedBy))throw Error('Invalid retirement');
-  validateSharedSlot(retirement.slot);
-  const index=a.slots.findIndex(x=>x.slotId===retirement.slot.slotId),replacement=s.slots[index];
-  if(index<0||canonical(retirement.slot)!==canonical(a.slots[index])||replacement.slotId!==retirement.replacedBy||a.slots.some(x=>x.slotId===replacement.slotId)||oldRetired.some(x=>x.slot.slotId===replacement.slotId)||s.slots.some((x,i)=>i!==index&&canonical(x)!==canonical(a.slots[i])))throw Error('Unsupported shared plan replacement');
+  // Replay a complete, ordered replacement-only history. The current
+  // slice handles one original slot's lineage, even across missed revisions.
+  // Never materialize intermediate exercises that are already retired.
+  const delta=s.planRevision-a.planRevision,changes=s.retired.slice(oldRetired.length);
+  if(delta<1||changes.length!==delta||canonical(s.retired.slice(0,oldRetired.length))!==canonical(oldRetired)||s.slots.length!==a.slots.length)throw Error('Multiple or unsupported plan changes require review');
+  const all=[...s.slots,...s.retired.map(r=>r.slot)];
+  all.forEach(validateSharedSlot);
+  if(new Set(all.map(x=>x.slotId)).size!==all.length)throw Error('Duplicate shared slot history');
+  const retirement=changes[0],index=a.slots.findIndex(x=>x.slotId===retirement?.slot?.slotId);
+  if(index<0||canonical(retirement.slot)!==canonical(a.slots[index]))throw Error('Unsupported shared plan replacement');
+  let previousRevision=oldRetired.at(-1)?.retiredRevision||0;
+  let cursor=a.slots[index].slotId;
+  const used=new Set([...a.slots,...oldRetired.map(x=>x.slot)].map(x=>x.slotId));
+  for(let i=0;i<changes.length;i++){
+   const change=changes[i];
+   if(Object.keys(change).length!==3||!Object.hasOwn(change,'slot')||!Object.hasOwn(change,'retiredRevision')||!Object.hasOwn(change,'replacedBy')||
+    !rev(change.retiredRevision)||change.retiredRevision<=previousRevision||change.retiredRevision>s.revision||
+    change.slot.slotId!==cursor||!validId(change.replacedBy)||used.has(change.replacedBy))throw Error('Unsupported or invalid replacement chain');
+   previousRevision=change.retiredRevision;cursor=change.replacedBy;used.add(cursor);
+  }
+  const replacement=s.slots[index];
+  if(replacement.slotId!==cursor||s.slots.some((x,i)=>i!==index&&canonical(x)!==canonical(a.slots[i])))throw Error('Unsupported shared plan replacement');
   if(!Array.isArray(a.mapping)||a.mapping.length!==a.slots.length||new Set(a.mapping.map(x=>x.slotId)).size!==a.mapping.length||new Set(a.mapping.filter(x=>x.declined!==true).map(x=>x.occurrenceId)).size!==a.mapping.filter(x=>x.declined!==true).length)throw Error('Invalid local slot mapping');
   for(const slot of a.slots){
    const mapped=a.mapping.find(x=>x.slotId===slot.slotId);
@@ -235,7 +251,13 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   }
   const oldMapping=a.mapping.find(x=>x.slotId===retirement.slot.slotId);
   const review={planRevision:s.planRevision,retiredSlotId:retirement.slot.slotId,replacement:copy(replacement)};
-  if(a.pendingReplacement&&canonical(a.pendingReplacement)!==canonical(review))throw Error('Replacement review changed');
+  // An already displayed review cannot authorize a later substitution.
+  // Observe the newer authoritative lineage again before deciding.
+  if(a.pendingReplacement&&canonical(a.pendingReplacement)!==canonical(review)){
+   if(decision!=='observe'||a.pendingReplacement.retiredSlotId!==review.retiredSlotId||a.pendingReplacement.planRevision>=review.planRevision)throw Error('Replacement review changed');
+   const priorIndex=a.pendingReplacement.planRevision-a.planRevision-1;
+   if(changes[priorIndex]?.replacedBy!==a.pendingReplacement.replacement.slotId||canonical(changes[priorIndex+1]?.slot)!==canonical(a.pendingReplacement.replacement))throw Error('Replacement review history changed');
+  }
   if(decision!=='observe'&&!a.pendingReplacement)throw Error('Observe replacement before accepting or declining');
   // Flush any queued ordinary edit first; do not silently lose pending work.
   if(pendingStateSave){if(!save())throw Error('Pending local save failed');return reviewSharedReplacement(t,s,decision)}
