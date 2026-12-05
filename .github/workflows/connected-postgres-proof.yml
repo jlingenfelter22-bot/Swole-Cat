@@ -75,3 +75,7 @@ jobs:
         run: node scripts/connected-lobby-flow-stress.mjs
       - name: Test existing personal workout promotion and atomic association
         run: node scripts/connected-workout-promotion-stress.mjs
+      - name: Test active-host drop-in lifecycle and join transactions
+        run: python scripts/connected-dropin-postgres-proof.py
+      - name: Test owner-bound guest drop-in handoff
+        run: node scripts/connected-dropin-handoff-stress.mjs
