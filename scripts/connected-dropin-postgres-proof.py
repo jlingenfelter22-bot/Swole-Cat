@@ -1,0 +1,112 @@
+"""Phase 04b real disposable PostgreSQL proof; no actual user data."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import importlib.util
+import psycopg2
+from psycopg2.extras import Json
+path=Path(__file__).resolve().parent
+spec=importlib.util.spec_from_file_location("lobby_fixture",path/"connected-lobby-postgres-proof.py")
+f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
+connection,execute,wait_blocked,reject=f.connection,f.execute,f.wait_blocked,f.reject
+A,B,C,D=f.A,f.B,f.C,f.D
+P,API,S=f.P,f.API,f.S
+op,slot,snapshot,cmd=f.op,f.slot,f.snapshot,f.cmd
+def rpc(c,name,*args):
+    assert name in ["mine","update_profile","request_friend","respond_friend","block_friend","unblock_friend","promote_workout","dropin_invites","join_dropin","cancel_promotion","decline_dropin","workout_lobbies"]
+    return execute(c,f"select {API}.{name}({','.join(['%s']*len(args))})",args)[0][0]
+def commit(c,name,*args):
+    r=rpc(c,name,*args);c.commit();return r
+def main():
+    admin=connection(True);clients=[]
+    def client(owner):
+        c=connection(False,owner);clients.append(c);return c
+    try:
+        assert execute(admin,"select current_database()")[0][0]=="connected_isolated_test"
+        assert execute(admin,"select to_regclass(%s)",(P+".promotion_cancellations",))[0][0] is None
+        with admin.cursor() as q:q.execute((path/"fixtures/connected-dropin-postgres.sql").read_text())
+        a,b,d=[client(x) for x in [A,B,D]]
+        pa,pb=[commit(x,"mine")["profile"] for x in [a,b]]
+        bid=pb["publicId"]
+        plan=[slot("bench-1","bench"),slot("row-1","row")]
+        def promote(operation=None):return commit(a,"promote_workout",bid,operation or op(),Json(plan))
+        def invite():return commit(b,"dropin_invites")[0]
+        # Tombstone before delayed creation, scoped to actor.
+        cancelled=op()
+        assert commit(a,"cancel_promotion",cancelled)=={"ownerId":A,"operationId":cancelled,"terminal":True}
+        reject(a,lambda:rpc(a,"promote_workout",bid,cancelled,Json(plan)),"42501")
+        key=op();proof=promote(key);s=proof["sessionId"]
+        assert proof["ownerId"]==A and proof["role"]=="host" and proof["slots"]==plan
+        assert promote(key)==proof
+        assert commit(a,"workout_lobbies")==commit(b,"workout_lobbies")==[]
+        assert commit(d,"dropin_invites")==[]
+        l=invite();assert l["joinState"]=="pending"
+        assert execute(admin,f"select count(*) from {S}.members where session_id=%s",(s,))[0][0]==1
+        reject(b,lambda:snapshot(b,s),"42501")
+        reject(d,lambda:rpc(d,"join_dropin",s,l["revision"],op()),"42501")
+        reject(a,lambda:rpc(a,"join_dropin",s,l["revision"],op()),"42501")
+        reject(b,lambda:execute(b,f"select * from {P}.promotion_cancellations"),"42501")
+        reject(a,lambda:rpc(a,"promote_workout",bid,key,Json([plan[0]])),"22023")
+        # Host edits while guest acceptance waits at the graph fence.
+        cmd(a,s,0,"replace_slot",{"oldSlotId":"bench-1","slot":slot("machine-1","machine")})
+        joinop=op()
+        rejected=rpc(b,"join_dropin",s,l["revision"],joinop);b.rollback()
+        assert execute(admin,f"select count(*) from {S}.members where session_id=%s",(s,))[0][0]==1
+        joined=commit(b,"join_dropin",s,l["revision"],joinop)
+        assert commit(b,"join_dropin",s,l["revision"],joinop)==joined
+        reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],op()),"42501")
+        sb=snapshot(b,s);sa=snapshot(a,s)
+        assert sb["slots"][0]["slotId"]=="machine-1" and sb["planRevision"]==1 and sb["revision"]==2
+        assert sb["viewer"]["workoutId"]!=sa["viewer"]["workoutId"]
+        assert sb["viewer"]["role"]=="participant" and "loadMg" not in str(sb)
+        reject(a,lambda:rpc(a,"cancel_promotion",key),"42501")
+        cmd(a,s,2,"finish_self",{"workoutId":sa["viewer"]["workoutId"]})
+        assert snapshot(b,s)["viewer"]["status"]=="active"
+        cmd(b,s,3,"finish_self",{"workoutId":sb["viewer"]["workoutId"]})
+        cmd(a,s,4,"close",{})
+        assert commit(b,"dropin_invites")==[]
+        print("CONNECTED_DROPIN_CURRENT_PLAN_PASS",flush=True)
+        # Host finish races pending acceptance; join denied after commit.
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+        execute(a,"select connected_fixture_api.command(%s,%s,%s,%s,%s)",(s,op(),0,"finish_self",Json({"workoutId":proof["remoteWorkoutId"]})))
+        def waiting_join():
+            try:commit(b,"join_dropin",s,l["revision"],op())
+            except psycopg2.Error as e:b.rollback();return e.pgcode
+            return "unexpected success"
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(waiting_join);wait_blocked(admin,a.get_backend_pid(),b.get_backend_pid());a.commit()
+            assert future.result(timeout=15)=="42501"
+        assert commit(b,"dropin_invites")==[]
+        cmd(a,s,1,"close",{})
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+        execute(admin,f"update {P}.workout_lobbies set expires_at=now()-interval '1 minute' where lobby_id=%s",(s,))
+        reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],op()),"42501")
+        reject(a,lambda:rpc(a,"promote_workout",bid,key,Json(plan)),"42501")
+        assert commit(a,"cancel_promotion",key)["terminal"]
+        assert commit(a,"cancel_promotion",key)["terminal"]
+        reject(a,lambda:rpc(a,"promote_workout",bid,key,Json(plan)),"42501")
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+        assert commit(b,"decline_dropin",s,l["revision"])
+        assert commit(b,"dropin_invites")==[]
+        assert commit(a,"cancel_promotion",key)["terminal"]
+        print("CONNECTED_DROPIN_FINISH_CANCEL_PASS",flush=True)
+        # Graph revoke wins against waiting join; no resurrection on restore.
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+        rpc(a,"block_friend",bid)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(waiting_join);wait_blocked(admin,a.get_backend_pid(),b.get_backend_pid());a.commit()
+            assert future.result(timeout=15)=="42501"
+        reject(a,lambda:snapshot(a,s),"42501")
+        assert execute(admin,f"select count(*) from {S}.members where session_id=%s",(s,))[0][0]==1
+        commit(a,"unblock_friend",bid)
+        pb=commit(b,"mine")["profile"]
+        commit(b,"update_profile",pb["revision"],pb["displayName"],True)
+        execute(admin,f"update {P}.friendships set changed_at=now()-interval '2 minutes'")
+        req=commit(a,"request_friend",bid);commit(b,"respond_friend",req["requestId"],req["revision"],"accept")
+        reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],op()),"42501")
+        assert commit(a,"cancel_promotion",key)["terminal"]
+        print("CONNECTED_DROPIN_REVOCATION_PASS",flush=True)
+        print("CONNECTED_DROPIN_DB_PASS",flush=True)
+    finally:
+        for c in clients:c.close()
+        admin.close()
+if __name__=="__main__":main()
