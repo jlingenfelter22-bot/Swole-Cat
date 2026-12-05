@@ -77,10 +77,17 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   const h=copy(raw),s=h?.snapshot,v=s?.viewer;
   const exact=(o,keys)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
   const rev=n=>Number.isSafeInteger(n)&&n>=0;
+  const full=exact(s,['version','sessionId','revision','planRevision','status','slots','retired','viewer']);
   if(!exact(h,['context','snapshot'])||!same(t,h.context)||
-   !exact(s,['sessionId','revision','planRevision','status','slots','viewer'])||!validId(s.sessionId)||s.status!=='active'||!rev(s.revision)||!rev(s.planRevision)||s.planRevision>s.revision||
+   (!full&&!exact(s,['sessionId','revision','planRevision','status','slots','viewer']))||!validId(s.sessionId)||s.status!=='active'||!rev(s.revision)||!rev(s.planRevision)||s.planRevision>s.revision||
    !exact(v,['ownerId','participantId','workoutId','role','status','authorityRevision'])||v.ownerId!==t.ownerId||v.role!=='participant'||v.status!=='active'||!validId(v.participantId)||!validId(v.workoutId)||!rev(v.authorityRevision)||v.authorityRevision>s.revision||
    !Array.isArray(s.slots)||s.slots.length<1||s.slots.length>80||typeof validateSharedSlot!=='function')throw Error('Invalid guest handoff');
+  // Network handoffs carry full replacement history. Legacy synthetic
+  // handoffs remain supported for the older isolated regression fixtures.
+  if(full){
+   if(s.version!==1||typeof deriveLineages!=='function'||!Array.isArray(s.retired)||s.retired.length!==s.planRevision)throw Error('Invalid guest retirement baseline');
+   deriveLineages(s,s);
+  }
   const seen=new Set();
   for(const slot of s.slots){
    validateSharedSlot(slot);
@@ -90,7 +97,7 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   const matches=m=>m?.ownerId===t.ownerId&&m.association?.sessionId===s.sessionId&&m.association?.remoteWorkoutId===v.workoutId&&m.association?.participantId===v.participantId;
   if(state.activeWorkout){
    const w=state.activeWorkout,m=w.connectedLocalProof;
-   if(matches(m)&&m.association.role==='participant'&&(operationId===null||m.association.operationId===operationId)&&!m.association.needsReconcile&&m.association.planRevision===s.planRevision&&JSON.stringify(m.association.slots)===JSON.stringify(s.slots))return {workoutId:w.id,resumed:true};
+   if(matches(m)&&m.association.role==='participant'&&(operationId===null||m.association.operationId===operationId)&&!m.association.needsReconcile&&m.association.planRevision===s.planRevision&&canonical(m.association.slots)===canonical(s.slots)&&(!full||canonical(m.association.retired||[])===canonical(s.retired)))return {workoutId:w.id,resumed:true};
    throw Error('Existing active workout must be preserved');
   }
   if(state.sessions.some(x=>{const m=x.connectedLocalProof;return m?.ownerId===t.ownerId&&(m.association?.sessionId===s.sessionId||m.association?.remoteWorkoutId===v.workoutId)}))throw Error('Guest workout already completed');
@@ -109,7 +116,7 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   });
   const date=new Date().toISOString(),w={id:uid(),routineId:null,routineName:'Shared workout',trainingMode:'guided',programId:null,programPhase:'normal',programWeekKey:null,programWeekIndex:null,startDate:date,status:'active',lastSavedAt:date,structureDirty:false,structureNoticeSeen:false,pausedAt:null,pausedDurationMs:0,focusExerciseIndex:0,focusSetIndex:0,deferredExerciseIndexes:[],exercises};
   if(state.sessions.some(x=>x.id===w.id))throw Error('Local identity collision');
-  w.connectedLocalProof={ownerId:t.ownerId,workoutId:w.id,revision:0,structureRevision:0,shape:fingerprint(w),association:{sessionId:s.sessionId,remoteWorkoutId:v.workoutId,participantId:v.participantId,role:'participant',...(operationId===null?{}:{operationId}),planRevision:s.planRevision,slots:copy(s.slots),mapping:exercises.map((e,i)=>({occurrenceId:e.connectedOccurrence.id,slotId:s.slots[i].slotId})),needsReconcile:false}};
+  w.connectedLocalProof={ownerId:t.ownerId,workoutId:w.id,revision:0,structureRevision:0,shape:fingerprint(w),association:{sessionId:s.sessionId,remoteWorkoutId:v.workoutId,participantId:v.participantId,role:'participant',...(operationId===null?{}:{operationId}),planRevision:s.planRevision,slots:copy(s.slots),...(full?{retired:copy(s.retired),lastObservedRevision:s.revision,untouchedBaselines:Object.fromEntries(exercises.map(e=>[e.connectedOccurrence.id,untouchedBaseline(e)]))}:{}),mapping:exercises.map((e,i)=>({occurrenceId:e.connectedOccurrence.id,slotId:s.slots[i].slotId})),needsReconcile:false}};
   if(!same(t,current())||state.activeWorkout)throw Error('Workout changed before launch');
   const meta=copy(state.meta);
   state.activeWorkout=w;
@@ -321,14 +328,26 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   if(typeof deriveLineages!=='function')throw Error('Replacement lineage adapter required');
   const w=checked(t),m=w.connectedLocalProof,a=m.association,s=copy(raw),v=s?.viewer;
   const rev=n=>Number.isSafeInteger(n)&&n>=0;
-  if(!a||a.detached||a.needsReconcile||a.pendingReplacement||fingerprint(w)!==m.shape||storageWriteBlocked)throw Error('Local structure or single replacement requires review');
+  if(!a||a.detached||a.needsReconcile||fingerprint(w)!==m.shape||storageWriteBlocked)throw Error('Local structure requires review');
   if(s?.version!==1||s.status!=='active'||s.sessionId!==a.sessionId||v?.ownerId!==t.ownerId||v.participantId!==a.participantId||v.workoutId!==a.remoteWorkoutId||v.status!=='active'||(a.role==='host'?v.role!=='host':!['participant','editor'].includes(v.role)))throw Error('Foreign or inactive snapshot');
   if(!rev(s.revision)||!rev(v.authorityRevision)||v.authorityRevision>s.revision||s.revision<(a.lastObservedRevision||0))throw Error('Stale snapshot');
   const lines=copy(deriveLineages(a,s));
-  if(!lines.length){if(a.pendingBatch)throw Error('Contradictory pending batch');return {status:'current',planRevision:a.planRevision}}
+  if(!lines.length){if(a.pendingBatch||a.pendingReplacement)throw Error('Contradictory pending batch');return {status:'current',planRevision:a.planRevision}}
   if(lines.length<2)throw Error('Use single replacement review');
   const proposal={planRevision:s.planRevision,slots:copy(s.slots),retired:copy(s.retired),items:lines.map(l=>({retiredSlotId:l.retiredSlotId,replacement:copy(l.replacement)}))};
   const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+  // A single pending proposal may become an independent multi-slot batch.
+  // Prove the old proposal against the exact chronological prefix before
+  // replacing it. No prior button press or choice carries forward.
+  if(a.pendingReplacement){
+   const p=a.pendingReplacement,delta=p.planRevision-a.planRevision,history=s.retired.slice((a.retired||[]).length);
+   if(decision!==null||a.pendingBatch||!Number.isSafeInteger(delta)||delta<1||p.planRevision>=proposal.planRevision)throw Error('Observe newer batch before deciding');
+   const line=lines.find(l=>l.retiredSlotId===p.retiredSlotId);
+   const prefix=history.slice(0,delta);
+   if(!line||prefix.length!==delta||canonical(prefix)!==canonical(line.steps.slice(0,delta))||prefix.at(-1)?.replacedBy!==p.replacement.slotId)throw Error('Single review history changed');
+   const observed=history.find(x=>x.slot.slotId===p.replacement.slotId)?.slot||s.slots.find(x=>x.slotId===p.replacement.slotId);
+   if(canonical(observed)!==canonical(p.replacement))throw Error('Single review history changed');
+  }
   if(a.pendingBatch&&canonical(a.pendingBatch)!==canonical(proposal)){
    if(decision!==null||a.pendingBatch.planRevision>=proposal.planRevision)throw Error('Batch review changed');
    deriveLineages(a.pendingBatch,s);
@@ -346,7 +365,7 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   const meta=copy(state.meta);
   if(decision===null){
    if(canonical(a.pendingBatch)===canonical(proposal)&&a.lastObservedRevision===s.revision)return {status:'review-required',...copy(proposal)};
-   w.connectedLocalProof={...m,association:{...a,pendingBatch:proposal,lastObservedRevision:s.revision}};
+   w.connectedLocalProof={...m,association:{...a,pendingReplacement:null,pendingBatch:proposal,lastObservedRevision:s.revision}};
    if(!save()){w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
    return {status:'review-required',...copy(proposal)};
   }
