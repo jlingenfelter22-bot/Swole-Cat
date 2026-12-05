@@ -112,8 +112,7 @@ try{
  assert.equal(sa.revision,sb.revision);
  assert.deepEqual(sa.slots,sb.slots);
  assert.equal(sb.viewer.workoutId,joined.remoteWorkoutId);
- // Confirm the server can advance the shared plan, but deliberately do
- // not mutate the actual core until a separate reconciliation gate.
+ // Confirm the server can advance the shared plan before local review.
  const replacement=await a.p.evaluate(async s=>{
   const slot={...s.slots[0],slotId:crypto.randomUUID(),exerciseId:'lib_2'};
   await net.session.command(identity(),{version:1,sessionId:s.sessionId,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'replace_slot',payload:{oldSlotId:s.slots[0].slotId,slot}});
@@ -125,6 +124,55 @@ try{
  assert.equal((await read(b.p)).activeWorkout.exercises[0].exerciseId,'lib_0');
  assert.equal((await read(b.p)).activeWorkout.exercises[0].sets[0].reps,11);
  console.log('CONNECTED_TWO_BROWSER_REMOTE_PLAN_OBSERVED_PASS');
+ // Explicit review before any local exercise change.
+ await assert.rejects(b.p.evaluate(s=>bridge.reviewSharedReplacement(identity(),s,'accept'),fresh),/Observe replacement/);
+ await assert.rejects(a.p.evaluate(s=>bridge.reviewSharedReplacement(identity(),s),fresh),/Foreign or inactive snapshot/);
+ const staged=await b.p.evaluate(s=>{
+  const w=state.activeWorkout,e=w.exercises[0],set=e.sets[0];
+  if(!beginWorkoutSetEdit(0,0))throw Error('Missing completed-set editor');
+  workoutSetEditSession.draft.reps=13;
+  startRestTimer(120);
+  window.reconcileRefs={w,e,set,edit:workoutSetEditSession,deadline:restDeadlineMs,array:w.exercises};
+  return bridge.reviewSharedReplacement(identity(),s);
+ },fresh);
+ assert.equal(staged.status,'review-required');
+ assert.equal((await read(b.p)).activeWorkout.exercises.length,1);
+ assert.equal((await read(b.p)).activeWorkout.connectedLocalProof.association.pendingReplacement.replacement.slotId,replacement.slotId);
+ const applied=await b.p.evaluate(async sid=>{
+  const snapshot=await net.session.snapshot(identity(),sid),result=bridge.reviewSharedReplacement(identity(),snapshot,'accept'),q=window.reconcileRefs;
+  return {result,refs:state.activeWorkout===q.w&&state.activeWorkout.exercises===q.array&&q.array[0]===q.e&&q.e.sets[0]===q.set&&workoutSetEditSession===q.edit&&q.edit.draft.reps===13&&restDeadlineMs===q.deadline};
+ },sid);
+ assert.equal(applied.result.status,'applied');assert.equal(applied.refs,true);
+ const revised=await read(b.p),assoc=revised.activeWorkout.connectedLocalProof.association;
+ assert.equal(revised.activeWorkout.exercises.length,2);
+ assert.equal(revised.activeWorkout.exercises[0].sets[0].reps,11);
+ assert.equal(revised.activeWorkout.exercises[0].skipped,false);
+ assert.equal(revised.activeWorkout.exercises[1].exerciseId,'lib_2');
+ assert(revised.activeWorkout.exercises[1].sets.every(s=>!s.done));
+ assert.equal(assoc.mapping[0].slotId,replacement.slotId);
+ assert.equal(assoc.personalContinuations[0].slotId,sb.slots[0].slotId);
+ assert.equal(assoc.pendingReplacement,null);assert.equal(assoc.needsReconcile,false);
+ assert.equal((await b.p.evaluate(s=>bridge.reviewSharedReplacement(identity(),s,'accept'),fresh)).status,'current');
+ await assert.rejects(b.p.evaluate(s=>bridge.reviewSharedReplacement(identity(),s),sb),/Stale snapshot/);
+ await b.p.evaluate(()=>cancelWorkoutSetEdit());
+ const hostReview=await a.p.evaluate(async sid=>{
+  const t=identity(),snapshot=await net.session.snapshot(t,sid);
+  const w=state.activeWorkout,set=w.exercises[0].sets[0],deadline=restDeadlineMs;
+  const staged=bridge.reviewSharedReplacement(t,snapshot),applied=bridge.reviewSharedReplacement(t,snapshot,'accept');
+  return {staged,applied,refs:state.activeWorkout===w&&w.exercises[0].sets[0]===set&&restDeadlineMs===deadline};
+ },sid);
+ assert.equal(hostReview.staged.status,'review-required');assert.equal(hostReview.applied.status,'applied');assert.equal(hostReview.refs,true);
+ assert.deepEqual((await read(a.p)).routines,hostBefore.routines);
+ console.log('CONNECTED_TWO_BROWSER_REPLACEMENT_CORE_PASS');
+ await b.ctx.close();contexts.delete(b.ctx);
+ b=await open(accounts[1],1,'guest-replacement-reopen');
+ assert.deepEqual(await b.p.evaluate(op=>guest.recover(identity(),op),joined.operationId),joined.result);
+ const persisted=await read(b.p);
+ assert.equal(persisted.activeWorkout.exercises.length,2);
+ assert.equal(persisted.activeWorkout.exercises[0].sets[0].reps,11);
+ assert.equal(persisted.activeWorkout.connectedLocalProof.association.mapping[0].slotId,replacement.slotId);
+ console.log('CONNECTED_TWO_BROWSER_REPLACEMENT_REOPEN_PASS');
+
  // Complete independently, using current authorized snapshot revisions.
  async function finish(x){
   return x.p.evaluate(async s=>{
