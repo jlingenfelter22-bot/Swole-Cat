@@ -19,7 +19,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
  const guard=t=>{if(!valid(t)||!same(t,getIdentity()))fail('Stale owner context')};
  // All reads and writes use the same transaction scope. Selection changes
  // fence other connections, including A/B/A. No await external work inside.
- async function transact(t,fn,{bind=false}={}){
+ async function transact(t,fn,{bind=false,expectedSelection=null}={}){
   t=clone(t);guard(t);
   const tx=db.transaction('journal','readwrite');
   const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Journal transaction aborted'));tx.onerror=()=>{}});
@@ -35,6 +35,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    guard(t);
    if(row.ownerId!==t.ownerId||!Array.isArray(row.operations)||!Number.isSafeInteger(row.revision)||row.revision<0||row.revision>=Number.MAX_SAFE_INTEGER)fail('Invalid journal');
    if(bind){
+    if(!same(t,selected)&&!(selected==null&&expectedSelection===null)&&!same(selected,expectedSelection))fail('Workspace binding conflict');
     // Explicit user/account lifecycle bind. Never automatic on retry.
     await request(store.put(t,'selection'));result=clone(row);
    }else{
@@ -58,7 +59,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   return clone(p);
  }
  return Object.freeze({
-  bind:t=>transact(t,()=>{}, {bind:true}),
+  bind:(t,expectedSelection=null)=>transact(t,()=>{}, {bind:true,expectedSelection:clone(expectedSelection)}),
   inspect:t=>transact(t,r=>r),
   async prepare(t,input){
    const p=validateIntent(input);
@@ -83,6 +84,12 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
     p.receipt=receipt;if(p.status!=='cleanup')p.status='received';return p;
    });
   },
+  // Reserve exactly one local commit attempt. If interrupted, recovery must
+  // inspect durable core evidence; never automatically launch a second time.
+  beginLocalCommit:(t,op)=>transact(t,row=>{
+   const p=operation(row,op);if(p.status!=='received'||!p.receipt)fail('Local commit not available');
+   p.status='committing';return p;
+  }),
   // This records confirmation of a separately committed core association.
   // Caller must verify actual durable core evidence, never infer from receipt.
   async confirmLocal(t,op,evidence){
@@ -90,7 +97,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    if(!exact(e,['ownerId','operationId','sessionId','remoteWorkoutId','localWorkoutId'])||e.ownerId!==t.ownerId||e.operationId!==op||!id(e.localWorkoutId))fail('Invalid local evidence');
    return transact(t,row=>{
     const p=operation(row,op);
-    if(!['received','attached'].includes(p.status)||!p.receipt||e.sessionId!==p.receipt.sessionId||e.remoteWorkoutId!==p.receipt.remoteWorkoutId||(p.intent.kind==='promote'&&e.localWorkoutId!==p.intent.workoutId)||(p.localWorkoutId&&p.localWorkoutId!==e.localWorkoutId))fail('Local association mismatch');
+    if(!['received','committing','attached'].includes(p.status)||!p.receipt||e.sessionId!==p.receipt.sessionId||e.remoteWorkoutId!==p.receipt.remoteWorkoutId||(p.intent.kind==='promote'&&e.localWorkoutId!==p.intent.workoutId)||(p.localWorkoutId&&p.localWorkoutId!==e.localWorkoutId))fail('Local association mismatch');
     p.localWorkoutId=e.localWorkoutId;p.status='attached';return p;
    });
   },
