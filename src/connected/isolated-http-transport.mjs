@@ -4,13 +4,14 @@
 import {createProfileInput,updateProfileInput,participationInput,normalizeHandle} from './identity-contract.mjs';
 import {validateCommand} from './command-contract.mjs';
 import {validatePlanSlot} from './measurement.mjs';
+import {validateStructureHistory} from './structure-history.mjs';
 
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
 const int=x=>Number.isSafeInteger(x)&&x>=0;
 const exact=(o,keys)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const fail=(code,message)=>Object.assign(Error(message),{code});
 const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
-const supported=new Set(['replace_slot','grant_editor','revoke_editor','remove_member','finish_self','close']);
+const supported=new Set(['replace_slot','reorder_slots','change_targets','grant_editor','revoke_editor','remove_member','finish_self','close']);
 function plan(slots){
  if(!Array.isArray(slots)||slots.length<1||slots.length>80)throw Error('Invalid plan');
  slots.forEach(validatePlanSlot);
@@ -90,6 +91,14 @@ export function createIsolatedHttpTransport({baseUrl,getIdentity,getCredential,f
  });
  const session=Object.freeze({
   snapshot:sessionSnapshot,
+  async structureSnapshot(context,sessionId){
+   if(!id(sessionId))throw Error('Invalid session ID');
+   const t=structuredClone(context),raw=await rpc(t,'structure_snapshot',{sessionId});assertCurrent(t);
+   if(!exact(raw,['version','snapshot','planEvents'])||raw.version!==2)throw Error('Invalid structure snapshot contract');
+   const own=snapshot(raw.snapshot,sessionId,t.ownerId);
+   validateStructureHistory(own,raw.planEvents);
+   return {version:2,snapshot:own,planEvents:structuredClone(raw.planEvents)};
+  },
   async command(context,raw){
    const c=validateCommand(structuredClone(raw));
    if(!supported.has(c.type))throw Error('Command not implemented by isolated server');
