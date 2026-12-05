@@ -85,3 +85,5 @@ jobs:
         run: npm install --no-save --package-lock=false jsdom@24.1.3
       - name: Test actual core local association, reload and completion
         run: node scripts/connected-core-local-proof-stress.mjs
+      - name: Test guest launch against actual core progression and persistence
+        run: node scripts/connected-guest-core-stress.mjs
