@@ -324,32 +324,63 @@ try{
  },peers[1].publicId);
  assert.equal(batchHost.result.status,'attached');
  const batchSid=batchHost.proof.sessionId;
+ // Host changes slot 1 before guest joins. The guest must start with
+ // only current active slots and a complete historical baseline.
+ const lateBaseline=await h.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),old=s.slots[1],slot={...old,slotId:crypto.randomUUID(),exerciseId:'lib_0'};
+  await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'replace_slot',payload:{oldSlotId:old.slotId,slot}});
+  return net.session.snapshot(t,sid);
+ },batchSid);
+ assert.equal(lateBaseline.planRevision,1);
  const batchGuest=await g.p.evaluate(async sid=>{
   const t=identity(),invite=(await net.dropin.list(t)).find(x=>x.lobbyId===sid),operationId=crypto.randomUUID();
   const intent={kind:'join',operationId,lobbyId:sid,revision:invite.revision};
   await journal.prepare(t,intent);await journal.markSending(t,operationId);
   const r=await net.dropin.join(t,intent);
   await journal.recordReceipt(t,operationId,{ownerId:t.ownerId,operationId,...r});
-  const result=await guest.launch(t,operationId,{context:t,snapshot:await net.dropin.snapshot(t,sid)});
+  const snapshot=await net.session.snapshot(t,sid);
+  const result=await guest.launch(t,operationId,{context:t,snapshot});
   updateSet(0,0,'weight','65');updateSet(0,0,'reps','11');toggleSet(0,0);
   updateNotes(1,'Personal preference');save();
   return {result,operationId};
  },batchSid);
  assert.equal(batchGuest.result.status,'attached');
+ const lateDisk=await read(g.p),lateAssociation=lateDisk.activeWorkout.connectedLocalProof.association;
+ assert.equal(lateDisk.activeWorkout.exercises.length,2);
+ assert.equal(lateAssociation.planRevision,1);
+ assert.deepEqual(lateAssociation.retired,lateBaseline.retired);
+ assert.equal(Object.keys(lateAssociation.untouchedBaselines).length,2);
+ assert.deepEqual(lateAssociation.mapping.map(m=>m.slotId),lateBaseline.slots.map(s=>s.slotId));
+ assert.equal(await g.p.evaluate(async sid=>bridge.reviewSharedReplacement(identity(),await net.session.snapshot(identity(),sid)).status,batchSid),'current');
+ console.log('CONNECTED_TWO_BROWSER_LATE_JOIN_BASELINE_PASS');
+ // First proposal is single-slot. The guest leaves it pending before
+ // host modifies another slot, then replaces the first slot again.
+ const singlePlan=await h.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),old=s.slots[0],slot={...old,slotId:crypto.randomUUID(),exerciseId:'lib_2'};
+  await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'replace_slot',payload:{oldSlotId:old.slotId,slot}});
+  return net.session.snapshot(t,sid);
+ },batchSid);
+ const singleReview=await g.p.evaluate(async sid=>bridge.reviewSharedReplacement(identity(),await net.session.snapshot(identity(),sid)),batchSid);
+ assert.equal(singleReview.status,'review-required');
  const finalPlan=await h.p.evaluate(async sid=>{
   const t=identity();
-  for(const [index,exerciseId] of [[0,'lib_2'],[1,'lib_0'],[0,'lib_0']]){
+  for(const [index,exerciseId] of [[1,'lib_2'],[0,'lib_0']]){
    const s=await net.session.snapshot(t,sid),old=s.slots[index],slot={...old,slotId:crypto.randomUUID(),exerciseId};
    await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'replace_slot',payload:{oldSlotId:old.slotId,slot}});
   }
   return net.session.snapshot(t,sid);
  },batchSid);
+ // Cannot accept a new batch without first observing it.
+ await assert.rejects(g.p.evaluate(async sid=>bridge.reviewSharedBatch(identity(),await net.session.snapshot(identity(),sid),{planRevision:4,choices:[]}),batchSid),/Observe newer batch/);
  const proposal=await g.p.evaluate(async sid=>{
   const t=identity(),s=await net.session.snapshot(t,sid);
   window.batchRefs={w:state.activeWorkout,exercises:[...state.activeWorkout.exercises],deadline:restDeadlineMs};
   return bridge.reviewSharedBatch(t,s);
  },batchSid);
  assert.equal(proposal.status,'review-required');assert.equal(proposal.items.length,2);
+ assert.equal((await read(g.p)).activeWorkout.connectedLocalProof.association.pendingReplacement,null);
+ await assert.rejects(g.p.evaluate(s=>bridge.reviewSharedReplacement(identity(),s,'accept'),singlePlan),/Local structure requires review/);
+ console.log('CONNECTED_TWO_BROWSER_SINGLE_TO_BATCH_PASS');
  assert.deepEqual(proposal.items.map(x=>x.replacement.slotId),finalPlan.slots.map(x=>x.slotId));
  const decisions={planRevision:proposal.planRevision,choices:proposal.items.map((x,i)=>({retiredSlotId:x.retiredSlotId,replacementSlotId:x.replacement.slotId,decision:i===0?'accept':'decline'}))};
  const invalid=structuredClone(decisions);invalid.choices[1]=invalid.choices[0];
@@ -374,7 +405,7 @@ try{
  assert.equal(batchDisk.activeWorkout.exercises[1].notes,'Personal preference');
  assert.equal(batchAssociation.mapping[0].slotId,finalPlan.slots[0].slotId);
  assert.deepEqual(batchAssociation.mapping[1],{slotId:finalPlan.slots[1].slotId,occurrenceId:null,declined:true});
- assert.equal(batchAssociation.retired.length,3);
+ assert.equal(batchAssociation.retired.length,4);
  assert.equal(batchAssociation.pendingBatch,null);
  await g.ctx.close();contexts.delete(g.ctx);
  const reopened=await open(accounts[3],3,'batch-guest-reopen');
