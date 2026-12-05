@@ -14,6 +14,7 @@ import importlib.util
 import json
 import secrets
 import socket
+import subprocess
 import uuid
 import psycopg2
 from psycopg2.extras import Json
@@ -30,6 +31,11 @@ P, API, S = f.P, f.API, f.S
 ROUTES = {
     "mine": (API + ".mine", (), ()),
     "create_profile": (API + ".create_profile", ("handle", "name", "optIn", "discoverable"), ()),
+    "update_profile": (API + ".update_profile", ("revision", "name", "discoverable"), ()),
+    "set_participation": (API + ".set_participation", ("revision", "enabled"), ()),
+    "find_handle": (API + ".find_handle", ("handle",), ()),
+    "own_blocks": (API + ".own_blocks", (), ()),
+    "unblock_friend": (API + ".unblock_friend", ("peer",), ()),
     "request_friend": (API + ".request_friend", ("peer",), ()),
     "respond_friend": (API + ".respond_friend", ("requestId", "revision", "action"), ()),
     "block_friend": (API + ".block_friend", ("peer",), ()),
@@ -61,6 +67,8 @@ def main():
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")
+            if getattr(self, "actor", None):
+                self.send_header("X-Connected-Owner", self.actor)
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
@@ -69,6 +77,7 @@ def main():
             owner = tokens.get(auth[7:]) if auth.startswith("Bearer ") else None
             if owner is None:
                 return self.reply(401, {"error": "unauthenticated"})
+            self.actor = owner
             route = ROUTES.get(self.path.removeprefix("/rpc/")) if self.path.startswith("/rpc/") else None
             if route is None:
                 return self.reply(404, {"error": "unknown_endpoint"})
@@ -188,6 +197,20 @@ def main():
         assert execute(admin,f"select revision from {S}.sessions where session_id=%s",(sid,))[0][0] == 1
         print("CONNECTED_HTTP_REVOCATION_PASS", flush=True)
         print("CONNECTED_HTTP_TRANSPORT_PROOF_PASS", flush=True)
+        # Fresh independent accounts for the actual JavaScript client.
+        # Pass temporary credentials through stdin, not argv or logs.
+        node_accounts = []
+        for _ in range(3):
+            owner = str(uuid.uuid4())
+            token = secrets.token_urlsafe(32)
+            execute(admin, "insert into auth.users(id) values(%s)", (owner,))
+            execute(admin, f"insert into {P}.entitlements values(%s,true,now()+interval '1 day')", (owner,))
+            tokens[token] = owner
+            node_accounts.append({"ownerId":owner,"token":token})
+        subprocess.run(["node", str(path/"connected-http-client-stress.mjs")],
+            input=json.dumps({"baseUrl":base,"accounts":node_accounts}), text=True,
+            check=True, timeout=90)
+
     finally:
         if server:
             server.shutdown()
