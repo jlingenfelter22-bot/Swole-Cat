@@ -183,6 +183,42 @@ try{
  assert.equal(persisted.activeWorkout.exercises[0].sets[0].reps,11);
  assert.equal(persisted.activeWorkout.connectedLocalProof.association.mapping[0].slotId,replacement.slotId);
  console.log('CONNECTED_TWO_BROWSER_REPLACEMENT_REOPEN_PASS');
+ // Second revision: one participant has untouched generated work, the
+ // other has a personal note and chooses to decline the new substitution.
+ await a.p.evaluate(()=>stopRestTimer());
+ await b.p.evaluate(()=>{updateNotes(1,'Keep my current movement');if(!save())throw Error('Fixture note save failed')});
+ const nextSlot=await a.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid);
+  const slot={...s.slots[0],slotId:crypto.randomUUID(),exerciseId:'lib_0'};
+  await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'replace_slot',payload:{oldSlotId:s.slots[0].slotId,slot}});
+  return slot;
+ },sid);
+ const automatic=await a.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),w=state.activeWorkout,first=w.exercises[0],set=first.sets[0],second=w.exercises[1];
+  const result=bridge.reviewSharedReplacement(t,s);
+  return {result,preserved:w===state.activeWorkout&&first===w.exercises[0]&&set===first.sets[0]&&second!==w.exercises[1]};
+ },sid);
+ assert.equal(automatic.result.status,'auto-applied');assert.equal(automatic.preserved,true);
+ const autoDisk=await read(a.p);
+ assert.equal(autoDisk.activeWorkout.exercises.length,2);
+ assert.equal(autoDisk.activeWorkout.exercises[1].exerciseId,'lib_0');
+ assert.equal(autoDisk.activeWorkout.connectedLocalProof.association.mapping[0].slotId,nextSlot.slotId);
+ const declined=await b.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),w=state.activeWorkout,old=w.exercises[1];
+  const staged=bridge.reviewSharedReplacement(t,s);
+  const decision=bridge.reviewSharedReplacement(t,s,'decline');
+  return {staged,decision,preserved:w===state.activeWorkout&&old===w.exercises[1],repeat:bridge.reviewSharedReplacement(t,s)};
+ },sid);
+ assert.equal(declined.staged.status,'review-required');
+ assert.equal(declined.decision.status,'declined');assert.equal(declined.preserved,true);
+ assert.equal(declined.repeat.status,'current');
+ const declinedDisk=await read(b.p);
+ assert.equal(declinedDisk.activeWorkout.exercises.length,2);
+ assert.equal(declinedDisk.activeWorkout.exercises[1].notes,'Keep my current movement');
+ assert.deepEqual(declinedDisk.activeWorkout.connectedLocalProof.association.mapping,[{slotId:nextSlot.slotId,occurrenceId:null,declined:true}]);
+ assert.equal(declinedDisk.activeWorkout.connectedLocalProof.association.personalContinuations.length,2);
+ console.log('CONNECTED_TWO_BROWSER_AUTO_REPLACEMENT_DECLINE_PASS');
+
 
  // Complete independently, using current authorized snapshot revisions.
  async function finish(x){
