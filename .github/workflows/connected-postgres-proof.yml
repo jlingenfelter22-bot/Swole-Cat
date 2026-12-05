@@ -113,3 +113,5 @@ jobs:
         run: node scripts/cloud-backup-stress.mjs
       - name: Verify ordinary private record sync
         run: node scripts/cloud-sync-stress.mjs
+      - name: Test recoverable journal to actual host core commit
+        run: node scripts/connected-host-recovery-stress.mjs
