@@ -313,6 +313,17 @@ function save(options={}){
    return false;
  }
 }
+// Reserved Connected proof fields must never cross ordinary data transfer
+// boundaries. Local primary-state recovery remains separate from import.
+const CONNECTED_PRIVATE_FIELDS=new Set(['connectedLocalProof','connectedOccurrence','connectedJournal','connectedOutbox']);
+function privateTrainingProjection(value){
+ return JSON.parse(JSON.stringify(value,(key,v)=>CONNECTED_PRIVATE_FIELDS.has(key)?undefined:v));
+}
+function hasConnectedPrivateFields(value){
+ let found=false;
+ JSON.stringify(value,(key,v)=>{if(CONNECTED_PRIVATE_FIELDS.has(key))found=true;return v});
+ return found;
+}
 function parseBackupText(text){
  let parsed;
  try{parsed=JSON.parse(text)}catch(e){throw new Error('The selected file is not valid JSON.')}
@@ -322,7 +333,7 @@ function parseBackupText(text){
    if(Number(parsed.formatVersion||1)>BACKUP_FORMAT_VERSION)throw new Error('This backup format is newer than this version of Swole Cat.');
    payload=parsed.state;
  }
- return normalizeState(payload);
+ return normalizeState(privateTrainingProjection(payload));
 }
 function createBackupEnvelope(exportedAt=new Date().toISOString(),recordLocal=true){
  state.schemaVersion=DATA_SCHEMA_VERSION;
@@ -331,7 +342,7 @@ function createBackupEnvelope(exportedAt=new Date().toISOString(),recordLocal=tr
    state.meta.lastBackupAt=exportedAt;
    save();
  }
- return {format:BACKUP_FORMAT,formatVersion:BACKUP_FORMAT_VERSION,exportedAt,schemaVersion:DATA_SCHEMA_VERSION,state:cloneData(state)};
+ return {format:BACKUP_FORMAT,formatVersion:BACKUP_FORMAT_VERSION,exportedAt,schemaVersion:DATA_SCHEMA_VERSION,state:privateTrainingProjection(state)};
 }
 function createPreImportSnapshot(){
  try{
