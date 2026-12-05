@@ -1,7 +1,7 @@
 // Developer-only bridge. Not in index.html or scripts/build-web.mjs.
 // Tests actual core save/finalize in one JS context with synthetic identity.
 // localStorage single-key save is NOT cross-tab CAS or production durability.
-function installConnectedLocalProof(getIdentity){
+function installConnectedLocalProof(getIdentity,validateSharedSlot=null){
  if(connectedLocalProofHooks)throw Error('Proof already installed');
  const copy=cloneData,validId=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
  const current=()=>{const t=getIdentity();if(!validId(t?.ownerId)||!validId(t?.generation))throw Error('No test identity');return copy(t)};
@@ -69,5 +69,51 @@ function installConnectedLocalProof(getIdentity){
   if(!save()){w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
   return copy(association);
  }
- return Object.freeze({prepare,attach,inspect(t){return copy(checked(t).connectedLocalProof)}});
+ // Only trusted, already-authorized snapshot handoff. This developer proof
+ // does not establish network authorization or cross-context durability.
+ function launchGuest(t,raw){
+  if(!same(t,current()))throw Error('Stale identity');
+  const h=copy(raw),s=h?.snapshot,v=s?.viewer;
+  const exact=(o,keys)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+  const rev=n=>Number.isSafeInteger(n)&&n>=0;
+  if(!exact(h,['context','snapshot'])||!same(t,h.context)||
+   !exact(s,['sessionId','revision','planRevision','status','slots','viewer'])||!validId(s.sessionId)||s.status!=='active'||!rev(s.revision)||!rev(s.planRevision)||s.planRevision>s.revision||
+   !exact(v,['ownerId','participantId','workoutId','role','status','authorityRevision'])||v.ownerId!==t.ownerId||v.role!=='participant'||v.status!=='active'||!validId(v.participantId)||!validId(v.workoutId)||!rev(v.authorityRevision)||v.authorityRevision>s.revision||
+   !Array.isArray(s.slots)||s.slots.length<1||s.slots.length>80||typeof validateSharedSlot!=='function')throw Error('Invalid guest handoff');
+  const seen=new Set();
+  for(const slot of s.slots){
+   validateSharedSlot(slot);
+   if(!validId(slot.slotId)||seen.has(slot.slotId)||!exById(slot.exerciseId))throw Error('Unknown exercise or duplicate slot');
+   seen.add(slot.slotId);
+  }
+  const matches=m=>m?.ownerId===t.ownerId&&m.association?.sessionId===s.sessionId&&m.association?.remoteWorkoutId===v.workoutId&&m.association?.participantId===v.participantId;
+  if(state.activeWorkout){
+   const w=state.activeWorkout,m=w.connectedLocalProof;
+   if(matches(m)&&m.association.role==='participant'&&!m.association.needsReconcile&&m.association.planRevision===s.planRevision&&JSON.stringify(m.association.slots)===JSON.stringify(s.slots))return {workoutId:w.id,resumed:true};
+   throw Error('Existing active workout must be preserved');
+  }
+  if(state.sessions.some(x=>{const m=x.connectedLocalProof;return m?.ownerId===t.ownerId&&(m.association?.sessionId===s.sessionId||m.association?.remoteWorkoutId===v.workoutId)}))throw Error('Guest workout already completed');
+  if(workoutHoldClock||restDeadlineMs!==null||workoutSetEditSession)throw Error('Existing workout controls require cleanup');
+  // Shared targets only. Resolve all personal recommendations from local
+  // history/settings, using the existing engine. No synthetic saved routine.
+  const exercises=s.slots.map((slot,i)=>{
+   const ex=exById(slot.exerciseId);
+   if(exerciseMeasurementType(slot.exerciseId)!==slot.measurement||exerciseLoadType(slot.exerciseId)!==slot.loadType)throw Error('Catalog semantics mismatch');
+   const config={...exerciseDefaultRoutineConfig(slot.exerciseId),sets:slot.workingSets,measurementType:slot.measurement,loadType:slot.loadType,routineMode:'guided',trainingGoal:'general',programGuided:false,adaptiveProgression:false,setStructure:null};
+   if(slot.measurement==='reps'){config.minReps=slot.min;config.maxReps=slot.max}
+   else if(slot.measurement==='duration'){config.minDurationSeconds=slot.min/1000;config.maxDurationSeconds=slot.max/1000}
+   else {config.minDistanceMeters=slot.min/1000;config.maxDistanceMeters=slot.max/1000}
+   const prev=previousExercise(slot.exerciseId,null,config),rec=buildRecommendation(config,prev,slot.exerciseId);
+   return {exerciseId:slot.exerciseId,routineIndex:null,config,targetOverride:null,supersetId:null,skipped:false,expanded:i===0,sets:activeSetsFromRoutineExercise(config,rec,ex),notes:'',connectedOccurrence:{id:crypto.randomUUID(),exerciseId:slot.exerciseId}};
+  });
+  const date=new Date().toISOString(),w={id:uid(),routineId:null,routineName:'Shared workout',trainingMode:'guided',programId:null,programPhase:'normal',programWeekKey:null,programWeekIndex:null,startDate:date,status:'active',lastSavedAt:date,structureDirty:false,structureNoticeSeen:false,pausedAt:null,pausedDurationMs:0,focusExerciseIndex:0,focusSetIndex:0,deferredExerciseIndexes:[],exercises};
+  if(state.sessions.some(x=>x.id===w.id))throw Error('Local identity collision');
+  w.connectedLocalProof={ownerId:t.ownerId,workoutId:w.id,revision:0,structureRevision:0,shape:fingerprint(w),association:{sessionId:s.sessionId,remoteWorkoutId:v.workoutId,participantId:v.participantId,role:'participant',planRevision:s.planRevision,slots:copy(s.slots),mapping:exercises.map((e,i)=>({occurrenceId:e.connectedOccurrence.id,slotId:s.slots[i].slotId})),needsReconcile:false}};
+  if(!same(t,current())||state.activeWorkout)throw Error('Workout changed before launch');
+  const meta=copy(state.meta);
+  state.activeWorkout=w;
+  if(!save()){state.activeWorkout=null;state.meta=meta;throw Error('Local save failed')}
+  return {workoutId:w.id,resumed:false};
+ }
+ return Object.freeze({prepare,attach,launchGuest,inspect(t){return copy(checked(t).connectedLocalProof)}});
 }
