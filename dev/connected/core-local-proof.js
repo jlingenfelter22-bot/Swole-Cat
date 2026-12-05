@@ -196,5 +196,73 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   if(!save()){w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
   return true;
  }
- return Object.freeze({prepare,attach,launchGuest,guestEvidence,captureGuestCommit,hostIntent,hostEvidence,captureHostCommit,detachHost,inspect(t){return copy(checked(t).connectedLocalProof)}});
+ // First real-core reconciliation slice: one revisioned replacement at a
+ // time, explicit acceptance, append-only personal continuation. Never
+ // delete, skip or move a predecessor that may have private work.
+ // Only the developer harness supplies a freshly authorized snapshot.
+ function reviewSharedReplacement(t,raw,decision='observe'){
+  if(!['observe','accept'].includes(decision))throw Error('Explicit replacement decision required');
+  const w=checked(t),m=w.connectedLocalProof,a=m.association,s=copy(raw),v=s?.viewer;
+  const rev=n=>Number.isSafeInteger(n)&&n>=0;
+  if(!a||a.detached||a.needsReconcile||fingerprint(w)!==m.shape||storageWriteBlocked)throw Error('Local structure requires review');
+  if(s?.version!==1||s.status!=='active'||s.sessionId!==a.sessionId||v?.ownerId!==t.ownerId||v.participantId!==a.participantId||v.workoutId!==a.remoteWorkoutId||v.status!=='active'||(a.role==='host'?v.role!=='host':!['participant','editor'].includes(v.role)))throw Error('Foreign or inactive snapshot');
+  if(!rev(s.revision)||!rev(s.planRevision)||s.planRevision>s.revision||!rev(v.authorityRevision)||v.authorityRevision>s.revision||s.revision<(a.lastObservedRevision||0)||s.planRevision<a.planRevision)throw Error('Stale snapshot');
+  if(!Array.isArray(s.slots)||s.slots.length<1||s.slots.length>80||!Array.isArray(s.retired)||s.slots.length+s.retired.length>1000)throw Error('Invalid shared plan');
+  s.slots.forEach(validateSharedSlot);
+  if(new Set(s.slots.map(x=>x.slotId)).size!==s.slots.length)throw Error('Duplicate shared slot');
+  const oldRetired=a.retired||[];
+  if(s.planRevision===a.planRevision){
+   if(canonical(s.slots)!==canonical(a.slots)||canonical(s.retired)!==canonical(oldRetired)||a.pendingReplacement)throw Error('Contradictory plan revision');
+   return {status:'current',planRevision:a.planRevision};
+  }
+  if(s.planRevision!==a.planRevision+1||s.retired.length!==oldRetired.length+1||canonical(s.retired.slice(0,-1))!==canonical(oldRetired)||s.slots.length!==a.slots.length)throw Error('Multiple or unsupported plan changes require review');
+  const retirement=s.retired.at(-1);
+  if(!retirement||!rev(retirement.retiredRevision)||retirement.retiredRevision<1||retirement.retiredRevision>s.revision||!validId(retirement.replacedBy))throw Error('Invalid retirement');
+  validateSharedSlot(retirement.slot);
+  const index=a.slots.findIndex(x=>x.slotId===retirement.slot.slotId),replacement=s.slots[index];
+  if(index<0||canonical(retirement.slot)!==canonical(a.slots[index])||replacement.slotId!==retirement.replacedBy||a.slots.some(x=>x.slotId===replacement.slotId)||oldRetired.some(x=>x.slot.slotId===replacement.slotId)||s.slots.some((x,i)=>i!==index&&canonical(x)!==canonical(a.slots[i])))throw Error('Unsupported shared plan replacement');
+  if(!Array.isArray(a.mapping)||a.mapping.length!==a.slots.length||new Set(a.mapping.map(x=>x.slotId)).size!==a.mapping.length||new Set(a.mapping.map(x=>x.occurrenceId)).size!==a.mapping.length)throw Error('Invalid local slot mapping');
+  for(const slot of a.slots){
+   const mapped=a.mapping.find(x=>x.slotId===slot.slotId);
+   const matches=w.exercises.filter(e=>e.connectedOccurrence?.id===mapped?.occurrenceId&&e.exerciseId===slot.exerciseId);
+   if(matches.length!==1)throw Error('Local slot mapping changed');
+  }
+  const oldMapping=a.mapping.find(x=>x.slotId===retirement.slot.slotId);
+  const review={planRevision:s.planRevision,retiredSlotId:retirement.slot.slotId,replacement:copy(replacement)};
+  if(a.pendingReplacement&&canonical(a.pendingReplacement)!==canonical(review))throw Error('Replacement review changed');
+  if(decision==='accept'&&!a.pendingReplacement)throw Error('Observe replacement before accepting');
+  // Flush any queued ordinary edit first; do not silently lose pending work.
+  if(pendingStateSave){if(!save())throw Error('Pending local save failed');return reviewSharedReplacement(t,s,decision)}
+  const disk=JSON.parse(swoleCatStorage.getItem(LSKEY)||'null');
+  if(disk?.activeWorkout?.id!==w.id||canonical(disk.activeWorkout.connectedLocalProof)!==canonical(m))throw Error('Persisted workout changed');
+  const meta=copy(state.meta);
+  if(decision==='observe'){
+   if(a.pendingReplacement&&a.lastObservedRevision===s.revision)return {status:'review-required',...copy(review)};
+   w.connectedLocalProof={...m,association:{...a,pendingReplacement:review,lastObservedRevision:s.revision}};
+   if(!save()){w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
+   return {status:'review-required',...copy(review)};
+  }
+  const ex=exById(replacement.exerciseId);
+  if(!ex||exerciseMeasurementType(replacement.exerciseId)!==replacement.measurement||exerciseLoadType(replacement.exerciseId)!==replacement.loadType)throw Error('Catalog semantics mismatch');
+  if(w.exercises.length>=80||m.structureRevision>=Number.MAX_SAFE_INTEGER-1)throw Error('Local workout capacity exceeded');
+  const config={...exerciseDefaultRoutineConfig(replacement.exerciseId),sets:replacement.workingSets,measurementType:replacement.measurement,loadType:replacement.loadType,routineMode:'guided',trainingGoal:'general',programGuided:false,adaptiveProgression:false,setStructure:null};
+  if(replacement.measurement==='reps'){config.minReps=replacement.min;config.maxReps=replacement.max}
+  else if(replacement.measurement==='duration'){config.minDurationSeconds=replacement.min/1000;config.maxDurationSeconds=replacement.max/1000}
+  else {config.minDistanceMeters=replacement.min/1000;config.maxDistanceMeters=replacement.max/1000}
+  const prev=previousExercise(replacement.exerciseId,null,config),rec=buildRecommendation(config,prev,replacement.exerciseId);
+  const occurrenceId=crypto.randomUUID(),exercise={exerciseId:replacement.exerciseId,routineIndex:null,config,targetOverride:null,supersetId:null,skipped:false,expanded:false,sets:activeSetsFromRoutineExercise(config,rec,ex),notes:'',connectedOccurrence:{id:occurrenceId,exerciseId:replacement.exerciseId}};
+  // Append only. All previous indices, focus, active edit and timer object
+  // references remain stable. Old exercise is now personal continuation,
+  // not part of the current shared mapping; its work still counts in history.
+  w.exercises.push(exercise);
+  const next={...a,planRevision:s.planRevision,slots:copy(s.slots),retired:copy(s.retired),lastObservedRevision:s.revision,pendingReplacement:null,
+   mapping:a.mapping.map(x=>x.slotId===oldMapping.slotId?{slotId:replacement.slotId,occurrenceId}:x),
+   personalContinuations:[...(a.personalContinuations||[]),copy(oldMapping)],needsReconcile:false};
+  w.connectedLocalProof={...m,shape:fingerprint(w),structureRevision:m.structureRevision+1,association:next};
+  if(!save()){w.exercises.pop();w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
+  // UI refresh is deliberately separate: rendering during an active editor
+  // or timer may disturb focus; this gate is the storage/core contract only.
+  return {status:'applied',planRevision:s.planRevision,occurrenceId};
+ }
+ return Object.freeze({prepare,attach,launchGuest,guestEvidence,captureGuestCommit,hostIntent,hostEvidence,captureHostCommit,detachHost,reviewSharedReplacement,inspect(t){return copy(checked(t).connectedLocalProof)}});
 }
