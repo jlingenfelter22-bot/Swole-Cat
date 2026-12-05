@@ -147,7 +147,7 @@ $$;
 -- Separate snapshot contract so older replacement-only clients fail
 -- closed on new structural changes rather than misinterpreting history.
 create function connected_fixture_api.structure_snapshot(p_session text)
-returns jsonb language plpgsql volatile security definer set search_path='' as $
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare snap jsonb; history jsonb;
 begin
  -- The existing snapshot obtains the graph and session share locks and
@@ -157,7 +157,7 @@ begin
  into history from connected_fixture_private.plan_events e where e.session_id=p_session;
  return jsonb_build_object('version',2,'snapshot',snap,'planEvents',history);
 end
-$;
+$$;
 create function connected_fixture_api.command(p_session text,p_operation text,p_expected bigint,p_kind text,p_payload jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare v_actor uuid:=auth.uid(); s connected_fixture_private.sessions%rowtype; m connected_fixture_private.members%rowtype;
