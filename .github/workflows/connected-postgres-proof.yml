@@ -73,3 +73,5 @@ jobs:
         run: python scripts/connected-lobby-postgres-proof.py
       - name: Test Connected functional lobby and launch handoff
         run: node scripts/connected-lobby-flow-stress.mjs
+      - name: Test existing personal workout promotion and atomic association
+        run: node scripts/connected-workout-promotion-stress.mjs
