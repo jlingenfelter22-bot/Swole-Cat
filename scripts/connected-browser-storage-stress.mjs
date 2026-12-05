@@ -3,6 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
 import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright';
 const root=process.cwd();
 const shell=(await fs.readFile('www/index.html','utf8')).replace('<script src="./app.js"></script>','<script type="module" src="/dev/connected/browser-storage-proof.mjs"></script>');
@@ -34,6 +36,92 @@ async function page(){
 const boot=(p,t)=>p.evaluate(t=>browserProof.boot(t),t);
 const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')));
 const t1={ownerId:'A',generation:'a1'},t2={ownerId:'A',generation:'a2'},t3={ownerId:'A',generation:'a3'};
+/* Separate Linux-only failure-injection proof. Own the entire process group,
+ * use a fresh disposable profile, and kill it without any browser close or
+ * page unload. The application acknowledgement is not a disk-fsync barrier;
+ * this gate deliberately checks recovery after a short storage settling
+ * window. Immediate power-loss durability remains a separate claim. */
+async function abruptProcessProof(){
+ assert.equal(process.platform,'linux','Crash proof requires Linux process groups');
+ const crashProfile=await fs.mkdtemp(path.join(os.tmpdir(),'swole-abrupt-proof-'));
+ let child=null,exited=null,attached=null,reopened=null;
+ async function kill(){
+  if(!child)return;
+  try{process.kill(-child.pid,'SIGKILL')}catch(e){if(e.code!=='ESRCH')throw e}
+  const result=await exited;
+  child=null;
+  assert.equal(result.signal,'SIGKILL','Expected forced termination, not normal exit');
+ }
+ try{
+  child=spawn(chromium.executablePath(),[
+   '--headless=new','--no-sandbox','--disable-dev-shm-usage',
+   '--disable-background-networking','--disable-extensions','--disable-sync',
+   '--no-first-run','--no-default-browser-check','--remote-debugging-port=0',
+   '--user-data-dir='+crashProfile,'about:blank'
+  ],{detached:true,stdio:'ignore'});
+  exited=new Promise((resolve,reject)=>{
+   child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal}));
+  });
+  // Handle early startup failure without leaving an unhandled rejection.
+  exited.catch(()=>{});
+  let port;
+  for(let n=0;n<200;n++){
+   if(child.exitCode!==null||child.signalCode!==null)throw Error('Crash fixture Chromium exited before attachment');
+   try{port=Number((await fs.readFile(path.join(crashProfile,'DevToolsActivePort'),'utf8')).split('\n')[0]);if(port>0)break}catch(e){if(e.code!=='ENOENT')throw e}
+   await delay(50);
+  }
+  assert(port>0,'Chromium debugging port unavailable');
+  attached=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:10000});
+  const c=attached.contexts()[0];
+  await c.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
+  const p=await c.newPage();
+  p.on('dialog',d=>d.accept());
+  await p.goto(origin+'/www/connected-proof.html');
+  await p.waitForFunction(()=>!!window.browserProof);
+  const token={ownerId:'crash-owner',generation:'crash-a'};
+  assert.equal(await boot(p,token),'ready');
+  const before=await p.evaluate(async()=>{
+   installRegressionFixturePlan();
+   startRoutineFresh(state.routines[0].id,state.programs[0].id);
+   const e=await host.prepare(identity(),'abrupt-host-op','peer-B');
+   await journal.markSending(identity(),'abrupt-host-op');
+   const receipt={ownerId:'crash-owner',operationId:'abrupt-host-op',sessionId:'abrupt-session',participantId:'abrupt-member',remoteWorkoutId:'abrupt-remote'};
+   await journal.recordReceipt(identity(),'abrupt-host-op',receipt);
+   updateSet(0,0,'reps','11');toggleSet(0,0);
+   try{await hostWithLostConfirmation().attach(identity(),'abrupt-host-op',{...receipt,role:'host',status:'active',revision:0,planRevision:0,slots:e.intent.slots});throw Error('Expected interruption')}
+   catch(e){if(!e.message.includes('Interrupted after core commit'))throw e}
+   return {id:state.activeWorkout.id,status:(await journal.inspect(identity())).operations[0].status};
+  });
+  assert.equal(before.status,'committing');
+  assert.equal((await read(p)).activeWorkout.connectedLocalProof.association.operationId,'abrupt-host-op');
+  // Chromium localStorage writes can be buffered. This is not an immediate
+  // crash or power-loss proof; do not silently turn it into a graceful close.
+  await delay(8000);
+  const disconnected=new Promise(resolve=>attached.once('disconnected',resolve));
+  await kill();
+  await Promise.race([disconnected,delay(10000).then(()=>{throw Error('No CDP disconnect after forced termination')})]);
+  assert.equal(attached.isConnected(),false);
+  console.log('CONNECTED_BROWSER_ABRUPT_PROCESS_TERMINATED_PASS');
+  reopened=await chromium.launchPersistentContext(crashProfile,{headless:true,executablePath:chromium.executablePath(),serviceWorkers:'block',args:['--no-sandbox']});
+  await reopened.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
+  const q=await reopened.newPage();q.on('dialog',d=>d.accept());
+  await q.goto(origin+'/www/connected-proof.html');
+  await q.waitForFunction(()=>!!window.browserProof);
+  assert.equal(await boot(q,{ownerId:'crash-owner',generation:'crash-b'}),'ready');
+  assert.deepEqual(await q.evaluate(()=>host.recover(identity(),'abrupt-host-op')),{status:'attached',workoutId:before.id});
+  const restored=await read(q);
+  assert.equal(restored.activeWorkout.id,before.id);
+  assert.equal(restored.activeWorkout.exercises[0].sets[0].reps,11);
+  await q.evaluate(()=>{finalizeWorkout(false);finalizeWorkout(false)});
+  assert.equal((await read(q)).sessions.filter(s=>s.id===before.id).length,1);
+  console.log('CONNECTED_BROWSER_ABRUPT_HOST_RECOVERY_PASS');
+ }finally{
+  if(child)await kill().catch(()=>{});
+  await reopened?.close().catch(()=>{});
+  await fs.rm(crashProfile,{recursive:true,force:true});
+ }
+}
+
 try{
  let p=await open();
  assert.equal(await boot(p,t1),'ready');
@@ -116,6 +204,8 @@ try{
  assert.deepEqual(await p.evaluate(h=>guest.launch(identity(),'guest-op',h),guestHandoff),{status:'review-required'});
  assert.equal((await read(p)).activeWorkout.id,guestId);
  console.log('CONNECTED_BROWSER_IMPORT_RECOVERY_PASS');
+ await context.close();context=null;
+ await abruptProcessProof();
  console.log('CONNECTED_BROWSER_STORAGE_PASS');
 }finally{
  await context?.close().catch(()=>{});
