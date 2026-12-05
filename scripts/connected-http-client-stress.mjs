@@ -7,6 +7,7 @@ import {createFriendsFlow} from '../src/connected/friends-flow.mjs';
 import {createLobbyFlow} from '../src/connected/lobby-flow.mjs';
 import {initializeLocalPlan,logLocalSet,setLocalDraft,reconcileLocalPlan,personalCompletedSets} from '../src/connected/plan-reconciliation.mjs';
 import {encodeCompletedSet} from '../src/connected/measurement.mjs';
+import {validateStructureHistory} from '../src/connected/structure-history.mjs';
 
 let input='';for await(const chunk of process.stdin)input+=chunk;
 const {baseUrl,accounts}=JSON.parse(input);
@@ -75,6 +76,29 @@ assert.throws(()=>reconcileLocalPlan(next,{...fresh,viewer:{...fresh.viewer,owne
 assert(!JSON.stringify(fresh).includes('guest-draft'));
 assert(!JSON.stringify(fresh).includes('guest-set'));
 console.log('CONNECTED_JS_REMOTE_RECONCILIATION_PASS');
+const reorder={version:1,sessionId:sid,operationId:randomUUID(),expectedRevision:fresh.revision,type:'reorder_slots',payload:{slotIds:['row-1','machine-1']}};
+await assert.rejects(b.transport.session.command(bt,reorder),{code:'42501'});
+const orderReceipt=await a.transport.session.command(at,reorder);
+assert.deepEqual(await a.transport.session.command(at,reorder),orderReceipt);
+const adjust={version:1,sessionId:sid,operationId:randomUUID(),expectedRevision:orderReceipt.acceptedRevision,type:'change_targets',payload:{slotId:'row-1',workingSets:2,min:6,max:10}};
+await assert.rejects(b.transport.session.command(bt,adjust),{code:'42501'});
+await a.transport.session.command(at,adjust);
+const structure=await b.transport.session.structureSnapshot(bt,sid);
+assert.equal(structure.version,2);
+assert.deepEqual(structure.snapshot.slots.map(x=>x.slotId),['row-1','machine-1']);
+assert.deepEqual(structure.snapshot.slots[0],{...plan[1],workingSets:2,min:6,max:10});
+assert.deepEqual(structure.planEvents.map(x=>x.type),['replace_slot','reorder_slots','change_targets']);
+assert.deepEqual(validateStructureHistory(structure.snapshot,structure.planEvents).initialSlots,plan);
+await assert.rejects(c.transport.session.structureSnapshot(ct,sid),{code:'42501'});
+const corrupt=structuredClone(structure.planEvents);corrupt[1].before=['row-1','row-1'];
+assert.throws(()=>validateStructureHistory(structure.snapshot,corrupt),/permutation/);
+const tampered=structuredClone(structure.planEvents);tampered[2].payload.min=7;
+assert.throws(()=>validateStructureHistory(structure.snapshot,tampered),/Target event mismatch/);
+assert.throws(()=>validateStructureHistory(structure.snapshot,structure.planEvents.slice(1)),/Invalid structure history/);
+assert.deepEqual(personalCompletedSets(next),[completed]);
+assert(!JSON.stringify(structure).includes('guest-draft'));
+console.log('CONNECTED_JS_STRUCTURE_HISTORY_PASS');
+
 
 // A request already sent may commit, but its response cannot update a newly
 // selected account, including A -> B -> A with a new generation.
@@ -99,5 +123,6 @@ await assert.rejects(staleCred.profile.mine(newAt),{code:'STALE_IDENTITY'});
 console.log('CONNECTED_JS_OWNER_GENERATION_FENCE_PASS');
 await a.transport.friends.block(newAt,bid);
 await assert.rejects(b.transport.session.snapshot(bt,sid),{code:'42501'});
+await assert.rejects(b.transport.session.structureSnapshot(bt,sid),{code:'42501'});
 await assert.rejects(a.transport.session.command(newAt,command),{code:'42501'});
 console.log('CONNECTED_JS_HTTP_CLIENT_PASS');
