@@ -52,6 +52,7 @@ try{
  console.log('CONNECTED_GUEST_PERSONAL_PROGRESSION_PASS');
  // Actual hold clock remains the same object during idempotent launch.
  const fresh=handoff(w);
+ w.selectWorkoutSet(2,0);
  w.toggleWorkoutHoldTimer(2,0);
  w.eval('window.holdRef=workoutHoldClock');
  assert(w.holdRef);
