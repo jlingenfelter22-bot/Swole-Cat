@@ -31,8 +31,9 @@ try{
  // sees its prior identity must nevertheless fail the stored selection check.
  const oldTab=await openConnectedJournal({indexedDB,name:'connected-journal-test',getIdentity:()=>a});
  selected={ownerId:'B',generation:'b1'};const b={...selected};
- await k.bind(b);assert.deepEqual((await k.inspect(b)).operations,[]);
- await assert.rejects(oldTab.inspect(a),/selection changed/);oldTab.close();
+ await k.bind(b,a);assert.deepEqual((await k.inspect(b)).operations,[]);
+ await assert.rejects(oldTab.inspect(a),/selection changed/);
+ await assert.rejects(oldTab.bind(a),/binding conflict/);oldTab.close();
  await assert.rejects(j.inspect(a),/Stale owner/);
  const join={kind:'join',operationId:'op-1',lobbyId:'lobby-B',revision:2};
  await k.prepare(b,join);await k.markSending(b,'op-1');
@@ -45,7 +46,7 @@ try{
  await k.confirmTerminal(b,'op-1',{ownerId:'B',operationId:'op-1',terminal:true});
  await k.prepare(b,{...join,operationId:'op-2'});
  selected={ownerId:'A',generation:'a2'};const a2={...selected};
- await j.bind(a2);assert.equal((await j.inspect(a2)).operations[0].status,'attached');
+ await j.bind(a2,b);assert.equal((await j.inspect(a2)).operations[0].status,'attached');
  await assert.rejects(j.inspect(a),/Stale owner/);
  await j.cancel(a2,'op-1');await j.confirmTerminal(a2,'op-1',{ownerId:'A',operationId:'op-1',terminal:true});
  assert.equal((await j.inspect(a2)).operations[0].status,'closed');
