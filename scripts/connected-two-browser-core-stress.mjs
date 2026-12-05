@@ -416,6 +416,85 @@ try{
  assert.deepEqual(await reopened.p.evaluate(op=>guest.recover(identity(),op),batchGuest.operationId),batchGuest.result);
  assert.deepEqual((await read(reopened.p)).activeWorkout.connectedLocalProof.association,batchAssociation);
  console.log('CONNECTED_TWO_BROWSER_MULTI_LINEAGE_BATCH_PASS');
+ // Host accepts both replacements to establish two active mapped slots.
+ const hostBatch=await h.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),p=bridge.reviewSharedBatch(t,s);
+  return bridge.reviewSharedBatch(t,s,{planRevision:p.planRevision,choices:p.items.map(x=>({retiredSlotId:x.retiredSlotId,replacementSlotId:x.replacement.slotId,decision:'accept'}))});
+ },batchSid);
+ assert.equal(hostBatch.accepted,2);
+ const beforeStructure=await h.p.evaluate(()=>{
+  const w=state.activeWorkout;
+  updateSet(2,0,'weight','145');updateSet(2,0,'reps','9');toggleSet(2,0);
+  updateSet(3,0,'reps','7');updateNotes(3,'Keep this draft');
+  setWorkoutFocus(2,0);save();
+  return {count:workingSetIndexes(w.exercises[2]).length,otherCount:workingSetIndexes(w.exercises[3]).length};
+ });
+ assert(beforeStructure.count>=1&&beforeStructure.count<20);
+ const proposedStructure=await h.p.evaluate(async ({sid,count})=>{
+  const t=identity(),s=await net.session.snapshot(t,sid);
+  const command=async(type,payload)=>{
+   const snap=await net.session.snapshot(t,sid);
+   await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:snap.revision,type,payload});
+  };
+  await command('reorder_slots',{slotIds:[s.slots[1].slotId,s.slots[0].slotId]});
+  await command('change_targets',{slotId:s.slots[0].slotId,workingSets:count+1,min:6,max:10});
+  return net.session.structureSnapshot(t,sid);
+ },{sid:batchSid,count:beforeStructure.count});
+ await assert.rejects(h.p.evaluate(s=>bridge.reviewSharedStructure(identity(),s,{planRevision:s.snapshot.planRevision,choice:'accept'}),proposedStructure),/Observe exact structure/);
+ const stagedStructure=await h.p.evaluate(s=>{
+  const w=state.activeWorkout;
+  if(!beginWorkoutSetEdit(2,0))throw Error('Missing set editor');
+  workoutSetEditSession.draft.reps=13;
+  return bridge.reviewSharedStructure(identity(),s);
+ },proposedStructure);
+ assert.equal(stagedStructure.status,'review-required');
+ const accept={planRevision:stagedStructure.planRevision,choice:'accept'};
+ const busy=await h.p.evaluate(({s,d})=>bridge.reviewSharedStructure(identity(),s,d),{s:proposedStructure,d:accept});
+ assert.equal(busy.status,'controls-busy');
+ assert.equal(await h.p.evaluate(()=>workoutSetEditSession.draft.reps),13);
+ await h.p.evaluate(()=>{cancelWorkoutSetEdit();setWorkoutFocus(2,0);startRestTimer(120);save()});
+ // Let any index-bound deferred input work settle before the safe commit.
+ await h.p.waitForFunction(()=>!firstExerciseWeightSeedTimers.size&&!workoutIncomingExerciseCue&&!workoutSetAdvanceCue);
+ const structureApplied=await h.p.evaluate(({s,d})=>{
+  const w=state.activeWorkout,array=w.exercises,first=array[2],second=array[3],set=first.sets[0],draft=second.sets[0],deadline=restDeadlineMs,config=first.config;
+  const storage=SwoleCatRuntime.getService('storage'),original=storage.setItem,before=localStorage.getItem('overload_v3');
+  storage.setItem=function(k,v){if(k==='overload_v3')throw Error('Synthetic quota failure');return original.call(this,k,v)};
+  let failure;
+  try{bridge.reviewSharedStructure(identity(),s,d)}catch(e){failure=e.message}finally{storage.setItem=original}
+  const rollback=localStorage.getItem('overload_v3')===before&&array[2]===first&&array[3]===second&&first.config===config&&w.focusExerciseIndex===2;
+  const result=bridge.reviewSharedStructure(identity(),s,d);
+  return {failure,rollback,result,preserved:state.activeWorkout===w&&w.exercises===array&&array[3]===first&&array[2]===second&&first.sets[0]===set&&set.reps===9&&second.sets[0]===draft&&draft.reps===7&&second.notes==='Keep this draft'&&w.focusExerciseIndex===3&&restDeadlineMs===deadline};
+ },{s:proposedStructure,d:accept});
+ assert.equal(structureApplied.failure,'Local save failed');assert.equal(structureApplied.rollback,true);
+ assert.equal(structureApplied.result.status,'applied');assert.equal(structureApplied.result.reordered,true);
+ assert.equal(structureApplied.result.addedSets,1);assert.equal(structureApplied.preserved,true);
+ const afterStructure=await read(h.p);
+ assert.equal(afterStructure.activeWorkout.exercises[3].config.minReps,6);
+ assert.equal(afterStructure.activeWorkout.exercises[3].sets.filter(x=>x.type==='working').length,beforeStructure.count+1);
+ assert.equal(afterStructure.activeWorkout.exercises[3].sets.at(-1).done,false);
+ const reduced=await h.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid);
+  await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'change_targets',payload:{slotId:s.slots[1].slotId,workingSets:1,min:5,max:8}});
+  const full=await net.session.structureSnapshot(t,sid),p=bridge.reviewSharedStructure(t,full);
+  const w=state.activeWorkout,e=w.exercises[3],sets=e.sets.slice();
+  const result=bridge.reviewSharedStructure(t,full,{planRevision:p.planRevision,choice:'accept'});
+  return {result,preserved:sets.length===e.sets.length&&sets.every((x,i)=>x===e.sets[i])};
+ },batchSid);
+ assert.equal(reduced.result.retainedExtraSets,beforeStructure.count);assert.equal(reduced.preserved,true);
+ // Guest declines the entire same structural proposal. Personal exercise
+ // data and saved routine stay intact; shared revision still advances.
+ const beforeDecline=await read(reopened.p);
+ const declinedStructure=await reopened.p.evaluate(async sid=>{
+  const t=identity(),full=await net.session.structureSnapshot(t,sid),p=bridge.reviewSharedStructure(t,full);
+  return bridge.reviewSharedStructure(t,full,{planRevision:p.planRevision,choice:'decline'});
+ },batchSid);
+ assert.equal(declinedStructure.status,'declined');
+ const afterDecline=await read(reopened.p);
+ assert.deepEqual(afterDecline.activeWorkout.exercises,beforeDecline.activeWorkout.exercises);
+ assert.deepEqual(afterDecline.routines,beforeDecline.routines);
+ assert.equal(afterDecline.activeWorkout.connectedLocalProof.association.planRevision,declinedStructure.planRevision);
+ console.log('CONNECTED_TWO_BROWSER_LOCAL_STRUCTURE_PASS');
+
 
 }finally{
  for(const ctx of contexts)await ctx.close().catch(()=>{});
