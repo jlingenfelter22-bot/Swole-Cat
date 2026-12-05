@@ -16,7 +16,7 @@ jobs:
   postgres-proof:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     services:
       postgres:
         image: postgres:16
@@ -82,7 +82,7 @@ jobs:
       - name: Build actual core bundle for isolated local integration
         run: npm run build:web && node --check www/app.js
       - name: Install pinned DOM fixture dependency
-        run: npm install --no-save --package-lock=false jsdom@24.1.3 fake-indexeddb@6.2.4
+        run: npm install --no-save --package-lock=false jsdom@24.1.3 fake-indexeddb@6.2.4 playwright@1.56.1
       - name: Test actual core local association, reload and completion
         run: node scripts/connected-core-local-proof-stress.mjs
       - name: Test guest launch against actual core progression and persistence
@@ -115,3 +115,7 @@ jobs:
         run: node scripts/cloud-sync-stress.mjs
       - name: Test recoverable journal to actual host core commit
         run: node scripts/connected-host-recovery-stress.mjs
+      - name: Install pinned Chromium browser fixture
+        run: npx playwright install --with-deps chromium
+      - name: Test real Chromium storage, writer lease and recovery
+        run: node scripts/connected-browser-storage-stress.mjs
