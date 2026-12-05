@@ -89,3 +89,5 @@ jobs:
         run: node scripts/connected-guest-core-stress.mjs
       - name: Test transactional Connected journal and recovery
         run: node scripts/connected-durable-journal-stress.mjs
+      - name: Test recoverable journal to actual guest core commit
+        run: node scripts/connected-guest-recovery-stress.mjs
