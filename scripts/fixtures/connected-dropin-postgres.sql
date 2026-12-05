@@ -62,7 +62,7 @@ begin
  end if;
  select * into strict s from connected_fixture_private.sessions where session_id=l.lobby_id::text for update;
  select * into strict m from connected_fixture_private.members where session_id=s.session_id and owner_id=a;
- if s.status<>'active' or m.status<>'active' or l.join_state in ('cancelled','declined') then raise exception 'access denied' using errcode='42501'; end if;
+ if s.status<>'active' or m.status<>'active' or l.join_state in ('cancelled','declined') or (l.join_state='pending' and l.expires_at<=clock_timestamp()) then raise exception 'access denied' using errcode='42501'; end if;
  return jsonb_build_object('ownerId',a,'operationId',p_operation,'sessionId',s.session_id,'participantId',m.participant_id,'remoteWorkoutId',m.workout_id,'role',m.role,'status',m.status,'revision',s.revision,'planRevision',s.plan_revision,'slots',s.slots);
 end $$;
 create function connected_identity_api.dropin_invites()
@@ -74,7 +74,7 @@ begin
  select coalesce(jsonb_agg(connected_identity_private.lobby_json(l,a)||jsonb_build_object('joinState',l.join_state) order by l.expires_at),'[]'::jsonb) into result
  from connected_identity_private.workout_lobbies l join connected_fixture_private.sessions s on s.session_id=l.lobby_id::text
  where a in(l.host_id,l.guest_id) and l.mode='dropin' and connected_identity_private.lobby_access(l) and s.status='active'
- and (l.join_state='joined' or (l.join_state='pending' and l.expires_at>clock_timestamp() and exists(select 1 from connected_fixture_private.members h where h.session_id=s.session_id and h.owner_id=l.host_id and h.status='active')));
+ and ((l.join_state='joined' and exists(select 1 from connected_fixture_private.members m where m.session_id=s.session_id and m.owner_id=a and m.status in ('active','finished'))) or (l.join_state='pending' and l.expires_at>clock_timestamp() and exists(select 1 from connected_fixture_private.members h where h.session_id=s.session_id and h.owner_id=l.host_id and h.status='active')));
  return result;
 end $$;
 create function connected_identity_api.join_dropin(p_lobby uuid,p_revision bigint,p_operation uuid)
