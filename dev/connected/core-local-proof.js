@@ -1,7 +1,7 @@
 // Developer-only bridge. Not in index.html or scripts/build-web.mjs.
 // Tests actual core save/finalize in one JS context with synthetic identity.
 // localStorage single-key save is NOT cross-tab CAS or production durability.
-function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSharedSlot=null){
+function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSharedSlot=null,deriveLineages=null){
  if(connectedLocalProofHooks)throw Error('Proof already installed');
  const copy=cloneData,validId=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
  const current=()=>{const t=getIdentity();if(!validId(t?.ownerId)||!validId(t?.generation))throw Error('No test identity');return copy(t)};
@@ -208,7 +208,7 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   if(!['observe','accept','decline'].includes(decision))throw Error('Explicit replacement decision required');
   const w=checked(t),m=w.connectedLocalProof,a=m.association,s=copy(raw),v=s?.viewer;
   const rev=n=>Number.isSafeInteger(n)&&n>=0;
-  if(!a||a.detached||a.needsReconcile||fingerprint(w)!==m.shape||storageWriteBlocked)throw Error('Local structure requires review');
+  if(!a||a.detached||a.needsReconcile||a.pendingBatch||fingerprint(w)!==m.shape||storageWriteBlocked)throw Error('Local structure requires review');
   if(s?.version!==1||s.status!=='active'||s.sessionId!==a.sessionId||v?.ownerId!==t.ownerId||v.participantId!==a.participantId||v.workoutId!==a.remoteWorkoutId||v.status!=='active'||(a.role==='host'?v.role!=='host':!['participant','editor'].includes(v.role)))throw Error('Foreign or inactive snapshot');
   if(!rev(s.revision)||!rev(s.planRevision)||s.planRevision>s.revision||!rev(v.authorityRevision)||v.authorityRevision>s.revision||s.revision<(a.lastObservedRevision||0)||s.planRevision<a.planRevision)throw Error('Stale snapshot');
   if(!Array.isArray(s.slots)||s.slots.length<1||s.slots.length>80||!Array.isArray(s.retired)||s.slots.length+s.retired.length>1000)throw Error('Invalid shared plan');
@@ -314,5 +314,67 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   // or timer may disturb focus; this gate is the storage/core contract only.
   return {status:auto?'auto-applied':'applied',planRevision:s.planRevision,occurrenceId};
  }
- return Object.freeze({prepare,attach,launchGuest,guestEvidence,captureGuestCommit,hostIntent,hostEvidence,captureHostCommit,detachHost,reviewSharedReplacement,inspect(t){return copy(checked(t).connectedLocalProof)}});
+ // Atomic multi-lineage review. A batch is scoped to an exact observed
+ // plan revision. All new local exercises are staged before the one save.
+ // No automatic deletion in this path; each choice is accept or decline.
+ function reviewSharedBatch(t,raw,decision=null){
+  if(typeof deriveLineages!=='function')throw Error('Replacement lineage adapter required');
+  const w=checked(t),m=w.connectedLocalProof,a=m.association,s=copy(raw),v=s?.viewer;
+  const rev=n=>Number.isSafeInteger(n)&&n>=0;
+  if(!a||a.detached||a.needsReconcile||a.pendingReplacement||fingerprint(w)!==m.shape||storageWriteBlocked)throw Error('Local structure or single replacement requires review');
+  if(s?.version!==1||s.status!=='active'||s.sessionId!==a.sessionId||v?.ownerId!==t.ownerId||v.participantId!==a.participantId||v.workoutId!==a.remoteWorkoutId||v.status!=='active'||(a.role==='host'?v.role!=='host':!['participant','editor'].includes(v.role)))throw Error('Foreign or inactive snapshot');
+  if(!rev(s.revision)||!rev(v.authorityRevision)||v.authorityRevision>s.revision||s.revision<(a.lastObservedRevision||0))throw Error('Stale snapshot');
+  const lines=copy(deriveLineages(a,s));
+  if(!lines.length){if(a.pendingBatch)throw Error('Contradictory pending batch');return {status:'current',planRevision:a.planRevision}}
+  if(lines.length<2)throw Error('Use single replacement review');
+  const proposal={planRevision:s.planRevision,slots:copy(s.slots),retired:copy(s.retired),items:lines.map(l=>({retiredSlotId:l.retiredSlotId,replacement:copy(l.replacement)}))};
+  const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+  if(a.pendingBatch&&canonical(a.pendingBatch)!==canonical(proposal)){
+   if(decision!==null||a.pendingBatch.planRevision>=proposal.planRevision)throw Error('Batch review changed');
+   deriveLineages(a.pendingBatch,s);
+  }
+  if(decision!==null&&(!a.pendingBatch||!exact(decision,['planRevision','choices'])||decision.planRevision!==proposal.planRevision||!Array.isArray(decision.choices)||decision.choices.length!==lines.length))throw Error('Observe exact batch before deciding');
+  if(!Array.isArray(a.mapping)||a.mapping.length!==a.slots.length||new Set(a.mapping.map(x=>x.slotId)).size!==a.mapping.length||new Set(a.mapping.filter(x=>x.declined!==true).map(x=>x.occurrenceId)).size!==a.mapping.filter(x=>x.declined!==true).length)throw Error('Invalid local slot mapping');
+  for(const slot of a.slots){
+   const mapped=a.mapping.find(x=>x.slotId===slot.slotId);
+   if(mapped?.declined===true&&mapped.occurrenceId===null)continue;
+   if(!validId(mapped?.occurrenceId)||mapped.declined!==undefined||w.exercises.filter(e=>e.connectedOccurrence?.id===mapped.occurrenceId&&e.exerciseId===slot.exerciseId).length!==1)throw Error('Local slot mapping changed');
+  }
+  if(pendingStateSave){if(!save())throw Error('Pending local save failed');return reviewSharedBatch(t,s,decision)}
+  const disk=JSON.parse(swoleCatStorage.getItem(LSKEY)||'null');
+  if(disk?.activeWorkout?.id!==w.id||canonical(disk.activeWorkout.connectedLocalProof)!==canonical(m))throw Error('Persisted workout changed');
+  const meta=copy(state.meta);
+  if(decision===null){
+   if(canonical(a.pendingBatch)===canonical(proposal)&&a.lastObservedRevision===s.revision)return {status:'review-required',...copy(proposal)};
+   w.connectedLocalProof={...m,association:{...a,pendingBatch:proposal,lastObservedRevision:s.revision}};
+   if(!save()){w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
+   return {status:'review-required',...copy(proposal)};
+  }
+  const choices=copy(decision.choices);
+  if(choices.some(c=>!exact(c,['retiredSlotId','replacementSlotId','decision'])||!['accept','decline'].includes(c.decision)||!lines.some(l=>l.retiredSlotId===c.retiredSlotId&&l.replacement.slotId===c.replacementSlotId))||new Set(choices.map(c=>c.retiredSlotId)).size!==lines.length)throw Error('Invalid batch choices');
+  const accepted=choices.filter(c=>c.decision==='accept').length;
+  if(w.exercises.length+accepted>80||(accepted&&m.structureRevision>=Number.MAX_SAFE_INTEGER-1))throw Error('Local workout capacity exceeded');
+  const additions=[],mapping=copy(a.mapping),personal=copy(a.personalContinuations||[]),baselines=copy(a.untouchedBaselines||{});
+  for(const line of lines){
+   const i=mapping.findIndex(x=>x.slotId===line.retiredSlotId),old=mapping[i],replacement=line.replacement,choice=choices.find(c=>c.retiredSlotId===line.retiredSlotId);
+   if(!old.declined){personal.push(copy(old));delete baselines[old.occurrenceId]}
+   if(choice.decision==='decline'){mapping[i]={slotId:replacement.slotId,occurrenceId:null,declined:true};continue}
+   const ex=exById(replacement.exerciseId);
+   if(!ex||exerciseMeasurementType(replacement.exerciseId)!==replacement.measurement||exerciseLoadType(replacement.exerciseId)!==replacement.loadType)throw Error('Catalog semantics mismatch');
+   const config={...exerciseDefaultRoutineConfig(replacement.exerciseId),sets:replacement.workingSets,measurementType:replacement.measurement,loadType:replacement.loadType,routineMode:'guided',trainingGoal:'general',programGuided:false,adaptiveProgression:false,setStructure:null};
+   if(replacement.measurement==='reps'){config.minReps=replacement.min;config.maxReps=replacement.max}
+   else if(replacement.measurement==='duration'){config.minDurationSeconds=replacement.min/1000;config.maxDurationSeconds=replacement.max/1000}
+   else {config.minDistanceMeters=replacement.min/1000;config.maxDistanceMeters=replacement.max/1000}
+   const prev=previousExercise(replacement.exerciseId,null,config),rec=buildRecommendation(config,prev,replacement.exerciseId);
+   const occurrenceId=crypto.randomUUID(),exercise={exerciseId:replacement.exerciseId,routineIndex:null,config,targetOverride:null,supersetId:null,skipped:false,expanded:false,sets:activeSetsFromRoutineExercise(config,rec,ex),notes:'',connectedOccurrence:{id:occurrenceId,exerciseId:replacement.exerciseId}};
+   additions.push(exercise);baselines[occurrenceId]=untouchedBaseline(exercise);mapping[i]={slotId:replacement.slotId,occurrenceId};
+  }
+  const length=w.exercises.length;
+  w.exercises.push(...additions);
+  const next={...a,planRevision:s.planRevision,slots:copy(s.slots),retired:copy(s.retired),mapping,personalContinuations:personal,untouchedBaselines:baselines,pendingBatch:null,lastObservedRevision:s.revision,needsReconcile:false};
+  w.connectedLocalProof={...m,shape:fingerprint(w),structureRevision:m.structureRevision+(accepted?1:0),association:next};
+  if(!save()){w.exercises.splice(length);w.connectedLocalProof=m;state.meta=meta;throw Error('Local save failed')}
+  return {status:'applied',planRevision:s.planRevision,accepted,declined:lines.length-accepted};
+ }
+ return Object.freeze({prepare,attach,launchGuest,guestEvidence,captureGuestCommit,hostIntent,hostEvidence,captureHostCommit,detachHost,reviewSharedReplacement,reviewSharedBatch,inspect(t){return copy(checked(t).connectedLocalProof)}});
 }
