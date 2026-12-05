@@ -422,7 +422,17 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
    if(!validId(mapped?.occurrenceId)||mapped.declined!==undefined||matches.length!==1)throw Error('Local slot mapping changed');
    bySlot.set(slot.slotId,matches[0]);
   }
-  if(pendingStateSave){if(!save())throw Error('Pending local save failed');return reviewSharedStructure(t,h,decision)}
+  if(pendingStateSave){
+   const syncRelevant=pendingStateSaveSyncRelevant;
+   // The ordinary save clears its pending flag before writing. If the
+   // preflight fails, keep the unsaved private inputs scheduled for retry
+   // without applying any shared structure.
+   if(!save({syncRelevant})){
+    scheduleStateSave(1000,syncRelevant);
+    throw Error('Pending local save failed');
+   }
+   return reviewSharedStructure(t,h,decision);
+  }
   const disk=JSON.parse(swoleCatStorage.getItem(LSKEY)||'null');
   if(disk?.activeWorkout?.id!==w.id||canonical(disk.activeWorkout.connectedLocalProof)!==canonical(m))throw Error('Persisted workout changed');
   const meta=copy(state.meta);
