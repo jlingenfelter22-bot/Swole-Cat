@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import {indexedDB} from 'fake-indexeddb';
+import {openConnectedJournal} from '../src/connected/durable-journal.mjs';
+import {encodePlanSlot} from '../src/connected/measurement.mjs';
+let selected={ownerId:'A',generation:'a1'};
+const a={...selected},getIdentity=()=>({...selected});
+const slot=encodePlanSlot({slotId:'bench',exerciseId:'bench',loadType:'external',measurement:'reps',workingSets:3,min:8,max:12,valueUnit:'reps'});
+const intent={kind:'promote',operationId:'op-1',workoutId:'personal-A',structureRevision:3,peerId:'peer-B',slots:[slot]};
+const receipt={ownerId:'A',operationId:'op-1',sessionId:'session-1',participantId:'member-A',remoteWorkoutId:'remote-A'};
+const local={ownerId:'A',operationId:'op-1',sessionId:'session-1',remoteWorkoutId:'remote-A',localWorkoutId:'personal-A'};
+const open=()=>openConnectedJournal({indexedDB,name:'connected-journal-test',getIdentity});
+let j=await open(),k=await open();
+try{
+ await j.bind(a);
+ const concurrent=await Promise.all([j.prepare(a,intent),k.prepare(a,intent)]);
+ assert.deepEqual(concurrent[0],concurrent[1]);assert.equal((await j.inspect(a)).operations.length,1);
+ await assert.rejects(j.prepare(a,{...intent,peerId:'another'}),/reused/);
+ await assert.rejects(j.prepare(a,{...intent,operationId:'op-2'}),/Reconcile/);
+ assert.deepEqual(await j.markSending(a,'op-1'),intent);
+ j.close();j=await open();
+ assert.equal((await j.inspect(a)).operations[0].status,'sending');
+ assert.deepEqual(await j.markSending(a,'op-1'),intent);
+ await assert.rejects(j.recordReceipt(a,'op-1',{...receipt,ownerId:'B'}),/Invalid receipt/);
+ await j.recordReceipt(a,'op-1',receipt);
+ await assert.rejects(j.recordReceipt(a,'op-1',{...receipt,sessionId:'wrong'}),/Conflicting/);
+ await assert.rejects(j.confirmLocal(a,'op-1',{...local,localWorkoutId:'wrong'}),/mismatch/);
+ await j.confirmLocal(a,'op-1',local);await k.confirmLocal(a,'op-1',local);
+ assert.equal((await j.inspect(a)).operations[0].status,'attached');
+ console.log('CONNECTED_JOURNAL_REOPEN_RECEIPT_PASS');
+ // Account selection across distinct connections. An old tab that still
+ // sees its prior identity must nevertheless fail the stored selection check.
+ const oldTab=await openConnectedJournal({indexedDB,name:'connected-journal-test',getIdentity:()=>a});
+ selected={ownerId:'B',generation:'b1'};const b={...selected};
+ await k.bind(b);assert.deepEqual((await k.inspect(b)).operations,[]);
+ await assert.rejects(oldTab.inspect(a),/selection changed/);oldTab.close();
+ await assert.rejects(j.inspect(a),/Stale owner/);
+ const join={kind:'join',operationId:'op-1',lobbyId:'lobby-B',revision:2};
+ await k.prepare(b,join);await k.markSending(b,'op-1');
+ await k.cancel(b,'op-1');
+ await k.recordReceipt(b,'op-1',{ownerId:'B',operationId:'op-1',sessionId:'lobby-B',participantId:'member-B',remoteWorkoutId:'remote-B'});
+ assert.equal((await k.inspect(b)).operations[0].status,'cleanup');
+ await assert.rejects(k.markSending(b,'op-1'),/not sendable/);
+ await assert.rejects(k.prepare(b,{...join,operationId:'op-2'}),/Reconcile/);
+ await assert.rejects(k.confirmTerminal(b,'op-1',{ownerId:'B',operationId:'op-1',terminal:false}),/Terminal/);
+ await k.confirmTerminal(b,'op-1',{ownerId:'B',operationId:'op-1',terminal:true});
+ await k.prepare(b,{...join,operationId:'op-2'});
+ selected={ownerId:'A',generation:'a2'};const a2={...selected};
+ await j.bind(a2);assert.equal((await j.inspect(a2)).operations[0].status,'attached');
+ await assert.rejects(j.inspect(a),/Stale owner/);
+ await j.cancel(a2,'op-1');await j.confirmTerminal(a2,'op-1',{ownerId:'A',operationId:'op-1',terminal:true});
+ assert.equal((await j.inspect(a2)).operations[0].status,'closed');
+ console.log('CONNECTED_JOURNAL_OWNER_CLEANUP_PASS');
+ console.log('CONNECTED_JOURNAL_PASS');
+}finally{j.close();k.close()}
