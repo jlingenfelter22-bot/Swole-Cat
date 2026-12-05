@@ -63,6 +63,9 @@ try{
  const rt=v.proofContext;
  assert.equal(v.proofBridge.inspect(rt).association.sessionId,'session-1');
  assert.deepEqual(JSON.parse(v.localStorage.getItem('overload_v3')).activeWorkout.exercises.map(e=>e.connectedOccurrence.id),JSON.parse(raw).activeWorkout.exercises.map(e=>e.connectedOccurrence.id));
+ const normalizedRoutines=JSON.parse(v.eval('JSON.stringify(state.routines)'));
+ assert.deepEqual(normalizedRoutines.map(r=>({...r,archivedAt:r.archivedAt??null})),initial.routines.map(r=>({...r,archivedAt:r.archivedAt??null})));
+ const beforeNext=v.eval('state.programs[0].nextIndex');
  const vs=v.SwoleCatRuntime.getService('storage'),vw=vs.setItem;
  vs.setItem=function(k,val){if(k==='overload_v3')throw Error('Synthetic finish failure');return vw.call(this,k,val)};
  try{v.finalizeWorkout(false)}finally{vs.setItem=vw}
@@ -74,7 +77,8 @@ try{
  assert.equal(final.sessions.filter(s=>s.id===workoutId).length,1);
  assert.equal(final.sessions.find(s=>s.id===workoutId).connectedLocalProof.finished,true);
  assert.equal(final.sessions.find(s=>s.id===workoutId).connectedLocalProof.association.sessionId,'session-1');
- assert.deepEqual(final.routines,initial.routines);
+ assert.deepEqual(final.routines,normalizedRoutines);
+ assert.equal(final.programs[0].nextIndex,(beforeNext+1)%final.programs[0].routineIds.length);
  console.log('CONNECTED_CORE_RELOAD_FINISH_PASS');
  console.log('CONNECTED_CORE_LOCAL_PROOF_PASS');
 }finally{reopened?.window.close();dom.window.close()}
