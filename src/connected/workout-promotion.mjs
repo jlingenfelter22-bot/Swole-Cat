@@ -74,6 +74,7 @@ export function createPromotionAdapter({store,getIdentity,resolveExercise}){
     const prior=row.intents.find(x=>x.operationId===operationId);
     if(prior){if(prior.status!=='pending')fail('Operation no longer pending');unchanged(row,prior);return payload(prior)}
     const plan=currentPlan(row,operationId,resolveExercise);
+    if(row.intents.some(x=>x.remoteCleanupRequired===true)||row.associations.some(x=>x.remoteCleanupRequired===true))fail('Reconcile prior remote cleanup before creating another session');
     if(row.core.sessions.some(s=>s.id===plan.workoutId)||association(row,plan.workoutId)||row.intents.some(x=>x.plan.workoutId===plan.workoutId&&x.status==='pending'))fail('Workout already associated or pending');
     const p={operationId,plan,status:'pending'};row.intents.push(p);return payload(p);
    });
@@ -84,8 +85,8 @@ export function createPromotionAdapter({store,getIdentity,resolveExercise}){
    if(!sameContext(t,getIdentity()))fail('Stale context');
    return payload(p);
   },
-  attach(t,proof){
-   checkProof(proof);
+  attach(t,rawProof){
+   const proof=copy(checkProof(rawProof));
    return change(t,row=>{
     if(proof.ownerId!==t.ownerId)fail('Foreign promotion proof');
     const p=intent(row,proof.operationId);
@@ -118,6 +119,17 @@ export function createPromotionAdapter({store,getIdentity,resolveExercise}){
    return change(t,row=>{
     const a=association(row,id(workoutId));if(!a)fail('Unknown association');
     a.detached=true;a.shareEnabled=false;a.remoteCleanupRequired=true;return true;
+   });
+  },
+  // Trusted transport must confirm terminal server operation or cancellation
+  // tombstone that prevents delayed creation. A mere absent snapshot is not proof.
+  confirmCancelled(t,evidence){
+   const e=copy(evidence);
+   if(!exact(e,['ownerId','operationId','terminal'])||e.ownerId!==t.ownerId||e.terminal!==true)fail('Terminal cancellation evidence required');
+   return change(t,row=>{
+    const p=intent(row,e.operationId);
+    if(p.status!=='cancelled')fail('Not a cancelled promotion');
+    p.remoteCleanupRequired=false;return true;
    });
   },
   async inspect(t){return copy(await read(t))}
