@@ -76,6 +76,24 @@ try{
  assert.equal(final.sessions.find(s=>s.id===result.workoutId).connectedLocalProof.association.remoteWorkoutId,'remote-B');
  assert.deepEqual(final.programs,programBefore);
  assert.throws(()=>v.bridge.launchGuest(v.context,handoff(v)),/already completed/);
+ // Exercise actual export/import and record projection on a completed
+ // associated workout. Keep original personal data and local association.
+ const clean=v.eval('JSON.stringify(createBackupEnvelope(undefined,false))');
+ assert(!clean.includes('connectedLocalProof')&&!clean.includes('connectedOccurrence'));
+ const exported=JSON.parse(clean).state;
+ assert.equal(exported.sessions.filter(s=>s.id===result.workoutId).length,1);
+ assert.deepEqual(exported.sessions.find(s=>s.id===result.workoutId).exercises,final.sessions.find(s=>s.id===result.workoutId).exercises.map(e=>{const {connectedOccurrence,...rest}=e;return rest}));
+ const projected=JSON.parse(v.eval('JSON.stringify([...syncProjectState().values()])'));
+ assert(!JSON.stringify(projected).includes('connectedLocalProof'));
+ assert(projected.some(r=>r.type==='session'&&r.id===result.workoutId));
+ v.contaminated=JSON.stringify({format:v.eval('BACKUP_FORMAT'),formatVersion:1,state:final});
+ const imported=JSON.parse(v.eval('JSON.stringify(parseBackupText(window.contaminated))'));
+ assert(!JSON.stringify(imported).includes('connectedLocalProof'));
+ assert.equal(imported.sessions.filter(s=>s.id===result.workoutId).length,1);
+ v.remoteFixture={type:'session',id:result.workoutId,payload:final.sessions.find(s=>s.id===result.workoutId)};
+ assert.throws(()=>v.eval('syncApplyRemoteToState(window.remoteFixture)'),/Unexpected Connected metadata/);
+ assert.equal(read(v).sessions.find(s=>s.id===result.workoutId).connectedLocalProof.association.remoteWorkoutId,'remote-B');
+ console.log('CONNECTED_PRIVATE_PROJECTION_PASS');
  console.log('CONNECTED_GUEST_RECOVERY_PASS');
  // Actual in-place substitution must allocate new occurrence identity.
  const old=u.eval('state.activeWorkout.exercises[1].connectedOccurrence.id');
