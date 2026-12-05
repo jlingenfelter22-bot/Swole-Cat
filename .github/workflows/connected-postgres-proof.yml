@@ -71,3 +71,5 @@ jobs:
         run: node scripts/connected-friends-flow-stress.mjs
       - name: Test friendship-backed workout lobby and session lifecycle
         run: python scripts/connected-lobby-postgres-proof.py
+      - name: Test Connected functional lobby and launch handoff
+        run: node scripts/connected-lobby-flow-stress.mjs
