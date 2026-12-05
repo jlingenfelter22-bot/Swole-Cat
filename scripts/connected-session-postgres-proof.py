@@ -193,6 +193,48 @@ def main():
         assert snapshot(partner_reader,"push")["status"]=="closed"
         print("CONNECTED_DB_ROLE_LIFECYCLE_PASS",flush=True)
 
+        # Separate structure fixture. Stable slot identity through reorder
+        # and target changes, with complete actor-free structural history.
+        seed("structure",A,B)
+        def structure(c):
+            return execute(c,f"select {API}.structure_snapshot(%s)",("structure",))[0][0]
+        order={"slotIds":["row-1","bench-1"]}
+        targets={"slotId":"row-1","workingSets":2,"min":6,"max":10}
+        reject(b,lambda:cmd(b,"structure","denied",0,"reorder_slots",order),"42501")
+        reject(c,lambda:structure(c),"42501")
+        reject(b,lambda:execute(b,f"select * from {P}.plan_events"),"42501")
+        for bad in [{"slotIds":["row-1","row-1"]},{"slotIds":["row-1"]},{"slotIds":["row-1","unknown"]},{"slotIds":["row-1",123]},{"slotIds":["bench-1","row-1"]}]:
+            reject(a,lambda bad=bad:cmd(a,"structure","invalid-order",0,"reorder_slots",bad),"22023")
+        reorder=committed(a,"structure","order",0,"reorder_slots",order)
+        assert committed(a,"structure","order",0,"reorder_slots",order)==reorder
+        assert structure(reader)["snapshot"]["slots"]==[slot("row-1","row"),slot("bench-1","bench")]
+        reject(a,lambda:cmd(a,"structure","stale",0,"change_targets",targets),"40001")
+        for bad in [{**targets,"workingSets":0},{**targets,"min":11},{**targets,"max":"10"},{**targets,"slotId":"unknown"},{**targets,"weight":123}]:
+            reject(a,lambda bad=bad:cmd(a,"structure","invalid-target",1,"change_targets",bad),"22023")
+        committed(a,"structure","grant",1,"grant_editor",{"participantId":"partner"})
+        target_receipt=committed(b,"structure","targets",2,"change_targets",targets)
+        assert committed(b,"structure","targets",2,"change_targets",targets)==target_receipt
+        committed(a,"structure","revoke",3,"revoke_editor",{"participantId":"partner"})
+        reject(b,lambda:cmd(b,"structure","targets",2,"change_targets",targets),"42501")
+        # Replacing a target-adjusted slot records its actual last prescription.
+        committed(a,"structure","replace",4,"replace_slot",replace("row-1","row-2","machine"))
+        result=structure(partner_reader)
+        assert result["version"]==2
+        assert result["snapshot"]["revision"]==5 and result["snapshot"]["planRevision"]==3
+        history=result["planEvents"]
+        assert [e["type"] for e in history]==["reorder_slots","change_targets","replace_slot"]
+        assert [e["revision"] for e in history]==[1,3,5]
+        assert [e["planRevision"] for e in history]==[1,2,3]
+        assert history[0]["before"]==["bench-1","row-1"]
+        assert history[1]["before"]==slot("row-1","row")
+        assert history[2]["before"]=={**slot("row-1","row"),"workingSets":2,"min":6,"max":10}
+        assert all(set(e)=={"type","revision","planRevision","payload","before"} for e in history)
+        assert result["snapshot"]["retired"][0]["slot"]==history[2]["before"]
+        cmd(a,"structure","rollback",5,"reorder_slots",{"slotIds":["bench-1","row-2"]})
+        a.rollback()
+        assert structure(reader)==result | {"snapshot":snapshot(reader,"structure")}
+        print("CONNECTED_DB_STRUCTURE_HISTORY_PASS",flush=True)
+
         # Removal invalidates snapshots and access to old accepted receipts.
         committed(a,"removal","r-grant",0,"grant_editor",{"participantId":"partner"})
         rpayload=replace("bench-1","new","machine")
