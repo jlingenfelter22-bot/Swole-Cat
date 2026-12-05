@@ -1,0 +1,153 @@
+// Actual bundled core, native browser storage, and real loopback HTTP/DB.
+// Launched by the disposable Python server after browser installation.
+// Fixture resources are fulfilled from the checkout; RPCs reach PostgreSQL
+// through the real HTTP server. Never permits an external network request.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+let stdin='';for await(const chunk of process.stdin)stdin+=chunk;
+const {baseUrl,accounts}=JSON.parse(stdin),origin=new URL(baseUrl).origin;
+assert.equal(new URL(baseUrl).hostname,'127.0.0.1');
+const root=process.cwd(),tmp=await fs.mkdtemp(path.join(os.tmpdir(),'swole-two-browser-'));
+const shell=(await fs.readFile('www/index.html','utf8')).replace('<script src="./app.js"></script>','<script type="module" src="/dev/connected/browser-storage-proof.mjs"></script>');
+assert(shell.includes('browser-storage-proof.mjs')&&!shell.includes('<script src="./app.js"></script>'));
+const contexts=new Set();
+async function open(account,index,generation){
+ const ctx=await chromium.launchPersistentContext(path.join(tmp,'profile-'+index),{headless:true,serviceWorkers:'block',args:['--no-sandbox']});contexts.add(ctx);
+ await ctx.route('**/*',async route=>{
+  const url=new URL(route.request().url());
+  if(url.origin!==origin)return route.abort();
+  if(url.pathname.startsWith('/rpc/'))return route.continue();
+  if(url.pathname==='/www/connected-proof.html')return route.fulfill({contentType:'text/html',body:shell});
+  if(!/^\/(www\/|src\/connected\/|src\/measurement\/|dev\/connected\/|scripts\/test-runtime-fixture\.js$)/.test(url.pathname))return route.abort();
+  const file=path.resolve(root,'.'+url.pathname);
+  if(!file.startsWith(root+path.sep))return route.abort();
+  const ext=path.extname(file),mime={'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
+  try{await route.fulfill({contentType:mime[ext]||'application/octet-stream',body:await fs.readFile(file)})}catch{await route.abort()}
+ });
+ const p=await ctx.newPage();p.on('dialog',d=>d.accept());
+ await p.goto(origin+'/www/connected-proof.html');
+ await p.waitForFunction(()=>!!window.browserProof);
+ assert.equal(await p.evaluate(t=>browserProof.boot(t),{ownerId:account.ownerId,generation}),'ready');
+ await p.evaluate(async ({token,baseUrl})=>{
+  const {createIsolatedHttpTransport}=await import('/src/connected/isolated-http-transport.mjs');
+  window.net=createIsolatedHttpTransport({baseUrl,getIdentity:proofIdentity,getCredential:async t=>({...t,token})});
+ },{token:account.token,baseUrl});
+ return {ctx,p};
+}
+const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')));
+let a,b;
+try{
+ a=await open(accounts[0],0,'host-first');b=await open(accounts[1],1,'guest-first');
+ const profiles=[];
+ for(const [i,x] of [a,b].entries()){
+  profiles.push(await x.p.evaluate(async i=>{
+   const t=identity();
+   await net.profile.create(t,{handle:'browser_fixture_'+i,displayName:'Browser Fixture '+i,optIn:true,discoverable:true});
+   return (await net.profile.mine(t)).profile;
+  },i));
+ }
+ const request=await a.p.evaluate(peer=>net.friends.request(identity(),peer),profiles[1].publicId);
+ await b.p.evaluate(r=>net.friends.respond(identity(),{requestId:r.requestId,revision:r.revision,action:'accept'}),request);
+ const promoted=await a.p.evaluate(async peer=>{
+  const fixture=installRegressionFixturePlan(),r=fixture.routines[0],bench=allExercises().find(e=>e.name==='Barbell Bench Press').id;
+  // Narrow the test to one real catalog exercise supported by fixture SQL.
+  if(bench!=='lib_0')throw Error('Fixture catalog changed');
+  r.exercises=r.exercises.filter(e=>e.exerciseId===bench);
+  if(r.exercises.length!==1)throw Error('Missing fixture bench');
+  save();startRoutineFresh(r.id,fixture.program.id);
+  const t=identity(),op=crypto.randomUUID();
+  const w=state.activeWorkout,set=w.exercises[0].sets[0];
+  updateSet(0,0,'weight','145');updateSet(0,0,'reps','9');toggleSet(0,0);startRestTimer(120);
+  const deadline=restDeadlineMs;
+  const entry=await host.prepare(t,op,peer);
+  await journal.markSending(t,op);
+  const proof=await net.dropin.promote(t,entry.intent);
+  // Receipt must become durable before attaching the core.
+  const {ownerId,operationId,sessionId,participantId,remoteWorkoutId}=proof;
+  await journal.recordReceipt(t,op,{ownerId,operationId,sessionId,participantId,remoteWorkoutId});
+  const result=await host.attach(t,op,proof);
+  return {proof,result,originalId:w.id,sameRefs:state.activeWorkout===w&&w.exercises[0].sets[0]===set&&restDeadlineMs===deadline};
+ },profiles[1].publicId);
+ assert.equal(promoted.result.status,'attached');
+ assert.equal(promoted.result.workoutId,promoted.originalId);
+ assert.equal(promoted.sameRefs,true);
+ const hostBefore=await read(a.p);
+ assert.equal(hostBefore.activeWorkout.exercises[0].sets[0].reps,9);
+ const sid=promoted.proof.sessionId;
+ const joined=await b.p.evaluate(async sid=>{
+  const t=identity();
+  try{await net.session.snapshot(t,sid);throw Error('Pending guest unexpectedly has access')}catch(e){if(e.code!=='42501')throw e}
+  const invite=(await net.dropin.list(t)).find(x=>x.lobbyId===sid);
+  if(invite?.joinState!=='pending'||state.activeWorkout)throw Error('Invalid pending guest');
+  const operationId=crypto.randomUUID();
+  const intent={kind:'join',operationId,lobbyId:sid,revision:invite.revision};
+  await journal.prepare(t,intent);await journal.markSending(t,operationId);
+  const r=await net.dropin.join(t,intent);
+  await journal.recordReceipt(t,operationId,{ownerId:t.ownerId,operationId,...r});
+  const snapshot=await net.dropin.snapshot(t,sid);
+  const result=await guest.launch(t,operationId,{context:t,snapshot});
+  updateSet(0,0,'weight','65');updateSet(0,0,'reps','11');toggleSet(0,0);
+  return {result,operationId,remoteWorkoutId:r.remoteWorkoutId};
+ },sid);
+ assert.equal(joined.result.status,'attached');
+ assert.notEqual(joined.result.workoutId,promoted.originalId);
+ assert.notEqual(joined.remoteWorkoutId,promoted.proof.remoteWorkoutId);
+ const guestBefore=await read(b.p);
+ assert.equal(guestBefore.activeWorkout.exercises[0].sets[0].reps,11);
+ assert.deepEqual((await read(a.p)).activeWorkout.exercises[0].sets[0],hostBefore.activeWorkout.exercises[0].sets[0]);
+ assert.equal(guestBefore.activeWorkout.connectedLocalProof.association.sessionId,sid);
+ console.log('CONNECTED_TWO_BROWSER_DROPIN_PASS');
+ // Restart guest browser using the same on-disk profile. No relaunch of
+ // the workout, no new local ID and no duplicate remote membership.
+ await b.ctx.close();contexts.delete(b.ctx);
+ b=await open(accounts[1],1,'guest-reopen');
+ const recovered=await b.p.evaluate(op=>guest.recover(identity(),op),joined.operationId);
+ assert.deepEqual(recovered,joined.result);
+ assert.equal((await read(b.p)).activeWorkout.exercises[0].sets[0].reps,11);
+ const sa=await a.p.evaluate(s=>net.session.snapshot(identity(),s),sid);
+ const sb=await b.p.evaluate(s=>net.session.snapshot(identity(),s),sid);
+ assert.equal(sa.revision,sb.revision);
+ assert.deepEqual(sa.slots,sb.slots);
+ assert.equal(sb.viewer.workoutId,joined.remoteWorkoutId);
+ // Confirm the server can advance the shared plan, but deliberately do
+ // not mutate the actual core until a separate reconciliation gate.
+ const replacement=await a.p.evaluate(async s=>{
+  const slot={...s.slots[0],slotId:crypto.randomUUID(),exerciseId:'lib_2'};
+  await net.session.command(identity(),{version:1,sessionId:s.sessionId,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'replace_slot',payload:{oldSlotId:s.slots[0].slotId,slot}});
+  return slot;
+ },sa);
+ const fresh=await b.p.evaluate(s=>net.session.snapshot(identity(),s),sid);
+ assert.equal(fresh.slots[0].slotId,replacement.slotId);
+ assert.equal(fresh.retired[0].slot.slotId,sb.slots[0].slotId);
+ assert.equal((await read(b.p)).activeWorkout.exercises[0].exerciseId,'lib_0');
+ assert.equal((await read(b.p)).activeWorkout.exercises[0].sets[0].reps,11);
+ console.log('CONNECTED_TWO_BROWSER_REMOTE_PLAN_OBSERVED_PASS');
+ // Complete independently, using current authorized snapshot revisions.
+ async function finish(x){
+  return x.p.evaluate(async s=>{
+   const t=identity(),snap=await net.session.snapshot(t,s),localId=state.activeWorkout.id;
+   finalizeWorkout(false);finalizeWorkout(false);
+   await net.session.command(t,{version:1,sessionId:s,operationId:crypto.randomUUID(),expectedRevision:snap.revision,type:'finish_self',payload:{workoutId:snap.viewer.workoutId}});
+   return localId;
+  },sid);
+ }
+ const hostId=await finish(a);
+ assert.equal(hostId,promoted.originalId);
+ assert.equal((await b.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).viewer.status,'active');
+ const guestId=await finish(b);
+ assert.equal(guestId,joined.result.workoutId);
+ for(const [x,own,other,reps] of [[a,hostId,guestId,9],[b,guestId,hostId,11]]){
+  const disk=await read(x.p),records=disk.sessions.filter(s=>s.id===own);
+  assert.equal(records.length,1);assert.equal(disk.sessions.some(s=>s.id===other),false);
+  assert.equal(records[0].exercises[0].sets[0].reps,reps);
+  assert.equal(disk.activeWorkout,null);
+ }
+ console.log('CONNECTED_TWO_BROWSER_PRIVATE_HISTORY_PASS');
+ console.log('CONNECTED_TWO_BROWSER_CORE_PASS');
+}finally{
+ for(const ctx of contexts)await ctx.close().catch(()=>{});
+ await fs.rm(tmp,{recursive:true,force:true});
+}
