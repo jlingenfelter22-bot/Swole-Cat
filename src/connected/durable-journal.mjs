@@ -60,7 +60,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
  return Object.freeze({
   bind:t=>transact(t,()=>{}, {bind:true}),
   inspect:t=>transact(t,r=>r),
-  prepare(t,input){
+  async prepare(t,input){
    const p=validateIntent(input);
    return transact(t,row=>{
     const prior=row.operations.find(x=>x.operationId===p.operationId);
@@ -72,7 +72,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   },
   // Mark BEFORE network request. On lost response retry exact intent only.
   markSending:(t,op)=>transact(t,row=>{const p=operation(row,op);if(!['prepared','sending'].includes(p.status))fail('Operation not sendable');p.status='sending';return p.intent}),
-  recordReceipt(t,op,raw){
+  async recordReceipt(t,op,raw){
    const receipt=clone(raw);
    if(!exact(receipt,['ownerId','operationId','sessionId','participantId','remoteWorkoutId'])||receipt.ownerId!==t.ownerId||receipt.operationId!==op||!['sessionId','participantId','remoteWorkoutId'].every(k=>id(receipt[k])))fail('Invalid receipt');
    return transact(t,row=>{
@@ -85,7 +85,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   },
   // This records confirmation of a separately committed core association.
   // Caller must verify actual durable core evidence, never infer from receipt.
-  confirmLocal(t,op,evidence){
+  async confirmLocal(t,op,evidence){
    const e=clone(evidence);
    if(!exact(e,['ownerId','operationId','sessionId','remoteWorkoutId','localWorkoutId'])||e.ownerId!==t.ownerId||e.operationId!==op||!id(e.localWorkoutId))fail('Invalid local evidence');
    return transact(t,row=>{
@@ -97,7 +97,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   cancel:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.status==='closed')return p;p.status='cleanup';return p}),
   // Terminal evidence must come from trusted authenticated transport and
   // prevent delayed create/join. Missing snapshot is not terminal evidence.
-  confirmTerminal(t,op,evidence){
+  async confirmTerminal(t,op,evidence){
    const e=clone(evidence);
    if(!exact(e,['ownerId','operationId','terminal'])||e.ownerId!==t.ownerId||e.operationId!==op||e.terminal!==true)fail('Terminal evidence required');
    return transact(t,row=>{const p=operation(row,op);if(!['cleanup','closed'].includes(p.status))fail('Cleanup not requested');p.status='closed';return p});
