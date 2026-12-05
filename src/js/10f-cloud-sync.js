@@ -271,7 +271,7 @@ function syncHashPayload(payload){
 }
 function syncProjectState(){
   const records=new Map();
-  const put=(type,id,payload)=>records.set(syncKey(type,id),{type,id:String(id),payload:syncClone(payload)});
+  const put=(type,id,payload)=>records.set(syncKey(type,id),{type,id:String(id),payload:privateTrainingProjection(payload)});
 
   put('profile','singleton',state.profile||{});
   put('settings','singleton',state.settings||{});
@@ -336,6 +336,7 @@ function syncReplaceById(list,id,payload){
 }
 function syncApplyRemoteToState(remote){
   const deleted=!!remote.deletedAt;
+  if(!deleted&&hasConnectedPrivateFields(remote.payload))throw Error('Unexpected Connected metadata in private sync record');
   const payload=deleted?null:syncClone(remote.payload);
   switch(remote.type){
     case 'profile':

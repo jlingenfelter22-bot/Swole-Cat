@@ -1,0 +1,114 @@
+// Phase 04c.2b isolated IndexedDB operation journal. No network or core
+// integration. Durable records are owner scoped; one selected workspace
+// per installation. All writes serialize in a single readwrite transaction.
+import {validatePlanSlot} from './measurement.mjs';
+const clone=structuredClone;
+const id=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
+const exact=(o,ks)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===ks.length&&ks.every(k=>Object.hasOwn(o,k));
+const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
+const valid=t=>exact(t,['ownerId','generation'])&&id(t.ownerId)&&id(t.generation);
+const stable=x=>JSON.stringify(x,(_,v)=>v&&Object.getPrototypeOf(v)===Object.prototype?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+const fail=m=>{throw Error(m)};
+function request(r){return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+export async function openConnectedJournal({indexedDB,name='swolecat-connected-proof-v1',getIdentity}){
+ if(!indexedDB||typeof getIdentity!=='function')fail('Storage and identity required');
+ const opening=indexedDB.open(name,1);
+ opening.onupgradeneeded=()=>opening.result.createObjectStore('journal');
+ const db=await request(opening);
+ db.onversionchange=()=>db.close();
+ const guard=t=>{if(!valid(t)||!same(t,getIdentity()))fail('Stale owner context')};
+ // All reads and writes use the same transaction scope. Selection changes
+ // fence other connections, including A/B/A. No await external work inside.
+ async function transact(t,fn,{bind=false,expectedSelection=null}={}){
+  t=clone(t);guard(t);
+  const tx=db.transaction('journal','readwrite');
+  const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Journal transaction aborted'));tx.onerror=()=>{}});
+  // Attach rejection handler immediately even if request itself fails first.
+  done.catch(()=>{});
+  const store=tx.objectStore('journal');
+  let result;
+  try{
+   const selected=await request(store.get('selection'));guard(t);
+   if(!bind&&!same(t,selected))fail('Workspace selection changed');
+   const key='owner:'+t.ownerId;
+   const row=await request(store.get(key))||{ownerId:t.ownerId,revision:0,operations:[]};
+   guard(t);
+   if(row.ownerId!==t.ownerId||!Array.isArray(row.operations)||!Number.isSafeInteger(row.revision)||row.revision<0||row.revision>=Number.MAX_SAFE_INTEGER)fail('Invalid journal');
+   if(bind){
+    if(!same(t,selected)&&!(selected==null&&expectedSelection===null)&&!same(selected,expectedSelection))fail('Workspace binding conflict');
+    // Explicit user/account lifecycle bind. Never automatic on retry.
+    await request(store.put(t,'selection'));result=clone(row);
+   }else{
+    const before=stable(row);result=fn(row);
+    if(stable(row)!==before){row.revision++;guard(t);await request(store.put(row,key))}
+   }
+   guard(t);
+  }catch(e){try{tx.abort()}catch{}await done.catch(()=>{});throw e}
+  await done;guard(t);return clone(result);
+ }
+ function operation(row,op){if(!id(op))fail('Invalid operation');const p=row.operations.find(x=>x.operationId===op);if(!p)fail('Unknown operation');return p}
+ function validateIntent(p){
+  if(!p||!id(p.operationId))fail('Invalid intent');
+  if(p.kind==='promote'){
+   if(!exact(p,['kind','operationId','workoutId','structureRevision','peerId','slots'])||!id(p.workoutId)||!id(p.peerId)||!Number.isSafeInteger(p.structureRevision)||p.structureRevision<0||!Array.isArray(p.slots)||p.slots.length<1||p.slots.length>80)fail('Invalid promotion intent');
+   p.slots.forEach(validatePlanSlot);
+   if(new Set(p.slots.map(x=>x.slotId)).size!==p.slots.length)fail('Duplicate slot');
+  }else if(p.kind==='join'){
+   if(!exact(p,['kind','operationId','lobbyId','revision'])||!id(p.lobbyId)||!Number.isSafeInteger(p.revision)||p.revision<1)fail('Invalid join intent');
+  }else fail('Invalid intent kind');
+  return clone(p);
+ }
+ return Object.freeze({
+  bind:(t,expectedSelection=null)=>transact(t,()=>{}, {bind:true,expectedSelection:clone(expectedSelection)}),
+  inspect:t=>transact(t,r=>r),
+  async prepare(t,input){
+   const p=validateIntent(input);
+   return transact(t,row=>{
+    const prior=row.operations.find(x=>x.operationId===p.operationId);
+    if(prior){if(stable(prior.intent)!==stable(p))fail('Operation ID reused');return prior}
+    if(row.operations.some(x=>!['closed'].includes(x.status)))fail('Reconcile existing operation first');
+    if(row.operations.length>=1000)fail('Journal retention limit');
+    const entry={operationId:p.operationId,intent:p,status:'prepared',receipt:null,localWorkoutId:null};row.operations.push(entry);return entry;
+   });
+  },
+  // Mark BEFORE network request. On lost response retry exact intent only.
+  markSending:(t,op)=>transact(t,row=>{const p=operation(row,op);if(!['prepared','sending'].includes(p.status))fail('Operation not sendable');p.status='sending';return p.intent}),
+  async recordReceipt(t,op,raw){
+   const receipt=clone(raw);
+   if(!exact(receipt,['ownerId','operationId','sessionId','participantId','remoteWorkoutId'])||receipt.ownerId!==t.ownerId||receipt.operationId!==op||!['sessionId','participantId','remoteWorkoutId'].every(k=>id(receipt[k])))fail('Invalid receipt');
+   return transact(t,row=>{
+    const p=operation(row,op);
+    if(p.intent.kind==='join'&&p.intent.lobbyId!==receipt.sessionId)fail('Wrong session');
+    if(p.receipt&&stable(p.receipt)!==stable(receipt))fail('Conflicting receipt');
+    if(!['sending','received','cleanup'].includes(p.status))fail('Unexpected receipt');
+    p.receipt=receipt;if(p.status!=='cleanup')p.status='received';return p;
+   });
+  },
+  // Reserve exactly one local commit attempt. If interrupted, recovery must
+  // inspect durable core evidence; never automatically launch a second time.
+  beginLocalCommit:(t,op)=>transact(t,row=>{
+   const p=operation(row,op);if(p.status!=='received'||!p.receipt)fail('Local commit not available');
+   p.status='committing';return p;
+  }),
+  // This records confirmation of a separately committed core association.
+  // Caller must verify actual durable core evidence, never infer from receipt.
+  async confirmLocal(t,op,evidence){
+   const e=clone(evidence);
+   if(!exact(e,['ownerId','operationId','sessionId','remoteWorkoutId','localWorkoutId'])||e.ownerId!==t.ownerId||e.operationId!==op||!id(e.localWorkoutId))fail('Invalid local evidence');
+   return transact(t,row=>{
+    const p=operation(row,op);
+    if(!['received','committing','attached'].includes(p.status)||!p.receipt||e.sessionId!==p.receipt.sessionId||e.remoteWorkoutId!==p.receipt.remoteWorkoutId||(p.intent.kind==='promote'&&e.localWorkoutId!==p.intent.workoutId)||(p.localWorkoutId&&p.localWorkoutId!==e.localWorkoutId))fail('Local association mismatch');
+    p.localWorkoutId=e.localWorkoutId;p.status='attached';return p;
+   });
+  },
+  cancel:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.status==='closed')return p;p.status='cleanup';return p}),
+  // Terminal evidence must come from trusted authenticated transport and
+  // prevent delayed create/join. Missing snapshot is not terminal evidence.
+  async confirmTerminal(t,op,evidence){
+   const e=clone(evidence);
+   if(!exact(e,['ownerId','operationId','terminal'])||e.ownerId!==t.ownerId||e.operationId!==op||e.terminal!==true)fail('Terminal evidence required');
+   return transact(t,row=>{const p=operation(row,op);if(!['cleanup','closed'].includes(p.status))fail('Cleanup not requested');p.status='closed';return p});
+  },
+  close:()=>db.close()
+ });
+}
