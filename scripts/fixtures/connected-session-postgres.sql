@@ -49,6 +49,16 @@ create table connected_fixture_private.events(
  revision bigint not null, actor uuid not null, kind text not null,
  primary key(session_id,revision)
 );
+-- Versioned, private structural history. Only the narrow authenticated
+-- projection below exposes events, never actor identities or receipts.
+create table connected_fixture_private.plan_events(
+ session_id text not null references connected_fixture_private.sessions,
+ plan_revision bigint not null check(plan_revision>0),
+ revision bigint not null check(revision>0),
+ kind text not null check(kind in ('replace_slot','reorder_slots','change_targets')),
+ payload jsonb not null, before_value jsonb not null,
+ primary key(session_id,plan_revision),unique(session_id,revision)
+);
 create table connected_fixture_private.receipts(
  session_id text not null references connected_fixture_private.sessions,
  actor uuid not null, operation_id text not null, command jsonb not null, receipt jsonb not null,
@@ -64,6 +74,7 @@ alter table connected_fixture_private.sessions enable row level security;
 alter table connected_fixture_private.members enable row level security;
 alter table connected_fixture_private.events enable row level security;
 alter table connected_fixture_private.receipts enable row level security;
+alter table connected_fixture_private.plan_events enable row level security;
 revoke all on all tables in schema connected_fixture_private from public,anon,authenticated;
 
 create function connected_fixture_private.can_read(p_session text,p_actor uuid)
@@ -133,16 +144,30 @@ begin
    from connected_fixture_private.members r where r.session_id=p_session and r.status in ('active','finished')));
 end
 $$;
+-- Separate snapshot contract so older replacement-only clients fail
+-- closed on new structural changes rather than misinterpreting history.
+create function connected_fixture_api.structure_snapshot(p_session text)
+returns jsonb language plpgsql volatile security definer set search_path='' as $
+declare snap jsonb; history jsonb;
+begin
+ -- The existing snapshot obtains the graph and session share locks and
+ -- checks membership; they remain held during the history projection.
+ snap:=connected_fixture_api.snapshot(p_session);
+ select coalesce(jsonb_agg(jsonb_build_object('planRevision',e.plan_revision,'revision',e.revision,'type',e.kind,'payload',e.payload,'before',e.before_value) order by e.plan_revision),'[]'::jsonb)
+ into history from connected_fixture_private.plan_events e where e.session_id=p_session;
+ return jsonb_build_object('version',2,'snapshot',snap,'planEvents',history);
+end
+$;
 create function connected_fixture_api.command(p_session text,p_operation text,p_expected bigint,p_kind text,p_payload jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare v_actor uuid:=auth.uid(); s connected_fixture_private.sessions%rowtype; m connected_fixture_private.members%rowtype;
  target connected_fixture_private.members%rowtype; prior connected_fixture_private.receipts%rowtype;
- request jsonb; result jsonb; next_revision bigint; old_slot jsonb; new_slot jsonb; host_active boolean;
+ request jsonb; result jsonb; next_revision bigint; old_slot jsonb; new_slot jsonb; host_active boolean; before_value jsonb; ordered_slots jsonb;
 begin
  if v_actor is null then raise exception 'access denied' using errcode='42501'; end if;
  if p_session is null or p_session !~ '^[A-Za-z0-9_:-]{1,180}$' or p_operation is null or p_operation !~ '^[A-Za-z0-9_:-]{1,180}$'
   or p_expected is null or p_expected<0 or p_expected>=9007199254740990
-  or p_kind is null or p_kind not in ('replace_slot','grant_editor','revoke_editor','remove_member','finish_self','close')
+  or p_kind is null or p_kind not in ('replace_slot','reorder_slots','change_targets','grant_editor','revoke_editor','remove_member','finish_self','close')
   or jsonb_typeof(p_payload) is distinct from 'object' or octet_length(p_payload::text)>32768
  then raise exception 'invalid command' using errcode='22023'; end if;
  perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
@@ -152,6 +177,9 @@ begin
  request:=jsonb_build_object('expectedRevision',p_expected,'type',p_kind,'payload',p_payload);
  select * into prior from connected_fixture_private.receipts where session_id=p_session and receipts.actor=v_actor and operation_id=p_operation;
  if found then
+  -- New structural command replay requires current editor authority,
+  -- not merely possession of an old accepted operation ID.
+  if p_kind in ('reorder_slots','change_targets') and (m.status<>'active' or m.role not in ('host','editor') or s.status<>'active' or not exists(select 1 from connected_fixture_private.members h join connected_fixture_private.accounts a on a.owner_id=h.owner_id and a.eligible where h.session_id=p_session and h.owner_id=s.host_id and h.role='host' and h.status='active')) then raise exception 'access denied' using errcode='42501'; end if;
   if prior.command is distinct from request then raise exception 'operation identity reused' using errcode='22023'; end if;
   return prior.receipt;
  end if;
@@ -161,6 +189,7 @@ begin
  select exists(select 1 from connected_fixture_private.members h
   join connected_fixture_private.accounts a on a.owner_id=h.owner_id and a.eligible
   where h.session_id=p_session and h.owner_id=s.host_id and h.role='host' and h.status='active') into host_active;
+ if p_kind in ('replace_slot','reorder_slots','change_targets') and s.plan_revision>=998 then raise exception 'plan history capacity' using errcode='54000'; end if;
  if p_kind='replace_slot' then
   if m.status<>'active' or m.role not in ('host','editor') or not host_active then raise exception 'access denied' using errcode='42501'; end if;
   if not (p_payload ?& array['oldSlotId','slot']) or (select count(*) from jsonb_object_keys(p_payload))<>2
@@ -175,7 +204,31 @@ begin
   then raise exception 'invalid slot identity' using errcode='22023'; end if;
   s.slots:=(select jsonb_agg(case when x->>'slotId'=old_slot->>'slotId' then new_slot else x end order by ord)
     from jsonb_array_elements(s.slots) with ordinality as t(x,ord));
+  before_value:=old_slot;
   s.retired:=s.retired||jsonb_build_array(jsonb_build_object('slot',old_slot,'retiredRevision',next_revision,'replacedBy',new_slot->>'slotId'));
+  s.plan_revision:=s.plan_revision+1;
+ elsif p_kind='reorder_slots' then
+  if m.status<>'active' or m.role not in ('host','editor') or not host_active then raise exception 'access denied' using errcode='42501'; end if;
+  if not (p_payload ? 'slotIds') or (select count(*) from jsonb_object_keys(p_payload))<>1 or jsonb_typeof(p_payload->'slotIds') is distinct from 'array' then raise exception 'invalid order' using errcode='22023'; end if;
+  if jsonb_array_length(p_payload->'slotIds')<>jsonb_array_length(s.slots)
+   or exists(select 1 from jsonb_array_elements(p_payload->'slotIds') x where jsonb_typeof(x)<>'string')
+   or (select count(distinct x) from jsonb_array_elements(p_payload->'slotIds') x)<>jsonb_array_length(s.slots)
+   or exists(select 1 from jsonb_array_elements_text(p_payload->'slotIds') x where not exists(select 1 from jsonb_array_elements(s.slots) z where z->>'slotId'=x))
+  then raise exception 'invalid order' using errcode='22023'; end if;
+  select jsonb_agg(x->'slotId' order by ord) into before_value from jsonb_array_elements(s.slots) with ordinality t(x,ord);
+  select jsonb_agg(z order by ord) into ordered_slots from jsonb_array_elements_text(p_payload->'slotIds') with ordinality t(x,ord) join lateral (select z from jsonb_array_elements(s.slots) z where z->>'slotId'=x) q on true;
+  if ordered_slots is null or ordered_slots=s.slots then raise exception 'order unchanged' using errcode='22023'; end if;
+  s.slots:=ordered_slots;s.plan_revision:=s.plan_revision+1;
+ elsif p_kind='change_targets' then
+  if m.status<>'active' or m.role not in ('host','editor') or not host_active then raise exception 'access denied' using errcode='42501'; end if;
+  if not (p_payload ?& array['slotId','workingSets','min','max']) or (select count(*) from jsonb_object_keys(p_payload))<>4 or jsonb_typeof(p_payload->'slotId') is distinct from 'string' then raise exception 'invalid targets' using errcode='22023'; end if;
+  select x into old_slot from jsonb_array_elements(s.slots) x where x->>'slotId'=p_payload->>'slotId';
+  if old_slot is null then raise exception 'unknown slot' using errcode='22023'; end if;
+  new_slot:=old_slot||jsonb_build_object('workingSets',p_payload->'workingSets','min',p_payload->'min','max',p_payload->'max');
+  perform connected_fixture_private.validate_slot(new_slot);
+  if new_slot=old_slot then raise exception 'targets unchanged' using errcode='22023'; end if;
+  before_value:=old_slot;
+  s.slots:=(select jsonb_agg(case when x->>'slotId'=old_slot->>'slotId' then new_slot else x end order by ord) from jsonb_array_elements(s.slots) with ordinality t(x,ord));
   s.plan_revision:=s.plan_revision+1;
  elsif p_kind in ('grant_editor','revoke_editor','remove_member') then
   if m.role<>'host' or m.status<>'active' then raise exception 'access denied' using errcode='42501'; end if;
@@ -202,6 +255,9 @@ begin
   retired=s.retired,status=s.status,topic_generation=s.topic_generation where session_id=p_session;
  result:=jsonb_build_object('operationId',p_operation,'acceptedRevision',next_revision,'planRevision',s.plan_revision,'resultCode','accepted');
  insert into connected_fixture_private.events values(p_session,next_revision,v_actor,p_kind);
+ if p_kind in ('replace_slot','reorder_slots','change_targets') then
+  insert into connected_fixture_private.plan_events values(p_session,s.plan_revision,next_revision,p_kind,p_payload,before_value);
+ end if;
  insert into connected_fixture_private.receipts values(p_session,v_actor,p_operation,request,result);
  return result;
 end
@@ -209,5 +265,6 @@ $$;
 revoke all on all functions in schema connected_fixture_private from public,anon,authenticated;
 revoke all on all functions in schema connected_fixture_api from public,anon,authenticated;
 grant execute on function connected_fixture_api.snapshot(text) to authenticated;
+grant execute on function connected_fixture_api.structure_snapshot(text) to authenticated;
 grant execute on function connected_fixture_api.command(text,text,bigint,text,jsonb) to authenticated;
 commit;
