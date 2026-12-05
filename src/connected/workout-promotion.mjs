@@ -68,7 +68,7 @@ export function createPromotionAdapter({store,getIdentity,resolveExercise}){
  return Object.freeze({
   // Explicit action, persisted intent before sending. Existing workout ID
   // remains authoritative, remote workout identity is a separate binding.
-  prepare(t,operationId){
+  async prepare(t,operationId){
    id(operationId);
    return change(t,row=>{
     const prior=row.intents.find(x=>x.operationId===operationId);
@@ -85,7 +85,7 @@ export function createPromotionAdapter({store,getIdentity,resolveExercise}){
    if(!sameContext(t,getIdentity()))fail('Stale context');
    return payload(p);
   },
-  attach(t,rawProof){
+  async attach(t,rawProof){
    const proof=copy(checkProof(rawProof));
    return change(t,row=>{
     if(proof.ownerId!==t.ownerId)fail('Foreign promotion proof');
@@ -123,7 +123,7 @@ export function createPromotionAdapter({store,getIdentity,resolveExercise}){
   },
   // Trusted transport must confirm terminal server operation or cancellation
   // tombstone that prevents delayed creation. A mere absent snapshot is not proof.
-  confirmCancelled(t,evidence){
+  async confirmCancelled(t,evidence){
    const e=copy(evidence);
    if(!exact(e,['ownerId','operationId','terminal'])||e.ownerId!==t.ownerId||e.terminal!==true)fail('Terminal cancellation evidence required');
    return change(t,row=>{
