@@ -520,6 +520,61 @@ try{
  assert.deepEqual(afterDecline.routines,beforeDecline.routines);
  assert.equal(afterDecline.activeWorkout.connectedLocalProof.association.planRevision,declinedStructure.planRevision);
  console.log('CONNECTED_TWO_BROWSER_LOCAL_STRUCTURE_PASS');
+ // Mixed proposal: replacement -> target edit -> reorder -> another
+ // replacement -> final target edit; never instantiate the intermediate.
+ const mixed=await h.p.evaluate(async sid=>{
+  const t=identity(),start=await net.session.snapshot(t,sid);
+  const change=async(type,payload)=>{
+   const s=await net.session.snapshot(t,sid);
+   await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type,payload});
+  };
+  const old=start.slots[1],intermediate={...old,slotId:crypto.randomUUID(),exerciseId:'lib_2'};
+  await change('replace_slot',{oldSlotId:old.slotId,slot:intermediate});
+  await change('change_targets',{slotId:intermediate.slotId,workingSets:2,min:6,max:9});
+  await change('reorder_slots',{slotIds:[intermediate.slotId,start.slots[0].slotId]});
+  const terminal={...intermediate,slotId:crypto.randomUUID(),exerciseId:'lib_0'};
+  await change('replace_slot',{oldSlotId:intermediate.slotId,slot:terminal});
+  await change('change_targets',{slotId:terminal.slotId,workingSets:3,min:7,max:11});
+  await change('change_targets',{slotId:start.slots[0].slotId,workingSets:4,min:8,max:10});
+  return {full:await net.session.structureSnapshot(t,sid),oldId:old.slotId,intermediateId:intermediate.slotId,terminalId:terminal.slotId};
+ },batchSid);
+ const mixedReview=await h.p.evaluate(s=>bridge.reviewSharedStructure(identity(),s),mixed.full);
+ assert.equal(mixedReview.status,'review-required');
+ await h.p.waitForFunction(()=>!firstExerciseWeightSeedTimers.size&&!workoutIncomingExerciseCue&&!workoutSetAdvanceCue);
+ const mixedResult=await h.p.evaluate(({full})=>{
+  if(pendingStateSave&&!save())throw Error('Fixture preflight failed');
+  const w=state.activeWorkout,old=[...w.exercises],completed=old[3].sets[0],draft=old[2].sets[0],deadline=restDeadlineMs,focus=old[w.focusExerciseIndex];
+  const decision={planRevision:full.snapshot.planRevision,choice:'accept'};
+  const storage=SwoleCatRuntime.getService('storage'),original=storage.setItem,before=localStorage.getItem('overload_v3');
+  storage.setItem=function(k,v){if(k==='overload_v3')throw Error('Synthetic quota failure');return original.call(this,k,v)};
+  let failure;
+  try{bridge.reviewSharedStructure(identity(),full,decision)}catch(e){failure=e.message}finally{storage.setItem=original}
+  const rollback=localStorage.getItem('overload_v3')===before&&old.length===w.exercises.length&&old.every((e,i)=>e===w.exercises[i]);
+  const result=bridge.reviewSharedStructure(identity(),full,decision);
+  return {failure,rollback,result,preserved:old.every(e=>w.exercises.includes(e))&&old[3].sets[0]===completed&&completed.reps===9&&old[2].sets[0]===draft&&draft.reps===7&&restDeadlineMs===deadline&&w.exercises[w.focusExerciseIndex]===focus};
+ },mixed);
+ assert.equal(mixedResult.failure,'Local save failed');assert.equal(mixedResult.rollback,true);
+ assert.equal(mixedResult.result.status,'applied');assert.equal(mixedResult.result.replacements,1);assert.equal(mixedResult.preserved,true);
+ const mixedDisk=await read(h.p),ma=mixedDisk.activeWorkout.connectedLocalProof.association;
+ assert.equal(mixedDisk.activeWorkout.exercises.length,5);
+ assert.equal(ma.mapping[0].slotId,mixed.terminalId);
+ assert(!ma.mapping.some(x=>x.slotId===mixed.intermediateId));
+ const terminalExercise=mixedDisk.activeWorkout.exercises.find(e=>e.connectedOccurrence.id===ma.mapping[0].occurrenceId);
+ assert.equal(terminalExercise.config.minReps,7);assert.equal(terminalExercise.config.maxReps,11);
+ assert.equal(terminalExercise.sets.filter(s=>s.type==='working').length,3);
+ assert(ma.personalContinuations.some(x=>x.slotId===mixed.oldId));
+ const guestBeforeMixed=await read(reopened.p);
+ const guestMixed=await reopened.p.evaluate(async sid=>{
+  const t=identity(),full=await net.session.structureSnapshot(t,sid),p=bridge.reviewSharedStructure(t,full);
+  return bridge.reviewSharedStructure(t,full,{planRevision:p.planRevision,choice:'decline'});
+ },batchSid);
+ assert.equal(guestMixed.status,'declined');assert.equal(guestMixed.replacements,1);
+ const guestAfterMixed=await read(reopened.p),ga=guestAfterMixed.activeWorkout.connectedLocalProof.association;
+ assert.deepEqual(guestAfterMixed.activeWorkout.exercises,guestBeforeMixed.activeWorkout.exercises);
+ assert.deepEqual(ga.mapping[0],{slotId:mixed.terminalId,occurrenceId:null,declined:true});
+ assert(ga.personalContinuations.some(x=>x.slotId===mixed.oldId));
+ console.log('CONNECTED_TWO_BROWSER_UNIFIED_STRUCTURE_PASS');
+
 
 
 }finally{
