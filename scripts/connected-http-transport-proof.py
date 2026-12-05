@@ -218,7 +218,7 @@ def main():
         for exercise in ("lib_0", "lib_2"):
             execute(admin, f"insert into {S}.catalog values(%s,'external','reps') on conflict do nothing", (exercise,))
         browser_accounts = []
-        for _ in range(2):
+        for _ in range(4):
             owner = str(uuid.uuid4())
             token = secrets.token_urlsafe(32)
             execute(admin, "insert into auth.users(id) values(%s)", (owner,))
