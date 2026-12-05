@@ -297,6 +297,91 @@ try{
  }
  console.log('CONNECTED_TWO_BROWSER_PRIVATE_HISTORY_PASS');
  console.log('CONNECTED_TWO_BROWSER_CORE_PASS');
+ // Separate two-slot fixture. No changes to either of the prior accounts.
+ const h=await open(accounts[2],2,'batch-host'),g=await open(accounts[3],3,'batch-guest');
+ const peers=[];
+ for(const [i,x] of [h,g].entries()){
+  peers.push(await x.p.evaluate(async i=>{
+   const t=identity();
+   await net.profile.create(t,{handle:'batch_fixture_'+i,displayName:'Batch Fixture '+i,optIn:true,discoverable:true});
+   return (await net.profile.mine(t)).profile;
+  },i));
+ }
+ const req=await h.p.evaluate(peer=>net.friends.request(identity(),peer),peers[1].publicId);
+ await g.p.evaluate(r=>net.friends.respond(identity(),{requestId:r.requestId,revision:r.revision,action:'accept'}),req);
+ const batchHost=await h.p.evaluate(async peer=>{
+  const fixture=installRegressionFixturePlan(),r=fixture.routines[0];
+  r.exercises=r.exercises.filter(e=>e.exerciseId==='lib_0');
+  if(r.exercises.length!==1)throw Error('Missing fixture bench');
+  r.exercises.push({...structuredClone(r.exercises[0]),exerciseId:'lib_2'});
+  save();startRoutineFresh(r.id,fixture.program.id);
+  const t=identity(),op=crypto.randomUUID(),entry=await host.prepare(t,op,peer);
+  await journal.markSending(t,op);
+  const proof=await net.dropin.promote(t,entry.intent);
+  const {ownerId,operationId,sessionId,participantId,remoteWorkoutId}=proof;
+  await journal.recordReceipt(t,op,{ownerId,operationId,sessionId,participantId,remoteWorkoutId});
+  return {proof,result:await host.attach(t,op,proof)};
+ },peers[1].publicId);
+ assert.equal(batchHost.result.status,'attached');
+ const batchSid=batchHost.proof.sessionId;
+ const batchGuest=await g.p.evaluate(async sid=>{
+  const t=identity(),invite=(await net.dropin.list(t)).find(x=>x.lobbyId===sid),operationId=crypto.randomUUID();
+  const intent={kind:'join',operationId,lobbyId:sid,revision:invite.revision};
+  await journal.prepare(t,intent);await journal.markSending(t,operationId);
+  const r=await net.dropin.join(t,intent);
+  await journal.recordReceipt(t,operationId,{ownerId:t.ownerId,operationId,...r});
+  const result=await guest.launch(t,operationId,{context:t,snapshot:await net.dropin.snapshot(t,sid)});
+  updateSet(0,0,'weight','65');updateSet(0,0,'reps','11');toggleSet(0,0);
+  updateNotes(1,'Personal preference');save();
+  return {result,operationId};
+ },batchSid);
+ assert.equal(batchGuest.result.status,'attached');
+ const finalPlan=await h.p.evaluate(async sid=>{
+  const t=identity();
+  for(const [index,exerciseId] of [[0,'lib_2'],[1,'lib_0'],[0,'lib_0']]){
+   const s=await net.session.snapshot(t,sid),old=s.slots[index],slot={...old,slotId:crypto.randomUUID(),exerciseId};
+   await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'replace_slot',payload:{oldSlotId:old.slotId,slot}});
+  }
+  return net.session.snapshot(t,sid);
+ },batchSid);
+ const proposal=await g.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid);
+  window.batchRefs={w:state.activeWorkout,exercises:[...state.activeWorkout.exercises],deadline:restDeadlineMs};
+  return bridge.reviewSharedBatch(t,s);
+ },batchSid);
+ assert.equal(proposal.status,'review-required');assert.equal(proposal.items.length,2);
+ assert.deepEqual(proposal.items.map(x=>x.replacement.slotId),finalPlan.slots.map(x=>x.slotId));
+ const decisions={planRevision:proposal.planRevision,choices:proposal.items.map((x,i)=>({retiredSlotId:x.retiredSlotId,replacementSlotId:x.replacement.slotId,decision:i===0?'accept':'decline'}))};
+ const invalid=structuredClone(decisions);invalid.choices[1]=invalid.choices[0];
+ await assert.rejects(g.p.evaluate(async ({sid,invalid})=>bridge.reviewSharedBatch(identity(),await net.session.snapshot(identity(),sid),invalid),{sid:batchSid,invalid}),/Invalid batch choices/);
+ const batchResult=await g.p.evaluate(async ({sid,decisions})=>{
+  const t=identity(),snapshot=await net.session.snapshot(t,sid),storage=SwoleCatRuntime.getService('storage'),original=storage.setItem;
+  const before=localStorage.getItem('overload_v3'),q=window.batchRefs;
+  storage.setItem=function(k,v){if(k==='overload_v3')throw Error('Synthetic quota failure');return original.call(this,k,v)};
+  let failure;
+  try{bridge.reviewSharedBatch(t,snapshot,decisions)}catch(e){failure=e.message}finally{storage.setItem=original}
+  const rollback=localStorage.getItem('overload_v3')===before&&q.w.exercises.length===2;
+  const result=bridge.reviewSharedBatch(t,snapshot,decisions);
+  return {failure,rollback,result,preserved:q.w===state.activeWorkout&&q.exercises.every((e,i)=>q.w.exercises[i]===e)&&q.deadline===restDeadlineMs,
+   repeat:bridge.reviewSharedBatch(t,snapshot)};
+ },{sid:batchSid,decisions});
+ assert.equal(batchResult.failure,'Local save failed');assert.equal(batchResult.rollback,true);assert.equal(batchResult.preserved,true);
+ assert.equal(batchResult.result.accepted,1);assert.equal(batchResult.result.declined,1);
+ assert.equal(batchResult.repeat.status,'current');
+ const batchDisk=await read(g.p),batchAssociation=batchDisk.activeWorkout.connectedLocalProof.association;
+ assert.equal(batchDisk.activeWorkout.exercises.length,3);
+ assert.equal(batchDisk.activeWorkout.exercises[0].sets[0].reps,11);
+ assert.equal(batchDisk.activeWorkout.exercises[1].notes,'Personal preference');
+ assert.equal(batchAssociation.mapping[0].slotId,finalPlan.slots[0].slotId);
+ assert.deepEqual(batchAssociation.mapping[1],{slotId:finalPlan.slots[1].slotId,occurrenceId:null,declined:true});
+ assert.equal(batchAssociation.retired.length,3);
+ assert.equal(batchAssociation.pendingBatch,null);
+ await g.ctx.close();contexts.delete(g.ctx);
+ const reopened=await open(accounts[3],3,'batch-guest-reopen');
+ assert.deepEqual(await reopened.p.evaluate(op=>guest.recover(identity(),op),batchGuest.operationId),batchGuest.result);
+ assert.deepEqual((await read(reopened.p)).activeWorkout.connectedLocalProof.association,batchAssociation);
+ console.log('CONNECTED_TWO_BROWSER_MULTI_LINEAGE_BATCH_PASS');
+
 }finally{
  for(const ctx of contexts)await ctx.close().catch(()=>{});
  await fs.rm(tmp,{recursive:true,force:true});
