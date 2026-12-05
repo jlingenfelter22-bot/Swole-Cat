@@ -80,6 +80,9 @@ await assert.rejects(ga.attach(gt,proof(gp)),/structure changed/);
 await assert.rejects(ga.retryPayload(gt,'stale-plan'),/structure changed/);
 await ga.cancel(gt,'stale-plan');assert(g.raw().intents[0].remoteCleanupRequired);
 await assert.rejects(ga.attach(gt,proof(gp)),/cancelled/);
+await assert.rejects(ga.prepare(gt,'new-plan'),/Reconcile prior remote cleanup/);
+await assert.rejects(ga.confirmCancelled(gt,{ownerId:'B',operationId:'stale-plan',terminal:true}),/Terminal cancellation/);
+await ga.confirmCancelled(gt,{ownerId:'A',operationId:'stale-plan',terminal:true});
 const p2=await ga.prepare(gt,'new-plan');
 // Finish races a late response. Fixture mimics actual core preserving id in
 // history; promotion adapter must not resurrect or create another workout.
