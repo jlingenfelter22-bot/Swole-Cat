@@ -757,6 +757,62 @@ try{
  assert.equal(lateState.activeWorkout.exercises[1].sets.filter(s=>s.type==='working').length,2);
  assert.equal(await lp.evaluate(async sid=>bridge.reviewSharedStructure(identity(),await net.session.structureSnapshot(identity(),sid)).status,latePair.sid),'current');
  console.log('CONNECTED_TWO_BROWSER_UI_MIXED_LATE_JOIN_PASS');
+ // Host-only editor controls use the actual authorized roster revision.
+ const hp=latePair.x.p,hostPanel=hp.locator('#connectedWorkoutDialog'),guestPanel=lp.locator('#connectedWorkoutDialog');
+ const grant=hostPanel.getByRole('button',{name:'Allow shared workout editing',exact:true});
+ const revoke=hostPanel.getByRole('button',{name:'Revoke shared workout editing',exact:true});
+ await lp.evaluate(()=>{updateSet(0,0,'weight','65');updateSet(0,0,'reps','11');toggleSet(0,0);save()});
+ const beforePermissions=await read(lp);
+ await hp.locator('#connectedWorkoutBtn').click();
+ await grant.waitFor();
+ await lp.locator('#connectedWorkoutBtn').click();
+ await guestPanel.getByText('You · Participant',{exact:true}).waitFor();
+ assert.equal(await guestPanel.getByRole('button',{name:'Allow shared workout editing'}).count(),0);
+ await guestPanel.getByRole('button',{name:'Close',exact:true}).click();
+ // Make the displayed grant stale. No silent rebase or permission change.
+ await hp.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),slot=s.slots[0];
+  await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'change_targets',payload:{slotId:slot.slotId,workingSets:slot.workingSets,min:5,max:10}});
+ },latePair.sid);
+ await grant.click();
+ await hostPanel.getByText('Session changed. Refresh before changing permissions.',{exact:true}).waitFor();
+ assert.equal(await lp.evaluate(async sid=>(await net.session.snapshot(identity(),sid)).viewer.role,latePair.sid),'participant');
+ await hostPanel.getByRole('button',{name:'Refresh',exact:true}).click();
+ await grant.click();
+ await revoke.waitFor();
+ assert.equal(await lp.evaluate(async sid=>(await net.session.snapshot(identity(),sid)).viewer.role,latePair.sid),'editor');
+ await lp.locator('#connectedWorkoutBtn').click();
+ await guestPanel.getByText('You · Editor',{exact:true}).waitFor();
+ assert.equal(await guestPanel.getByRole('button',{name:'Revoke shared workout editing'}).count(),0);
+ await guestPanel.getByRole('button',{name:'Close',exact:true}).click();
+ // An editor may change shared targets, but cannot change authority.
+ const editorChange=await lp.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),slot=s.slots[1];
+  try{
+   await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'revoke_editor',payload:{participantId:s.viewer.participantId}});
+   throw Error('Editor permission escalation accepted');
+  }catch(e){if(e.code!=='42501')throw e}
+  return net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'change_targets',payload:{slotId:slot.slotId,workingSets:slot.workingSets,min:7,max:10}});
+ },latePair.sid);
+ assert.equal(editorChange.resultCode,'accepted');
+ await hostPanel.getByRole('button',{name:'Refresh',exact:true}).click();
+ await revoke.click();
+ await grant.waitFor();
+ assert.equal(await lp.evaluate(async sid=>(await net.session.snapshot(identity(),sid)).viewer.role,latePair.sid),'participant');
+ const denied=await lp.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),slot=s.slots[1];
+  try{
+   await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'change_targets',payload:{slotId:slot.slotId,workingSets:slot.workingSets,min:8,max:11}});
+   return 'unexpected';
+  }catch(e){return e.code}
+ },latePair.sid);
+ assert.equal(denied,'42501');
+ const afterPermissions=await read(lp);
+ assert.deepEqual(afterPermissions.activeWorkout.exercises,beforePermissions.activeWorkout.exercises);
+ assert.deepEqual(afterPermissions.routines,beforePermissions.routines);
+ await hostPanel.getByRole('button',{name:'Close',exact:true}).click();
+ console.log('CONNECTED_TWO_BROWSER_UI_EDITOR_PERMISSIONS_PASS');
+
 
 
 
