@@ -49,6 +49,17 @@ async function open(account,index,generation){
   const invitationFlow=createHostInvitation({getIdentity:proofIdentity,getWorkoutId:()=>state.activeWorkout?.id,journal,host,transport:promotion,makeOperationId:()=>crypto.randomUUID()});
   window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin});
  });
+ await p.addScriptTag({url:origin+'/dev/connected/incoming-workout-proof.js'});
+ await p.evaluate(async()=>{
+  const {createGuestInvitation}=await import('/src/connected/guest-invitation.mjs');
+  const transport={...net.dropin,structureSnapshot:net.session.structureSnapshot,async join(t,intent){
+   const receipt=await net.dropin.join(t,intent);
+   if(window.loseJoinResponse){window.loseJoinResponse=false;throw Error('Injected lost join response')}
+   return receipt;
+  }};
+  const flow=createGuestInvitation({getIdentity:proofIdentity,hasActiveWorkout:()=>!!state.activeWorkout,journal,guest,transport,makeOperationId:()=>crypto.randomUUID()});
+  window.incomingPanel=mountIncomingWorkoutPanel({getIdentity:proofIdentity,flow});
+ });
  return {ctx,p};
 }
 const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')));
@@ -121,21 +132,27 @@ try{
  const hostBefore=await read(a.p);
  assert.equal(hostBefore.activeWorkout.exercises[0].sets[0].reps,9);
  const sid=promoted.proof.sessionId;
- const joined=await b.p.evaluate(async sid=>{
-  const t=identity();
-  try{await net.session.snapshot(t,sid);throw Error('Pending guest unexpectedly has access')}catch(e){if(e.code!=='42501')throw e}
-  const invite=(await net.dropin.list(t)).find(x=>x.lobbyId===sid);
-  if(invite?.joinState!=='pending'||state.activeWorkout)throw Error('Invalid pending guest');
-  const operationId=crypto.randomUUID();
-  const intent={kind:'join',operationId,lobbyId:sid,revision:invite.revision};
-  await journal.prepare(t,intent);await journal.markSending(t,operationId);
-  const r=await net.dropin.join(t,intent);
-  await journal.recordReceipt(t,operationId,{ownerId:t.ownerId,operationId,...r});
-  const snapshot=await net.dropin.snapshot(t,sid);
-  const result=await guest.launch(t,operationId,{context:t,snapshot});
-  updateSet(0,0,'weight','65');updateSet(0,0,'reps','11');toggleSet(0,0);
-  return {result,operationId,remoteWorkoutId:r.remoteWorkoutId};
+ await b.p.evaluate(async sid=>{
+  try{await net.session.snapshot(identity(),sid);throw Error('Pending guest unexpectedly has access')}catch(e){if(e.code!=='42501')throw e}
+  window.loseJoinResponse=true;
  },sid);
+ const incoming=b.p.locator('#incomingWorkoutDialog');
+ await b.p.locator('#incomingWorkoutBtn').click();
+ await incoming.getByText('Browser Fixture 0 invited you to a workout.').waitFor();
+ await incoming.getByRole('button',{name:'Join workout',exact:true}).click();
+ await incoming.getByText('Request could not be confirmed.',{exact:false}).waitFor();
+ const uncertain=await b.p.evaluate(async()=>({active:!!state.activeWorkout,entry:(await journal.inspect(identity())).operations[0]}));
+ assert.equal(uncertain.active,false);assert.equal(uncertain.entry.status,'sending');
+ await incoming.getByRole('button',{name:'Refresh',exact:true}).click();
+ await incoming.getByRole('button',{name:'Retry join',exact:true}).click();
+ await b.p.waitForFunction(()=>activeViewId()==='workout'&&!!state.activeWorkout&&!document.getElementById('incomingWorkoutDialog').open);
+ const joined=await b.p.evaluate(async()=>{
+  const e=(await journal.inspect(identity())).operations[0];
+  updateSet(0,0,'weight','65');updateSet(0,0,'reps','11');toggleSet(0,0);save();
+  return {result:{status:e.status,workoutId:e.localWorkoutId},operationId:e.operationId,remoteWorkoutId:e.receipt.remoteWorkoutId};
+ });
+ assert.equal(joined.operationId,uncertain.entry.operationId);
+ console.log('CONNECTED_TWO_BROWSER_UI_GUEST_JOIN_RETRY_PASS');
  assert.equal(joined.result.status,'attached');
  assert.notEqual(joined.result.workoutId,promoted.originalId);
  assert.notEqual(joined.remoteWorkoutId,promoted.proof.remoteWorkoutId);
