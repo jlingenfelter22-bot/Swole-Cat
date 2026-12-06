@@ -55,6 +55,8 @@ jobs:
         run: node scripts/connected-command-contract-stress.mjs
       - name: Test revision-bound shared edit drafts
         run: node scripts/connected-shared-edit-draft-stress.mjs
+      - name: Test bounded foreground Connected session watcher
+        run: node scripts/connected-session-watch-stress.mjs
       - name: Test independent replacement lineage reconciliation
         run: node scripts/connected-replacement-lineages-stress.mjs
       - name: Test two-person Connected session and local reconciliation
