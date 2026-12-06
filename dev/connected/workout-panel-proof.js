@@ -1,6 +1,6 @@
 // Developer-only Connected header and review surface. Loaded only by
 // isolated browser fixture; never part of the production bundle.
-function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null}){
+function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null,invitationFlow=null,dropin=null}){
  if(typeof transport?.structureSnapshot!=='function')throw Error('Session snapshot adapter required');
  if(document.getElementById('connectedWorkoutBtn'))throw Error('Connected panel already mounted');
  const pause=document.getElementById('resumeWorkoutBtn'),settings=document.querySelector('.settings-header-control');
@@ -30,6 +30,8 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  #connectedWorkoutDialog button{min-height:44px}
  #connectedWorkoutDialog button[hidden]{display:none!important}
  #connectedWorkoutDialog .connected-panel-close{min-width:44px}
+ #connectedWorkoutDialog .connected-peer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+ #connectedWorkoutDialog .connected-peer span{overflow-wrap:anywhere;min-width:0;flex:1}
  @media(max-width:360px){#connectedWorkoutBtn{width:36px;min-width:36px;height:38px}}
  `;document.head.append(style);
  const dialog=el('dialog');dialog.id='connectedWorkoutDialog';dialog.setAttribute('aria-labelledby','connectedWorkoutTitle');
@@ -40,10 +42,11 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  const refresh=el('button','btn secondary','Refresh'),accept=el('button','btn','Apply changes'),decline=el('button','btn secondary','Keep my workout');
  for(const b of [refresh,accept,decline])b.type='button';
  actions.append(refresh,accept,decline);dialog.append(head,status,details,actions);document.body.append(dialog);
- let epoch=0,busy=false,review=null,opened=null;
+ let epoch=0,busy=false,review=null,opened=null,inviting=false;
  const association=()=>state.activeWorkout?.connectedLocalProof?.association;
  const ownContext=()=>{const t=getIdentity(),w=state.activeWorkout,a=association();return {ownerId:t.ownerId,generation:t.generation,workoutId:w?.id,sessionId:a&&!a.detached?a.sessionId:null}};
- const same=(a,b)=>a&&b&&a.ownerId===b.ownerId&&a.generation===b.generation&&a.workoutId===b.workoutId&&a.sessionId===b.sessionId;
+ const sameWorkout=(a,b)=>a&&b&&a.ownerId===b.ownerId&&a.generation===b.generation&&a.workoutId===b.workoutId;
+ const same=(a,b)=>sameWorkout(a,b)&&a.sessionId===b.sessionId;
  function syncHeader(){
   const a=association();
   button.hidden=!state.activeWorkout;
@@ -51,7 +54,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   const pending=!!(a?.pendingStructure||a?.pendingReplacement||a?.pendingBatch);
   button.dataset.pending=String(pending);
   button.setAttribute('aria-label',pending?'Connected workout, changes to review':a&&!a.detached?'Connected workout, active':'Connected workout');
-  if(dialog.open&&(!state.activeWorkout||!same(opened,ownContext())))dialog.close();
+  if(dialog.open&&(!state.activeWorkout||!(inviting?sameWorkout(opened,ownContext()):same(opened,ownContext()))))dialog.close();
  }
  function show(message,rows=[],proposal=null){
   status.textContent=message;details.replaceChildren(...rows.map(x=>el('li',null,x)));
@@ -59,27 +62,65 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   accept.disabled=decline.disabled=refresh.disabled=busy;
  }
  function labels(slots){return slots.map(x=>{const name=exById(x.exerciseId)?.name||x.exerciseId;return name+' · '+x.workingSets+' sets · '+x.min+'–'+x.max+(x.measurement==='reps'?' reps':' target units')})}
- function present(full,result){
+ function present(full,result,participation=[]){
   const a=association();
   if(result.status==='review-required'){
    const before=labels(a.slots),after=labels(full.snapshot.slots);
-   const lines=['Current shared plan: '+before.join(' / '),'Proposed shared plan:',...after.map((x,i)=>(i+1)+'. '+x)];
+   const lines=[...participation,'Current shared plan: '+before.join(' / '),'Proposed shared plan:',...after.map((x,i)=>(i+1)+'. '+x)];
    show('Shared plan update. Review the new order and targets. Your existing sets and private notes will be preserved.',lines,{planRevision:result.planRevision});
-  }else show((a.role==='host'?'Hosting':'Participating in')+' an active shared workout. Your personal progress stays private.',labels(full.snapshot.slots));
+  }else show((a.role==='host'?'Hosting':'Participating in')+' an active shared workout. Your personal progress stays private.',[...participation,...labels(full.snapshot.slots)]);
  }
- // Read-only friend picker is an independent UI slice. No promotion
- // or journal mutation until the invitation coordinator is verified.
+ async function participantRows(t,sid){
+  if(!dropin)return [];
+  try{const row=(await dropin.list(t)).find(x=>x.lobbyId===sid);
+   if(!row)return ['Partner status unavailable.'];
+   const label=row.joinState==='pending'?'Invitation pending':row.joinState==='joined'?'Joined workout':'Invitation '+row.joinState;
+   return [row.peer.displayName+' · '+label];
+  }catch{return ['Partner status unavailable. Refresh to retry.']}
+ }
+ function peerAction(label,name,fn){
+  const li=el('li','connected-peer'),text=el('span',null,label),b=el('button','btn small',name);
+  b.type='button';b.addEventListener('click',fn);li.append(text,b);details.append(li);
+ }
+ async function sendInvitation(captured,peer,operationId=null){
+  if(busy||inviting||!dialog.open||!same(captured,ownContext())||!invitationFlow)return;
+  const seq=++epoch,t={ownerId:captured.ownerId,generation:captured.generation};
+  busy=true;inviting=true;show(operationId?'Recovering invitation…':'Sending invitation…');
+  const valid=()=>dialog.open&&seq===epoch&&sameWorkout(captured,ownContext());
+  try{
+   const result=operationId?await invitationFlow.retry(t,captured.workoutId,operationId):await invitationFlow.invite(t,captured.workoutId,peer);
+   if(!valid())return;
+   if(result.status!=='attached'||result.workoutId!==captured.workoutId||!ownContext().sessionId){show('Invitation needs recovery. Your workout remains available. Refresh to check the saved request.');return}
+   opened=ownContext();
+   const rows=await participantRows(t,opened.sessionId);
+   if(!valid())return;
+   show('Workout connected. You can continue training while your partner responds.',rows);
+  }catch(e){if(valid())show('Invitation could not be confirmed. Your workout remains available. Refresh to recover the original request.')}
+  finally{inviting=false;if(seq===epoch){busy=false;refresh.disabled=false;syncHeader()}}
+ }
+ // Opening the picker is read-only; only a deliberate Invite or Retry
+ // click can call the durable promotion coordinator.
  async function showFriends(){
   if(busy||!dialog.open||opened?.sessionId||!friendsFlow)return;
   const captured=opened,seq=++epoch;
   const valid=()=>dialog.open&&seq===epoch&&same(captured,ownContext());
   busy=true;show('Loading your friends…');
   try{
+   if(invitationFlow){
+    const t={ownerId:captured.ownerId,generation:captured.generation},pending=await invitationFlow.inspect(t,captured.workoutId);
+    if(!valid())return;
+    if(pending.status!=='ready'){
+     show('An existing invitation needs recovery before another can be sent.');
+     if(pending.operationId&&['prepared','sending','received','committing','attached'].includes(pending.status))peerAction('Saved invitation · '+pending.status,'Retry invitation',()=>sendInvitation(captured,null,pending.operationId));
+     return;
+    }
+   }
    const ok=await friendsFlow.refresh();
    if(!valid())return;
    if(!ok){show('Could not confirm friends. Refresh to retry.');return}
    const peers=friendsFlow.invitationCandidates();
-   show(peers.length?'Friends available to invite. Invitation sending is not enabled in this development checkpoint.':'No accepted friends available to invite.',peers.map(p=>p.displayName+' (@'+p.handle+')'));
+   show(peers.length?'Friends available to invite.':'No accepted friends available to invite.');
+   for(const p of peers){const label=p.displayName+' (@'+p.handle+')';if(invitationFlow)peerAction(label,'Invite',()=>sendInvitation(captured,p.publicId));else details.append(el('li',null,label))}
   }catch(e){if(valid())show('Could not load friends. Refresh to retry.')}
   finally{if(seq===epoch){busy=false;refresh.disabled=false;syncHeader()}}
  }
@@ -92,8 +133,10 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    const t={ownerId:captured.ownerId,generation:captured.generation};
    const full=await transport.structureSnapshot(t,captured.sessionId);
    if(!valid())return;
+   const participation=await participantRows(t,captured.sessionId);
+   if(!valid())return;
    const observed=core.reviewSharedStructure(t,full);
-   if(!choice||observed.status!=='review-required'||expected?.planRevision!==observed.planRevision){present(full,observed);return}
+   if(!choice||observed.status!=='review-required'||expected?.planRevision!==observed.planRevision){present(full,observed,participation);return}
    if(choice==='accept'&&(workoutSetEditSession||workoutHoldClock||firstExerciseWeightSeedTimers.size)){
     present(full,observed);status.textContent='Finish your current set edit or hold timer before applying shared changes.';return;
    }
@@ -110,7 +153,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   }
  }
  button.addEventListener('click',()=>{
-  if(button.hidden||dialog.open)return;
+  if(button.hidden||dialog.open||inviting)return;
   opened=ownContext();button.setAttribute('aria-expanded','true');dialog.showModal();
   if(opened.sessionId)request();else if(friendsFlow)showFriends();else show('This is a personal workout. Invite controls will be added in the next Connected interface checkpoint.');
  });
