@@ -1,0 +1,53 @@
+// Developer-only home completion card. Local evidence lookup is read-only.
+// No network on save, boot or display; sending requires an explicit action.
+function mountConnectedFinishPanel({getIdentity,flow}){
+ const home=document.getElementById('home');
+ if(!home||document.getElementById('connectedFinishPanel'))throw Error('Missing completion home entry');
+ const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
+ const panel=el('section',null,'card');panel.id='connectedFinishPanel';panel.hidden=true;panel.setAttribute('aria-label','Connected completion');
+ const title=el('h2','Connected completion'),status=el('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+ const actions=el('div',null,'actions');
+ panel.append(title,status,actions);home.insertBefore(panel,home.firstChild);
+ let epoch=0,busy=false,dirty=false,shown=null;
+ const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
+ const current=(t,n)=>n===epoch&&same(t,getIdentity());
+ function show(message){status.textContent=message;actions.replaceChildren();panel.hidden=false}
+ async function refresh({keepMessage=false}={}){
+  if(busy){dirty=true;return}
+  const t=getIdentity(),n=++epoch;
+  if(!same(shown,t)){panel.hidden=true;actions.replaceChildren();shown=t;keepMessage=false}
+  try{
+   const pending=await flow.pending(t);if(!current(t,n))return;
+   if(!pending.length){if(!keepMessage){panel.hidden=true;actions.replaceChildren()}return}
+   show('Your workout is saved on this device. Confirm completion with Connected when you have a connection.');
+   for(const entry of pending){
+    const b=el('button',entry.status==='finishing'?'Retry Connected completion':'Confirm Connected completion','btn secondary');
+    b.type='button';b.addEventListener('click',()=>finish(t,entry.operationId));actions.append(b);
+   }
+  }catch(e){if(current(t,n))show('Could not check saved Connected completion. Your workout history is unchanged.')}
+ }
+ async function finish(t,op){
+  if(busy||!same(t,getIdentity()))return;
+  const n=++epoch;busy=true;dirty=false;show('Confirming Connected completion… Your personal workout is already saved.');
+  let retry=false;
+  try{
+   const result=await flow.reconcile(t,op);if(!current(t,n))return;
+   if(result.status==='finished')show('Connected completion confirmed. Your partner can finish independently.');
+   else{show('Session changed. Your workout is saved. Retry to confirm completion.');retry=true}
+  }catch(e){
+   if(current(t,n)){show('Connected completion not confirmed. Your workout is saved. Retry when available.');retry=true}
+  }finally{
+   busy=false;
+   if(!current(t,n)){panel.hidden=true;actions.replaceChildren();void refresh();return}
+   if(retry){
+    const b=el('button','Retry Connected completion','btn secondary');b.type='button';b.addEventListener('click',()=>finish(t,op));actions.append(b);
+   }
+   if(dirty){dirty=false;if(!retry)void refresh({keepMessage:true})}
+  }
+ }
+ // state:saved is emitted only after the ordinary local write succeeds.
+ // Coalesce refreshes, never delay finalizeWorkout or its recap.
+ SwoleCatRuntime.events.addEventListener('state:saved',()=>{void refresh()});
+ void refresh();
+ return {refresh};
+}
