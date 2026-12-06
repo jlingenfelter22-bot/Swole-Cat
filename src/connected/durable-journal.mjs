@@ -107,7 +107,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    const c=clone(command);
    return transact(t,row=>{
     const p=operation(row,op);
-    if(!['attached','finishing'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||c.type!=='finish_self'||c.sessionId!==p.receipt.sessionId||!id(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<0||c.expectedRevision>=Number.MAX_SAFE_INTEGER||!exact(c.payload,['workoutId'])||c.payload.workoutId!==p.receipt.remoteWorkoutId)fail('Invalid finish reservation');
+    if(p.cancelRequested||!['attached','finishing'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||c.type!=='finish_self'||c.sessionId!==p.receipt.sessionId||!id(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<0||c.expectedRevision>=Number.MAX_SAFE_INTEGER||!exact(c.payload,['workoutId'])||c.payload.workoutId!==p.receipt.remoteWorkoutId)fail('Invalid finish reservation');
     if(p.finishCommand&&stable(p.finishCommand)!==stable(c))fail('Finish command already reserved');
     p.finishCommand=c;p.status='finishing';return p;
    });
@@ -120,7 +120,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   }),
   confirmFinished:(t,op,evidence)=>transact(t,row=>{
    const p=operation(row,op);
-   if(!['attached','finishing','closed'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='finished')fail('Invalid finish evidence');
+   if(p.cancelRequested||!['attached','finishing','closed'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='finished')fail('Invalid finish evidence');
    p.status='closed';return p;
   }),
   // Session-wide closure is independent of the owner's finished journal.
