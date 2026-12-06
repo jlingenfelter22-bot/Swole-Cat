@@ -76,11 +76,14 @@ async function open(account,index,generation){
     if(window.finishOffline)throw Error('Injected offline');
     const result=await net.session.command(t,command);
     if(window.loseFinishResponse){window.loseFinishResponse=false;throw Error('Injected lost finish response')}
+    if(command.type==='close'&&window.loseCloseResponse){window.loseCloseResponse=false;throw Error('Injected lost close response')}
     return result;
    }
   };
   const flow=createFinishRecovery({getIdentity:proofIdentity,journal,core:bridge,transport,makeOperationId:()=>crypto.randomUUID()});
-  window.finishPanel=mountConnectedFinishPanel({getIdentity:proofIdentity,flow});
+  const {createSessionClose}=await import('/src/connected/session-close.mjs');
+  const closeFlow=createSessionClose({getIdentity:proofIdentity,journal,core:bridge,transport:{...transport,participants:net.session.participants},makeOperationId:()=>crypto.randomUUID()});
+  window.finishPanel=mountConnectedFinishPanel({getIdentity:proofIdentity,flow,closeFlow});
  });
  return {ctx,p};
 }
@@ -397,6 +400,11 @@ try{
  assert.deepEqual(confirmedFinish.finishCommand,uncertainFinish.finishCommand);
  assert.deepEqual((await read(a.p)).sessions.find(s=>s.id===hostId),savedHost.sessions.find(s=>s.id===hostId));
  assert.equal((await b.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).viewer.status,'active');
+ // The host cannot close while the guest is still active.
+ await reopenedFinish.getByRole('button',{name:'Check and close shared session',exact:true}).click();
+ await reopenedFinish.getByText('Your partner is still training.',{exact:false}).waitFor();
+ assert.equal((await a.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).status,'active');
+ assert.equal((await a.p.evaluate(async()=> (await journal.inspect(identity())).operations[0])).closeCommand,undefined);
  const guestId=await b.p.evaluate(()=>{
   const id=state.activeWorkout.id;finalizeWorkout(false);finalizeWorkout(false);closeModal();return id;
  });
@@ -414,6 +422,60 @@ try{
   assert.equal(disk.activeWorkout,null);
  }
  console.log('CONNECTED_TWO_BROWSER_PRIVATE_HISTORY_PASS');
+ // Confirm session closure after both participants finish. Drop the
+ // response after commit, then recover from the persistent browser profile.
+ await a.p.evaluate(()=>{window.loseCloseResponse=true});
+ await reopenedFinish.getByRole('button',{name:'Retry shared session closure',exact:true}).click();
+ await reopenedFinish.getByText('Shared session closure not confirmed.',{exact:false}).waitFor();
+ const uncertainClose=await a.p.evaluate(async()=> (await journal.inspect(identity())).operations[0]);
+ assert.equal(uncertainClose.status,'closed');
+ assert.equal(uncertainClose.sessionClosed,undefined);
+ assert.equal(uncertainClose.closeCommand.type,'close');
+ assert.equal((await b.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).status,'closed');
+ await a.ctx.close();contexts.delete(a.ctx);
+ a=await open(accounts[0],0,'host-close-reopen');
+ const closePanel=a.p.locator('#connectedFinishPanel');
+ await closePanel.getByRole('button',{name:'Retry shared session closure',exact:true}).click();
+ await closePanel.getByText('Shared session closed.',{exact:false}).waitFor();
+ const closedEntry=await a.p.evaluate(async()=> (await journal.inspect(identity())).operations[0]);
+ assert.equal(closedEntry.sessionClosed,true);
+ assert.deepEqual(closedEntry.closeCommand,uncertainClose.closeCommand);
+ console.log('CONNECTED_TWO_BROWSER_UI_SESSION_CLOSE_PASS');
+ // Both people join a second session using the same accounts and local
+ // histories. No deleting state, friendships, or earlier journal entries.
+ {
+  const oldHost=await read(a.p),oldGuest=await read(b.p);
+  await a.p.evaluate(id=>{
+   const completed=state.sessions.find(s=>s.id===id);
+   if(!completed)throw Error('Missing completed workout');
+   startRoutineFresh(completed.routineId,completed.programId);
+  },hostId);
+  const panel=a.p.locator('#connectedWorkoutDialog');
+  await a.p.locator('#connectedWorkoutBtn').click();
+  await panel.getByRole('button',{name:'Invite',exact:true}).click();
+  await panel.getByText('Workout connected.',{exact:false}).waitFor();
+  const secondSid=await a.p.evaluate(()=>state.activeWorkout.connectedLocalProof.association.sessionId);
+  assert.notEqual(secondSid,sid);
+  await panel.getByRole('button',{name:'Close',exact:true}).click();
+  const incoming=b.p.locator('#incomingWorkoutDialog');
+  await b.p.locator('#incomingWorkoutBtn').click();
+  await incoming.getByRole('button',{name:'Join workout',exact:true}).click();
+  await b.p.waitForFunction(()=>activeViewId()==='workout'&&!!state.activeWorkout&&!document.getElementById('incomingWorkoutDialog').open);
+  const secondHost=await read(a.p),secondGuest=await read(b.p);
+  assert.notEqual(secondHost.activeWorkout.id,hostId);
+  assert.notEqual(secondGuest.activeWorkout.id,guestId);
+  assert.equal(secondGuest.activeWorkout.connectedLocalProof.association.sessionId,secondSid);
+  assert.deepEqual(secondHost.sessions,oldHost.sessions);
+  assert.deepEqual(secondGuest.sessions,oldGuest.sessions);
+  for(const x of [a,b]){
+   const entries=await x.p.evaluate(async()=> (await journal.inspect(identity())).operations);
+   assert.equal(entries.length,2);assert.equal(entries[0].status,'closed');assert.equal(entries[1].status,'attached');
+   assert.equal(entries[1].receipt.sessionId,secondSid);
+  }
+  assert.equal((await a.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).status,'closed');
+  console.log('CONNECTED_TWO_BROWSER_UI_REPEAT_SESSION_PASS');
+ }
+
  console.log('CONNECTED_TWO_BROWSER_CORE_PASS');
  // Separate two-slot fixture. No changes to either of the prior accounts.
  const h=await open(accounts[2],2,'batch-host'),g=await open(accounts[3],3,'batch-guest');
