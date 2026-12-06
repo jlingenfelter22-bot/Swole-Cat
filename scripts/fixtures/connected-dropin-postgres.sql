@@ -1,0 +1,135 @@
+-- Phase 04b disposable DB fixture ONLY; synthetic auth, no deployment.
+begin;
+set local role connected_fixture_owner;
+alter table connected_identity_private.workout_lobbies add column mode text not null default 'prestart' check(mode in ('prestart','dropin'));
+alter table connected_identity_private.workout_lobbies add column join_state text check(join_state in ('pending','joined','cancelled','declined'));
+alter table connected_identity_private.workout_lobbies add column join_operation uuid;
+create table connected_identity_private.promotion_cancellations(
+ owner_id uuid not null references connected_identity_private.profiles(owner_id),
+ operation_id uuid not null, primary key(owner_id,operation_id)
+);
+alter table connected_identity_private.promotion_cancellations enable row level security;
+revoke all on connected_identity_private.promotion_cancellations from public,anon,authenticated;
+
+-- Only actually joined members receive session snapshots. Pending drop-in
+-- guests see an invite, not a session or the host's plan.
+create or replace function connected_fixture_private.can_read(p_session text,p_actor uuid)
+returns boolean language plpgsql volatile security invoker set search_path='' as $$
+declare l connected_identity_private.workout_lobbies%rowtype;
+begin
+ select * into l from connected_identity_private.workout_lobbies where lobby_id::text=p_session;
+ if not found then return connected_fixture_private.legacy_can_read(p_session,p_actor); end if;
+ return l.status='started' and p_actor in(l.host_id,l.guest_id)
+ and connected_identity_private.lobby_access(l)
+ and (l.mode='prestart' or p_actor=l.host_id or l.join_state='joined')
+ and exists(select 1 from connected_fixture_private.members m where m.session_id=p_session and m.owner_id=p_actor and m.status in('active','finished'));
+end $$;
+-- Separate projection for drop-in invitations, so old prestart controller
+-- never misinterprets a pending invitation as an already joined workout.
+create or replace function connected_identity_api.workout_lobbies()
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare a uuid:=auth.uid(); result jsonb;
+begin
+ perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
+ if a is null or not connected_identity_private.social_active(a) then raise exception 'access denied' using errcode='42501'; end if;
+ select coalesce(jsonb_agg(connected_identity_private.lobby_json(l,a) order by l.expires_at),'[]'::jsonb) into result
+ from connected_identity_private.workout_lobbies l where a in(l.host_id,l.guest_id) and l.mode='prestart'
+ and connected_identity_private.lobby_access(l)
+ and (l.status<>'started' or exists(select 1 from connected_fixture_private.sessions s where s.session_id=l.lobby_id::text and s.status='active'));
+ return result;
+end $$;
+create function connected_identity_api.promote_workout(p_peer uuid,p_operation uuid,p_slots jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare a uuid:=auth.uid(); l connected_identity_private.workout_lobbies%rowtype; s connected_fixture_private.sessions%rowtype; m connected_fixture_private.members%rowtype; r jsonb;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(741003,1);
+ if a is null or p_operation is null or not connected_identity_private.social_active(a) then raise exception 'access denied' using errcode='42501'; end if;
+ if exists(select 1 from connected_identity_private.promotion_cancellations where owner_id=a and operation_id=p_operation) then raise exception 'operation cancelled' using errcode='42501'; end if;
+ select * into l from connected_identity_private.workout_lobbies where host_id=a and operation_id=p_operation;
+ if found then
+  if l.mode<>'dropin' or l.slots is distinct from p_slots or not exists(select 1 from connected_identity_private.profiles where owner_id=l.guest_id and public_id=p_peer) then raise exception 'operation reused' using errcode='22023'; end if;
+  if not connected_identity_private.lobby_access(l) then raise exception 'access denied' using errcode='42501'; end if;
+ else
+  -- Reuse validated friend/plan/one-active-lobby checks and operation key.
+  r:=connected_identity_api.invite_workout(p_peer,p_operation,p_slots);
+  select * into strict l from connected_identity_private.workout_lobbies where lobby_id=(r->>'lobbyId')::uuid;
+  insert into connected_fixture_private.accounts(owner_id,eligible) values(l.host_id,true),(l.guest_id,true)
+   on conflict(owner_id) do update set eligible=true;
+  insert into connected_fixture_private.sessions(session_id,host_id,status,slots) values(l.lobby_id::text,a,'active',l.slots);
+  insert into connected_fixture_private.members(session_id,owner_id,participant_id,workout_id,role,status)
+   values(l.lobby_id::text,a,gen_random_uuid()::text,gen_random_uuid()::text,'host','active');
+  update connected_identity_private.workout_lobbies set mode='dropin',status='started',join_state='pending',revision=revision+1 where lobby_id=l.lobby_id returning * into l;
+ end if;
+ select * into strict s from connected_fixture_private.sessions where session_id=l.lobby_id::text for update;
+ select * into strict m from connected_fixture_private.members where session_id=s.session_id and owner_id=a;
+ if s.status<>'active' or m.status<>'active' or l.join_state in ('cancelled','declined') or (l.join_state='pending' and l.expires_at<=clock_timestamp()) then raise exception 'access denied' using errcode='42501'; end if;
+ return jsonb_build_object('ownerId',a,'operationId',p_operation,'sessionId',s.session_id,'participantId',m.participant_id,'remoteWorkoutId',m.workout_id,'role',m.role,'status',m.status,'revision',s.revision,'planRevision',s.plan_revision,'slots',s.slots);
+end $$;
+create function connected_identity_api.dropin_invites()
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare a uuid:=auth.uid(); result jsonb;
+begin
+ perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
+ if a is null or not connected_identity_private.social_active(a) then raise exception 'access denied' using errcode='42501'; end if;
+ select coalesce(jsonb_agg(connected_identity_private.lobby_json(l,a)||jsonb_build_object('joinState',l.join_state) order by l.expires_at),'[]'::jsonb) into result
+ from connected_identity_private.workout_lobbies l join connected_fixture_private.sessions s on s.session_id=l.lobby_id::text
+ where a in(l.host_id,l.guest_id) and l.mode='dropin' and connected_identity_private.lobby_access(l) and s.status='active'
+ and ((l.join_state='joined' and exists(select 1 from connected_fixture_private.members m where m.session_id=s.session_id and m.owner_id=a and m.status in ('active','finished'))) or (l.join_state='pending' and l.expires_at>clock_timestamp() and exists(select 1 from connected_fixture_private.members h where h.session_id=s.session_id and h.owner_id=l.host_id and h.status='active')));
+ return result;
+end $$;
+create function connected_identity_api.join_dropin(p_lobby uuid,p_revision bigint,p_operation uuid)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare a uuid:=auth.uid(); l connected_identity_private.workout_lobbies%rowtype; s connected_fixture_private.sessions%rowtype; m connected_fixture_private.members%rowtype;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(741003,1);
+ if a is null or p_operation is null then raise exception 'access denied' using errcode='42501'; end if;
+ select * into l from connected_identity_private.workout_lobbies where lobby_id=p_lobby and guest_id=a and mode='dropin' for update;
+ if not found or not connected_identity_private.lobby_access(l) then raise exception 'access denied' using errcode='42501'; end if;
+ select * into strict s from connected_fixture_private.sessions where session_id=l.lobby_id::text for update;
+ if s.status<>'active' then raise exception 'access denied' using errcode='42501'; end if;
+ if l.join_state='joined' and l.join_operation=p_operation and p_revision=l.revision-1 then
+  select * into m from connected_fixture_private.members where session_id=s.session_id and owner_id=a and status='active';
+  if not found then raise exception 'access denied' using errcode='42501'; end if;
+  return jsonb_build_object('sessionId',s.session_id,'participantId',m.participant_id,'remoteWorkoutId',m.workout_id);
+ end if;
+ if l.join_state<>'pending' or l.expires_at<=clock_timestamp() or not exists(select 1 from connected_fixture_private.members h where h.session_id=s.session_id and h.owner_id=l.host_id and h.status='active') then raise exception 'access denied' using errcode='42501'; end if;
+ if p_revision is distinct from l.revision then raise exception 'stale revision' using errcode='40001'; end if;
+ insert into connected_fixture_private.members(session_id,owner_id,participant_id,workout_id,role,status,authority_revision)
+ values(s.session_id,a,gen_random_uuid()::text,gen_random_uuid()::text,'participant','active',s.revision+1) returning * into m;
+ update connected_fixture_private.sessions set revision=revision+1 where session_id=s.session_id;
+ insert into connected_fixture_private.events values(s.session_id,s.revision+1,a,'join_dropin');
+ update connected_identity_private.workout_lobbies set join_state='joined',join_operation=p_operation,revision=revision+1 where lobby_id=p_lobby;
+ return jsonb_build_object('sessionId',s.session_id,'participantId',m.participant_id,'remoteWorkoutId',m.workout_id);
+end $$;
+-- Cancel even before delayed creation. Never cancel a joined session using
+-- this endpoint; existing membership/finish lifecycle must be used instead.
+create function connected_identity_api.cancel_promotion(p_operation uuid)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare a uuid:=auth.uid(); l connected_identity_private.workout_lobbies%rowtype;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(741003,1);
+ if a is null or p_operation is null or not exists(select 1 from connected_identity_private.profiles where owner_id=a) then raise exception 'access denied' using errcode='42501'; end if;
+ select * into l from connected_identity_private.workout_lobbies where host_id=a and operation_id=p_operation for update;
+ if found then
+  if l.mode<>'dropin' or l.join_state='joined' then raise exception 'access denied' using errcode='42501'; end if;
+  update connected_identity_private.workout_lobbies set join_state='cancelled',status='cancelled',revision=revision+1 where lobby_id=l.lobby_id and status<>'cancelled';
+  update connected_fixture_private.sessions set status='closed',revision=revision+1,topic_generation=topic_generation+1 where session_id=l.lobby_id::text and status='active';
+ end if;
+ insert into connected_identity_private.promotion_cancellations values(a,p_operation) on conflict do nothing;
+ return jsonb_build_object('ownerId',a,'operationId',p_operation,'terminal',true);
+end $$;
+create function connected_identity_api.decline_dropin(p_lobby uuid,p_revision bigint)
+returns boolean language plpgsql volatile security definer set search_path='' as $$
+declare a uuid:=auth.uid(); l connected_identity_private.workout_lobbies%rowtype;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(741003,1);
+ if a is null then raise exception 'access denied' using errcode='42501'; end if;
+ select * into l from connected_identity_private.workout_lobbies where lobby_id=p_lobby and guest_id=a and mode='dropin' for update;
+ if not found or l.join_state<>'pending' then raise exception 'access denied' using errcode='42501'; end if;
+ if p_revision is distinct from l.revision then raise exception 'stale revision' using errcode='40001'; end if;
+ update connected_identity_private.workout_lobbies set join_state='declined',revision=revision+1 where lobby_id=p_lobby;
+ return true;
+end $$;
+revoke all on function connected_identity_api.promote_workout(uuid,uuid,jsonb),connected_identity_api.dropin_invites(),connected_identity_api.join_dropin(uuid,bigint,uuid),connected_identity_api.cancel_promotion(uuid),connected_identity_api.decline_dropin(uuid,bigint) from public,anon,authenticated;
+grant execute on function connected_identity_api.promote_workout(uuid,uuid,jsonb),connected_identity_api.dropin_invites(),connected_identity_api.join_dropin(uuid,bigint,uuid),connected_identity_api.cancel_promotion(uuid),connected_identity_api.decline_dropin(uuid,bigint) to authenticated;
+commit;

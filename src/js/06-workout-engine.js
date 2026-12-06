@@ -2056,6 +2056,7 @@ function finalizeWorkout(updateRoutine=false){
   programId:w.programId||null,programPhase:w.programPhase==='deload'?'deload':'normal',
   programWeekKey:w.programWeekKey||null,programWeekIndex:w.programWeekIndex||null,
   status:'finished',date:end.toISOString(),startDate:w.startDate,durationMinutes:duration,exercises:w.exercises};
+ if(connectedLocalProofHooks)connectedLocalProofHooks.stageFinish(w,session);
  const progressHighlights=sessionProgressHighlights(session,state.sessions);
  state.sessions=[...state.sessions,session];
  advanceProgramAfterWorkout(session);

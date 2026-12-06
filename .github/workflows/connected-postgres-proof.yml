@@ -1,0 +1,129 @@
+name: Connected isolated PostgreSQL safety proof
+
+on:
+  pull_request:
+    branches: [stabilization-v0.95-updater-audit]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connected-pg-proof-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-proof:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: connected_isolated_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: connected-fixture-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d connected_isolated_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - name: Checkout exact Connected head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned fixture driver
+        run: python -m pip install --disable-pip-version-check psycopg2-binary==2.9.10
+      - name: Run abstract ordering model
+        run: node scripts/connected-sync-order-model.mjs
+      - name: Test non-destructive snapshot reconciliation model
+        run: node scripts/connected-reconciliation-model.mjs
+      - name: Test Connected measurement consistency
+        run: node scripts/connected-measurement-stress.mjs
+      - name: Test owner-bound local workspace and publication recovery
+        run: node scripts/connected-owner-workspace-stress.mjs
+      - name: Test Connected command and reference permission contract
+        run: node scripts/connected-command-contract-stress.mjs
+      - name: Test revision-bound shared edit drafts
+        run: node scripts/connected-shared-edit-draft-stress.mjs
+      - name: Test independent replacement lineage reconciliation
+        run: node scripts/connected-replacement-lineages-stress.mjs
+      - name: Test two-person Connected session and local reconciliation
+        run: node scripts/connected-coop-prototype-stress.mjs
+      - name: Test actual independent transactions and RLS fixtures
+        run: python scripts/connected-postgres-order-proof.py
+      - name: Test database-backed Connected session commands and access
+        run: python scripts/connected-session-postgres-proof.py
+      - name: Test Connected identity contract
+        run: node scripts/connected-identity-contract-stress.mjs
+      - name: Test database-backed Connected profile and discovery
+        run: python scripts/connected-identity-postgres-proof.py
+      - name: Test Connected profile onboarding and owner-bound transport flow
+        run: node scripts/connected-profile-flow-stress.mjs
+      - name: Test Connected friendship requests and privacy graph
+        run: python scripts/connected-friends-postgres-proof.py
+      - name: Test Connected Friends controller and accepted partner picker
+        run: node scripts/connected-friends-flow-stress.mjs
+      - name: Test friendship-backed workout lobby and session lifecycle
+        run: python scripts/connected-lobby-postgres-proof.py
+      - name: Test Connected functional lobby and launch handoff
+        run: node scripts/connected-lobby-flow-stress.mjs
+      - name: Test existing personal workout promotion and atomic association
+        run: node scripts/connected-workout-promotion-stress.mjs
+      - name: Test active-host drop-in lifecycle and join transactions
+        run: python scripts/connected-dropin-postgres-proof.py
+      - name: Test owner-bound guest drop-in handoff
+        run: node scripts/connected-dropin-handoff-stress.mjs
+      - name: Build actual core bundle for isolated local integration
+        run: npm run build:web && node --check www/app.js
+      - name: Install pinned DOM fixture dependency
+        run: npm install --no-save --package-lock=false jsdom@24.1.3 fake-indexeddb@6.2.4 playwright@1.56.1
+      - name: Test actual core local association, reload and completion
+        run: node scripts/connected-core-local-proof-stress.mjs
+      - name: Test guest launch against actual core progression and persistence
+        run: node scripts/connected-guest-core-stress.mjs
+      - name: Test transactional Connected journal and recovery
+        run: node scripts/connected-durable-journal-stress.mjs
+      - name: Test recoverable journal to actual guest core commit
+        run: node scripts/connected-guest-recovery-stress.mjs
+
+      - name: Prepare bundled DOM smoke-test fixture
+        run: |
+          node <<'JS'
+          const fs=require('fs');
+          let html=fs.readFileSync('www/index.html','utf8');
+          const css=fs.readFileSync('www/app.css','utf8').replace(/<\/style/gi,'<\\/style');
+          const js=fs.readFileSync('www/app.js','utf8').replace(/<\/script/gi,'<\\/script');
+          const testRuntime=fs.readFileSync('scripts/test-runtime-fixture.js','utf8').replace(/<\/script/gi,'<\\/script');
+          html=html.replace('<link rel="stylesheet" href="./app.css">',()=>`<style>${css}</style>`);
+          html=html.replace('<script src="./app.js"></script>',()=>`<script>${js}</script><script>${testRuntime}</script>`);
+          fs.writeFileSync('/tmp/swole-cat-test.html',html);
+          JS
+
+      - name: Verify ordinary workout flow with Connected disabled
+        run: node scripts/beta-live-workout-flow-stress.mjs
+      - name: Verify ordinary account lifecycle
+        run: node scripts/cloud-account-lifecycle-stress.mjs
+      - name: Verify ordinary backup and restore
+        run: node scripts/cloud-backup-stress.mjs
+      - name: Verify ordinary private record sync
+        run: node scripts/cloud-sync-stress.mjs
+      - name: Test recoverable journal to actual host core commit
+        run: node scripts/connected-host-recovery-stress.mjs
+      - name: Test durable host invitation coordinator and explicit retry
+        run: node scripts/connected-host-invitation-stress.mjs
+      - name: Install pinned Chromium browser fixture
+        run: npx playwright install --with-deps chromium
+      - name: Test real Chromium storage, writer lease and recovery
+        run: node scripts/connected-browser-storage-stress.mjs
+      - name: Test credential-bound HTTP and two-browser core integration
+        run: python scripts/connected-http-transport-proof.py
