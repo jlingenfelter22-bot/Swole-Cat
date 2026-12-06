@@ -47,6 +47,7 @@ ROUTES = {
     "promote": (API + ".promote_workout", ("peer", "operationId", "slots"), (2,)),
     "dropin_invites": (API + ".dropin_invites", (), ()),
     "join_dropin": (API + ".join_dropin", ("lobbyId", "revision", "operationId"), ()),
+    "decline_dropin": (API + ".decline_dropin", ("lobbyId", "revision"), ()),
     "snapshot": ("connected_fixture_api.snapshot", ("sessionId",), ()),
     "structure_snapshot": ("connected_fixture_api.structure_snapshot", ("sessionId",), ()),
     "command": ("connected_fixture_api.command", ("sessionId", "operationId", "revision", "type", "payload"), (4,)),
