@@ -36,7 +36,11 @@ async function open(account,index,generation){
   window.net=createIsolatedHttpTransport({baseUrl,getIdentity:proofIdentity,getCredential:async t=>({...t,token})});
  },{token:account.token,baseUrl});
  await p.addScriptTag({url:origin+'/dev/connected/workout-panel-proof.js'});
- await p.evaluate(()=>window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session}));
+ await p.evaluate(async()=>{
+  const {createFriendsFlow}=await import('/src/connected/friends-flow.mjs');
+  const friendsFlow=createFriendsFlow({getIdentity:proofIdentity,transport:net.friends});
+  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow});
+ });
  return {ctx,p};
 }
 const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')));
@@ -54,13 +58,24 @@ try{
  }
  const request=await a.p.evaluate(peer=>net.friends.request(identity(),peer),profiles[1].publicId);
  await b.p.evaluate(r=>net.friends.respond(identity(),{requestId:r.requestId,revision:r.revision,action:'accept'}),request);
- const promoted=await a.p.evaluate(async peer=>{
-  const fixture=installRegressionFixturePlan(),r=fixture.routines[0],bench=allExercises().find(e=>e.name==='Barbell Bench Press').id;
-  // Narrow the test to one real catalog exercise supported by fixture SQL.
-  if(bench!=='lib_0')throw Error('Fixture catalog changed');
-  r.exercises=r.exercises.filter(e=>e.exerciseId===bench);
-  if(r.exercises.length!==1)throw Error('Missing fixture bench');
+ // The solo header can read accepted friends, but must not create any
+ // remote session or durable promotion operation just by opening it.
+ await a.p.evaluate(()=>{
+  const fixture=installRegressionFixturePlan(),r=fixture.routines[0];
+  r.exercises=r.exercises.filter(e=>e.exerciseId==='lib_0');
   save();startRoutineFresh(r.id,fixture.program.id);
+ });
+ const soloButton=a.p.locator('#connectedWorkoutBtn'),soloDialog=a.p.locator('#connectedWorkoutDialog');
+ await soloButton.click();
+ await a.p.waitForFunction(()=>{const n=document.querySelector('#connectedWorkoutDialog [role="status"]');return n&&n.textContent&&!n.textContent.includes('Loading your friends')},{},{timeout:10000});
+ assert.match(await soloDialog.locator('[role="status"]').textContent(),/Friends available to invite/);
+ assert(await soloDialog.getByText('Browser Fixture 1 (@browser_fixture_1)',{exact:true}).isVisible());
+ assert.equal(await soloDialog.getByRole('button',{name:'Apply changes'}).isVisible(),false);
+ assert.equal(await a.p.evaluate(async()=> (await journal.inspect(identity())).operations.length),0);
+ await soloDialog.getByRole('button',{name:'Close',exact:true}).click();
+ console.log('CONNECTED_TWO_BROWSER_FRIEND_PICKER_PASS');
+ const promoted=await a.p.evaluate(async peer=>{
+  if(state.activeWorkout?.exercises.length!==1||state.activeWorkout.exercises[0].exerciseId!=='lib_0')throw Error('Missing solo fixture bench');
   const t=identity(),op=crypto.randomUUID();
   const w=state.activeWorkout,set=w.exercises[0].sets[0];
   updateSet(0,0,'weight','145');updateSet(0,0,'reps','9');toggleSet(0,0);startRestTimer(120);
