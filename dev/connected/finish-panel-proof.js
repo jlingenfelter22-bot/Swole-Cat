@@ -8,6 +8,7 @@ function mountConnectedFinishPanel({getIdentity,flow}){
  const title=el('h2','Connected completion'),status=el('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  const actions=el('div',null,'actions');
  panel.append(title,status,actions);home.insertBefore(panel,home.firstChild);
+ const style=el('style');style.textContent='#connectedFinishPanel[hidden]{display:none!important}';document.head.append(style);
  let epoch=0,busy=false,dirty=false,shown=null;
  const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
  const current=(t,n)=>n===epoch&&same(t,getIdentity());
