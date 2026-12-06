@@ -101,6 +101,28 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
     p.localWorkoutId=e.localWorkoutId;p.status='attached';return p;
    });
   },
+  // Completion is separate from promotion/join. Persist exact finish
+  // command before sending; only authenticated terminal evidence closes it.
+  async reserveFinish(t,op,command){
+   const c=clone(command);
+   return transact(t,row=>{
+    const p=operation(row,op);
+    if(!['attached','finishing'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||c.type!=='finish_self'||c.sessionId!==p.receipt.sessionId||!id(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<0||c.expectedRevision>=Number.MAX_SAFE_INTEGER||!exact(c.payload,['workoutId'])||c.payload.workoutId!==p.receipt.remoteWorkoutId)fail('Invalid finish reservation');
+    if(p.finishCommand&&stable(p.finishCommand)!==stable(c))fail('Finish command already reserved');
+    p.finishCommand=c;p.status='finishing';return p;
+   });
+  },
+  // Only a definitive stale-revision rejection of the exact command
+  // permits a future explicit attempt at a new revision.
+  rejectStaleFinish:(t,op,command)=>transact(t,row=>{
+   const p=operation(row,op);if(p.status!=='finishing'||stable(p.finishCommand)!==stable(command))fail('Finish reservation changed');
+   delete p.finishCommand;p.status='attached';return p;
+  }),
+  confirmFinished:(t,op,evidence)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(!['attached','finishing','closed'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='finished')fail('Invalid finish evidence');
+   p.status='closed';return p;
+  }),
   cancel:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.status==='closed')return p;p.status='cleanup';return p}),
   // Terminal evidence must come from trusted authenticated transport and
   // prevent delayed create/join. Missing snapshot is not terminal evidence.
