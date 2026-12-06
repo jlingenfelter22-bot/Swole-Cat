@@ -761,7 +761,15 @@ try{
  const hp=latePair.x.p,hostPanel=hp.locator('#connectedWorkoutDialog'),guestPanel=lp.locator('#connectedWorkoutDialog');
  const grant=hostPanel.getByRole('button',{name:'Allow shared workout editing',exact:true});
  const revoke=hostPanel.getByRole('button',{name:'Revoke shared workout editing',exact:true});
- await lp.evaluate(()=>{updateSet(0,0,'weight','65');updateSet(0,0,'reps','11');toggleSet(0,0);save()});
+ // Complete the same first-weight autofill that a real weight input blur
+ // commits, before taking the private-data baseline. Do not mask differences
+ // from the subsequent permission operations by ignoring weight fields.
+ await lp.evaluate(()=>{
+  updateSet(0,0,'weight','65');commitFirstExerciseWeightAutofill(0,0);
+  updateSet(0,0,'reps','11');toggleSet(0,0);
+  if(firstExerciseWeightSeedTimers.size)throw Error('Unexpected pending weight autofill');
+  if(!save())throw Error('Permission fixture baseline save failed');
+ });
  const beforePermissions=await read(lp);
  await hp.locator('#connectedWorkoutBtn').click();
  await grant.waitFor();
