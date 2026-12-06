@@ -35,12 +35,15 @@ async function open(account,index,generation){
   const {createIsolatedHttpTransport}=await import('/src/connected/isolated-http-transport.mjs');
   window.net=createIsolatedHttpTransport({baseUrl,getIdentity:proofIdentity,getCredential:async t=>({...t,token})});
  },{token:account.token,baseUrl});
+ await p.addScriptTag({url:origin+'/dev/connected/workout-panel-proof.js'});
+ await p.evaluate(()=>window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net}));
  return {ctx,p};
 }
 const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')));
 let a,b;
 try{
  a=await open(accounts[0],0,'host-first');b=await open(accounts[1],1,'guest-first');
+ assert.equal(await a.p.locator('#connectedWorkoutBtn').isVisible(),false);
  const profiles=[];
  for(const [i,x] of [a,b].entries()){
   profiles.push(await x.p.evaluate(async i=>{
@@ -574,6 +577,38 @@ try{
  assert.deepEqual(ga.mapping[0],{slotId:mixed.terminalId,occurrenceId:null,declined:true});
  assert(ga.personalContinuations.some(x=>x.slotId===mixed.oldId));
  console.log('CONNECTED_TWO_BROWSER_UNIFIED_STRUCTURE_PASS');
+ // Functional header integration on narrow Android-like viewports.
+ await h.p.setViewportSize({width:360,height:800});
+ await h.p.evaluate(()=>{go('workout');renderWorkout();updateActiveWorkoutChrome();connectedPanel.syncHeader()});
+ const connectedButton=h.p.locator('#connectedWorkoutBtn');
+ assert(await connectedButton.isVisible());
+ assert.equal(await connectedButton.evaluate(n=>n.previousElementSibling.id==='resumeWorkoutBtn'&&n.nextElementSibling.classList.contains('settings-header-control')),true);
+ assert.equal(await h.p.evaluate(()=>{
+  const controls=['#resumeWorkoutBtn','#connectedWorkoutBtn','.settings-header-control'].map(sel=>document.querySelector(sel).getBoundingClientRect());
+  return controls.every(x=>x.left>=0&&x.right<=innerWidth&&x.width>0)&&controls.every((x,i)=>!i||x.left>=controls[i-1].right);
+ }),true);
+ const beforePanel=await h.p.evaluate(()=>({id:state.activeWorkout.id,deadline:restDeadlineMs}));
+ await connectedButton.click();
+ const dialog=h.p.locator('#connectedWorkoutDialog');
+ await dialog.getByText('Hosting an active shared workout.',{exact:false}).waitFor();
+ await dialog.getByRole('button',{name:'Close',exact:true}).click();
+ assert.equal(await dialog.isVisible(),false);
+ assert.equal(await h.p.evaluate(()=>document.activeElement.id),'connectedWorkoutBtn');
+ // Authorized remote target modification followed by actual button clicks.
+ await h.p.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),slot=s.slots[0];
+  await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'change_targets',payload:{slotId:slot.slotId,workingSets:slot.workingSets,min:8,max:12}});
+ },batchSid);
+ await connectedButton.click();
+ await dialog.getByRole('button',{name:'Apply changes'}).waitFor();
+ assert.equal(await connectedButton.getAttribute('data-pending'),'true');
+ await dialog.getByRole('button',{name:'Apply changes'}).click();
+ await dialog.getByText('Shared changes applied.',{exact:false}).waitFor();
+ assert.equal(await connectedButton.getAttribute('data-pending'),'false');
+ assert.deepEqual(await h.p.evaluate(()=>({id:state.activeWorkout.id,deadline:restDeadlineMs})),beforePanel);
+ await dialog.getByRole('button',{name:'Close',exact:true}).click();
+ assert.equal(await dialog.isVisible(),false);
+ console.log('CONNECTED_TWO_BROWSER_HEADER_PANEL_PASS');
 
 
 
