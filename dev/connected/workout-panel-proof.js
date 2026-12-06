@@ -27,6 +27,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport}){
  #connectedWorkoutDialog .connected-panel-list li{padding:10px;border:1px solid #314258;border-radius:6px;background:#111b29}
  #connectedWorkoutDialog .connected-panel-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
  #connectedWorkoutDialog button{min-height:44px}
+ #connectedWorkoutDialog button[hidden]{display:none!important}
  #connectedWorkoutDialog .connected-panel-close{min-width:44px}
  @media(max-width:360px){#connectedWorkoutBtn{width:36px;min-width:36px;height:38px}}
  `;document.head.append(style);
@@ -61,7 +62,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport}){
   const a=association();
   if(result.status==='review-required'){
    const before=labels(a.slots),after=labels(full.snapshot.slots);
-   const lines=after.map((x,i)=>(i+1)+'. '+x);
+   const lines=['Current shared plan: '+before.join(' / '),'Proposed shared plan:',...after.map((x,i)=>(i+1)+'. '+x)];
    show('Shared plan update. Review the new order and targets. Your existing sets and private notes will be preserved.',lines,{planRevision:result.planRevision});
   }else show((a.role==='host'?'Hosting':'Participating in')+' an active shared workout. Your personal progress stays private.',labels(full.snapshot.slots));
  }
@@ -81,7 +82,9 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport}){
    }
    const result=core.reviewSharedStructure(t,full,{planRevision:expected.planRevision,choice});
    if(result.status==='controls-busy'){present(full,observed);status.textContent='Workout controls are busy. Try again after your current input settles.';return}
-   if(result.status==='applied'&&activeViewId()==='workout')renderWorkout();
+   if(result.status==='applied'&&activeViewId()==='workout'){
+    try{renderWorkout()}catch(e){show('Shared changes were saved. Reopen the workout view to refresh the display.',labels(full.snapshot.slots));return}
+   }
    show(result.status==='declined'?'Your personal workout was kept.':'Shared changes applied. Your existing work was preserved.',labels(full.snapshot.slots));
   }catch(e){
    if(valid())show(e?.code==='42501'?'Shared workout access is unavailable. Your personal workout is unchanged.':'Could not review the shared plan safely. Your personal workout is unchanged. Refresh to retry.');
