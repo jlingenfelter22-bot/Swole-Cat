@@ -39,7 +39,15 @@ async function open(account,index,generation){
  await p.evaluate(async()=>{
   const {createFriendsFlow}=await import('/src/connected/friends-flow.mjs');
   const friendsFlow=createFriendsFlow({getIdentity:proofIdentity,transport:net.friends});
-  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow});
+  const {createHostInvitation}=await import('/src/connected/host-invitation.mjs');
+  // Only this test wrapper can deliberately discard a committed response.
+  const promotion={async promote(t,intent){
+   const proof=await net.dropin.promote(t,intent);
+   if(window.losePromotionResponse){window.losePromotionResponse=false;throw Error('Injected lost response after commit')}
+   return proof;
+  }};
+  const invitationFlow=createHostInvitation({getIdentity:proofIdentity,getWorkoutId:()=>state.activeWorkout?.id,journal,host,transport:promotion,makeOperationId:()=>crypto.randomUUID()});
+  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin});
  });
  return {ctx,p};
 }
@@ -70,25 +78,43 @@ try{
  await a.p.waitForFunction(()=>{const n=document.querySelector('#connectedWorkoutDialog [role="status"]');return n&&n.textContent&&!n.textContent.includes('Loading your friends')},{},{timeout:10000});
  assert.match(await soloDialog.locator('[role="status"]').textContent(),/Friends available to invite/);
  assert(await soloDialog.getByText('Browser Fixture 1 (@browser_fixture_1)',{exact:true}).isVisible());
+ assert(await soloDialog.getByRole('button',{name:'Invite',exact:true}).isVisible());
  assert.equal(await soloDialog.getByRole('button',{name:'Apply changes'}).isVisible(),false);
  assert.equal(await a.p.evaluate(async()=> (await journal.inspect(identity())).operations.length),0);
  await soloDialog.getByRole('button',{name:'Close',exact:true}).click();
  console.log('CONNECTED_TWO_BROWSER_FRIEND_PICKER_PASS');
- const promoted=await a.p.evaluate(async peer=>{
-  if(state.activeWorkout?.exercises.length!==1||state.activeWorkout.exercises[0].exerciseId!=='lib_0')throw Error('Missing solo fixture bench');
-  const t=identity(),op=crypto.randomUUID();
-  const w=state.activeWorkout,set=w.exercises[0].sets[0];
-  updateSet(0,0,'weight','145');updateSet(0,0,'reps','9');toggleSet(0,0);startRestTimer(120);
-  const deadline=restDeadlineMs;
-  const entry=await host.prepare(t,op,peer);
-  await journal.markSending(t,op);
-  const proof=await net.dropin.promote(t,entry.intent);
-  // Receipt must become durable before attaching the core.
-  const {ownerId,operationId,sessionId,participantId,remoteWorkoutId}=proof;
-  await journal.recordReceipt(t,op,{ownerId,operationId,sessionId,participantId,remoteWorkoutId});
-  const result=await host.attach(t,op,proof);
-  return {proof,result,originalId:w.id,sameRefs:state.activeWorkout===w&&w.exercises[0].sets[0]===set&&restDeadlineMs===deadline};
- },profiles[1].publicId);
+ // Log real personal work, then drive the actual header invitation.
+ await a.p.evaluate(()=>{
+  const w=state.activeWorkout;
+  if(w?.exercises.length!==1||w.exercises[0].exerciseId!=='lib_0')throw Error('Missing solo fixture bench');
+  updateSet(0,0,'weight','145');updateSet(0,0,'reps','9');toggleSet(0,0);startRestTimer(120);save();
+  window.inviteRefs={w,set:w.exercises[0].sets[0],deadline:restDeadlineMs};
+  window.losePromotionResponse=true;
+ });
+ await soloButton.click();
+ await soloDialog.getByRole('button',{name:'Invite',exact:true}).click();
+ await soloDialog.getByText('Invitation could not be confirmed.',{exact:false}).waitFor();
+ const lost=await a.p.evaluate(async()=>{
+  const row=(await journal.inspect(identity())).operations;
+  return {row,association:state.activeWorkout.connectedLocalProof.association};
+ });
+ assert.equal(lost.row.length,1);assert.equal(lost.row[0].status,'sending');assert.equal(lost.association,null);
+ const pendingInvites=await b.p.evaluate(()=>net.dropin.list(identity()));
+ assert.equal(pendingInvites.length,1);assert.equal(pendingInvites[0].joinState,'pending');
+ await soloDialog.getByRole('button',{name:'Close',exact:true}).click();
+ await soloButton.click();
+ await soloDialog.getByRole('button',{name:'Retry invitation',exact:true}).click();
+ await soloDialog.getByText('Workout connected.',{exact:false}).waitFor();
+ assert(await soloDialog.getByText('Browser Fixture 1 · Invitation pending',{exact:true}).isVisible());
+ const promoted=await a.p.evaluate(async()=>{
+  const q=window.inviteRefs,w=state.activeWorkout,entry=(await journal.inspect(identity())).operations[0],a=w.connectedLocalProof.association;
+  return {proof:{sessionId:a.sessionId,remoteWorkoutId:a.remoteWorkoutId},result:{status:entry.status,workoutId:entry.localWorkoutId},originalId:q.w.id,sameRefs:w===q.w&&w.exercises[0].sets[0]===q.set&&restDeadlineMs===q.deadline,operationId:entry.operationId};
+ });
+ assert.equal(promoted.operationId,lost.row[0].operationId);
+ assert.equal(promoted.proof.sessionId,pendingInvites[0].lobbyId);
+ assert.equal((await b.p.evaluate(()=>net.dropin.list(identity()))).length,1);
+ await soloDialog.getByRole('button',{name:'Close',exact:true}).click();
+ console.log('CONNECTED_TWO_BROWSER_UI_INVITE_RETRY_PASS');
  assert.equal(promoted.result.status,'attached');
  assert.equal(promoted.result.workoutId,promoted.originalId);
  assert.equal(promoted.sameRefs,true);
@@ -117,6 +143,10 @@ try{
  assert.equal(guestBefore.activeWorkout.exercises[0].sets[0].reps,11);
  assert.deepEqual((await read(a.p)).activeWorkout.exercises[0].sets[0],hostBefore.activeWorkout.exercises[0].sets[0]);
  assert.equal(guestBefore.activeWorkout.connectedLocalProof.association.sessionId,sid);
+ await soloButton.click();
+ await soloDialog.getByText('Browser Fixture 1 · Joined workout',{exact:true}).waitFor();
+ await soloDialog.getByRole('button',{name:'Close',exact:true}).click();
+ console.log('CONNECTED_TWO_BROWSER_UI_PARTICIPANT_STATUS_PASS');
  console.log('CONNECTED_TWO_BROWSER_DROPIN_PASS');
  // Restart guest browser using the same on-disk profile. No relaunch of
  // the workout, no new local ID and no duplicate remote membership.
