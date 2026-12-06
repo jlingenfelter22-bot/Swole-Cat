@@ -123,6 +123,27 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    if(!['attached','finishing','closed'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='finished')fail('Invalid finish evidence');
    p.status='closed';return p;
   }),
+  // Session-wide closure is independent of the owner's finished journal.
+  // Retain the exact command without reopening or overwriting personal history.
+  reserveClose:(t,op,command)=>{
+   const c=clone(command);
+   return transact(t,row=>{
+    const p=operation(row,op);
+    if(p.status!=='closed'||p.intent.kind!=='promote'||!p.receipt||!p.localWorkoutId||p.sessionClosed===true||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||c.type!=='close'||c.sessionId!==p.receipt.sessionId||!id(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<0||c.expectedRevision>=Number.MAX_SAFE_INTEGER||!exact(c.payload,[]))fail('Invalid close reservation');
+    if(p.closeCommand&&stable(p.closeCommand)!==stable(c))fail('Close command already reserved');
+    p.closeCommand=c;return p;
+   });
+  },
+  rejectStaleClose:(t,op,command)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.status!=='closed'||p.sessionClosed===true||!p.closeCommand||stable(p.closeCommand)!==stable(command))fail('Close reservation changed');
+   delete p.closeCommand;return p;
+  }),
+  confirmSessionClosed:(t,op,evidence)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.status!=='closed'||p.intent.kind!=='promote'||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='closed')fail('Invalid session close evidence');
+   p.sessionClosed=true;return p;
+  }),
   cancel:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.status==='closed')return p;p.status='cleanup';return p}),
   // Terminal evidence must come from trusted authenticated transport and
   // prevent delayed create/join. Missing snapshot is not terminal evidence.
