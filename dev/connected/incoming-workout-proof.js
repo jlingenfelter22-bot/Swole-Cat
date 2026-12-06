@@ -11,7 +11,7 @@ function mountIncomingWorkoutPanel({getIdentity,flow}){
  const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  const rows=el('div'),refresh=el('button','Refresh','btn secondary'),close=el('button','Close','btn secondary');
  refresh.type=close.type='button';dialog.append(title,status,rows,refresh,close);document.body.append(dialog);
- let epoch=0,busy=false,mutating=false;
+ let epoch=0,busy=false,mutating=false,openedIdentity=null;
  const same=(a,b)=>a&&b&&a.ownerId===b.ownerId&&a.generation===b.generation;
  function show(message){status.textContent=message;rows.replaceChildren();refresh.disabled=busy}
  function action(text,fn,parent){const b=el('button',text,'btn small');b.type='button';b.addEventListener('click',fn);parent.append(b);return b}
@@ -41,20 +41,24 @@ function mountIncomingWorkoutPanel({getIdentity,flow}){
   finally{if(seq===epoch){busy=false;refresh.disabled=false}}
  }
  async function mutate(t,fn,kind){
-  if(busy||mutating||!dialog.open||!same(t,getIdentity())||(kind==='join'&&state.activeWorkout))return;
+  if(busy||mutating||!dialog.open||!same(t,getIdentity()))return;
+  if(kind==='join'&&state.activeWorkout){show('Your current workout is still active. Finish it before joining. Refresh to review invitations.');return;}
   const seq=++epoch,valid=()=>dialog.open&&seq===epoch&&same(t,getIdentity());
   busy=mutating=true;show(kind==='join'?'Joining workout…':'Declining invitation…');
   try{
    const result=await fn();if(!valid())return;
    if(kind==='decline'&&result===true){show('Invitation declined.');return}
    if(result.status==='attached'&&state.activeWorkout?.id===result.workoutId){
-    show('Workout joined.');updateActiveWorkoutChrome();renderWorkout();go('workout');dialog.close();
+    show('Workout joined.');
+    try{updateActiveWorkoutChrome();renderWorkout();go('workout');dialog.close()}
+    catch(e){show('Workout joined and saved. Resume it from the workout header.')}
    }else show('Join needs recovery. Refresh to check the saved request.');
-  }catch(e){if(valid())show('Request could not be confirmed. Refresh to check or retry.')}
+  }catch(e){if(valid())show(e?.code==='40001'?'Invitation changed. Refresh before responding.':e?.code==='42501'?'Invitation is no longer available. Refresh to check.':'Request could not be confirmed. Refresh to check or retry.')}
   finally{mutating=false;if(seq===epoch){busy=false;refresh.disabled=false}}
  }
- button.addEventListener('click',()=>{if(!mutating&&!dialog.open){dialog.showModal();load()}});
+ button.addEventListener('click',()=>{if(!mutating&&!dialog.open){openedIdentity=getIdentity();dialog.showModal();load()}});
  refresh.addEventListener('click',load);close.addEventListener('click',()=>dialog.close());
- dialog.addEventListener('close',()=>{epoch++;busy=false;if(button.isConnected&&activeViewId()==='home')button.focus()});
+ dialog.addEventListener('close',()=>{epoch++;busy=false;openedIdentity=null;if(button.isConnected&&activeViewId()==='home')button.focus()});
+ SwoleCatRuntime.events.addEventListener('state:saved',()=>{if(dialog.open&&!same(openedIdentity,getIdentity()))dialog.close()});
  return {load};
 }
