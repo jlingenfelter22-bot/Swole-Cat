@@ -220,7 +220,7 @@ def main():
         for exercise in ("lib_0", "lib_2"):
             execute(admin, f"insert into {S}.catalog values(%s,'external','reps') on conflict do nothing", (exercise,))
         browser_accounts = []
-        for _ in range(4):
+        for _ in range(8):
             owner = str(uuid.uuid4())
             token = secrets.token_urlsafe(32)
             execute(admin, "insert into auth.users(id) values(%s)", (owner,))
@@ -229,7 +229,7 @@ def main():
             browser_accounts.append({"ownerId":owner,"token":token})
         subprocess.run(["node", str(path/"connected-two-browser-core-stress.mjs")],
             input=json.dumps({"baseUrl":base,"accounts":browser_accounts}), text=True,
-            check=True, timeout=120)
+            check=True, timeout=180)
 
 
     finally:
