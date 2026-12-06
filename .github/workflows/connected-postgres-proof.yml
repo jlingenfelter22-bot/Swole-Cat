@@ -117,6 +117,8 @@ jobs:
         run: node scripts/cloud-sync-stress.mjs
       - name: Test recoverable journal to actual host core commit
         run: node scripts/connected-host-recovery-stress.mjs
+      - name: Test durable host invitation coordinator and explicit retry
+        run: node scripts/connected-host-invitation-stress.mjs
       - name: Install pinned Chromium browser fixture
         run: npx playwright install --with-deps chromium
       - name: Test real Chromium storage, writer lease and recovery
