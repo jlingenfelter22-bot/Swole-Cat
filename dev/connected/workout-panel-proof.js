@@ -1,6 +1,6 @@
 // Developer-only Connected header and review surface. Loaded only by
 // isolated browser fixture; never part of the production bundle.
-function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null,invitationFlow=null,dropin=null}){
+function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null,invitationFlow=null,dropin=null,createEditDraft=null,editCatalog=[]}){
  if(typeof transport?.structureSnapshot!=='function')throw Error('Session snapshot adapter required');
  if(document.getElementById('connectedWorkoutBtn'))throw Error('Connected panel already mounted');
  const pause=document.getElementById('resumeWorkoutBtn'),settings=document.querySelector('.settings-header-control');
@@ -32,6 +32,12 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  #connectedWorkoutDialog .connected-panel-close{min-width:44px}
  #connectedWorkoutDialog .connected-peer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
  #connectedWorkoutDialog .connected-peer span{overflow-wrap:anywhere;min-width:0;flex:1}
+ #connectedSharedEditor{border:1px solid #314258;border-radius:8px;padding:10px;margin:12px 0}
+ #connectedSharedEditor[hidden]{display:none!important}
+ #connectedSharedEditor label{display:grid;gap:4px;margin:8px 0;min-width:0}
+ #connectedSharedEditor input,#connectedSharedEditor select{width:100%;min-width:0;box-sizing:border-box}
+ #connectedSharedEditor .edit-targets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ #connectedSharedEditor .edit-actions{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
  @media(max-width:360px){#connectedWorkoutBtn{width:36px;min-width:36px;height:38px}}
  `;document.head.append(style);
  const dialog=el('dialog');dialog.id='connectedWorkoutDialog';dialog.setAttribute('aria-labelledby','connectedWorkoutTitle');
@@ -40,14 +46,15 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  const details=el('ul','connected-panel-list'),actions=el('div','connected-panel-actions');
  const permissions=el('ul','connected-panel-list');permissions.id='connectedParticipantPermissions';
+ const editor=el('section');editor.id='connectedSharedEditor';editor.hidden=true;editor.setAttribute('aria-label','Shared workout editor');
  const refresh=el('button','btn secondary','Refresh'),accept=el('button','btn','Apply changes'),decline=el('button','btn secondary','Keep my workout');
  for(const b of [refresh,accept,decline])b.type='button';
- actions.append(refresh,accept,decline);dialog.append(head,status,permissions,details,actions);document.body.append(dialog);
- let epoch=0,busy=false,review=null,opened=null,inviting=false,changingPermission=false;
+ actions.append(refresh,accept,decline);dialog.append(head,status,permissions,editor,details,actions);document.body.append(dialog);
+ let epoch=0,busy=false,review=null,opened=null,inviting=false,changingPermission=false,editing=false;
  const association=()=>state.activeWorkout?.connectedLocalProof?.association;
- const ownContext=()=>{const t=getIdentity(),w=state.activeWorkout,a=association();return {ownerId:t.ownerId,generation:t.generation,workoutId:w?.id,sessionId:a&&!a.detached?a.sessionId:null}};
+ const ownContext=()=>{const t=getIdentity(),w=state.activeWorkout,a=association();return {ownerId:t.ownerId,generation:t.generation,workoutId:w?.id,sessionId:a&&!a.detached?a.sessionId:null,participantId:a?.participantId,remoteWorkoutId:a?.remoteWorkoutId}};
  const sameWorkout=(a,b)=>a&&b&&a.ownerId===b.ownerId&&a.generation===b.generation&&a.workoutId===b.workoutId;
- const same=(a,b)=>sameWorkout(a,b)&&a.sessionId===b.sessionId;
+ const same=(a,b)=>sameWorkout(a,b)&&a.sessionId===b.sessionId&&a.participantId===b.participantId&&a.remoteWorkoutId===b.remoteWorkoutId;
  function syncHeader(){
   const a=association();
   button.hidden=!state.activeWorkout;
@@ -58,7 +65,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   if(dialog.open&&(!state.activeWorkout||!(inviting?sameWorkout(opened,ownContext()):same(opened,ownContext()))))dialog.close();
  }
  function show(message,rows=[],proposal=null){
-  status.textContent=message;permissions.replaceChildren();details.replaceChildren(...rows.map(x=>el('li',null,x)));
+  status.textContent=message;permissions.replaceChildren();editor.replaceChildren();editor.hidden=true;details.replaceChildren(...rows.map(x=>el('li',null,x)));
   review=proposal;accept.hidden=decline.hidden=!proposal;refresh.hidden=!opened?.sessionId&&!friendsFlow;
   accept.disabled=decline.disabled=refresh.disabled=busy;
  }
@@ -100,6 +107,74 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    permissions.append(li);
   }
  }
+ // All editing is explicit and operates on the displayed shared plan,
+ // not the user's local exercise array. Publish one revision at a time.
+ function renderEditor(captured,full,roster){
+  editor.replaceChildren();editor.hidden=true;
+  if(typeof createEditDraft!=='function'||typeof transport.command!=='function')return;
+  let draft;
+  try{draft=createEditDraft({context:captured,full,roster,catalog:editCatalog})}catch{return}
+  const slots=full.snapshot.slots;
+  const name=x=>exById(x.exerciseId)?.name||x.exerciseId;
+  const heading=el('h2',null,'Edit shared workout');
+  const description=el('p',null,'Publish one shared change at a time. Personal sets, weights and notes stay separate; each participant reviews changes before applying them.');
+  const field=(parent,label,input)=>{const l=el('label',null,label);l.append(input);parent.append(l);return input};
+  const select=el('select');select.setAttribute('aria-label','Shared exercise');
+  for(const [i,x] of slots.entries()){const option=el('option',null,(i+1)+'. '+name(x));option.value=x.slotId;select.append(option)}
+  editor.append(heading,description);field(editor,'Shared exercise',select);
+  const fields=el('div');editor.append(fields);
+  function action(parent,text,fn){const b=el('button','btn small secondary',text);b.type='button';b.addEventListener('click',fn);parent.append(b);return b}
+  function renderFields(){
+   fields.replaceChildren();
+   const i=slots.findIndex(x=>x.slotId===select.value),slot=slots[i];if(!slot)return;
+   const reorder=el('div','edit-actions');
+   for(const [offset,label] of [[-1,'Publish move up'],[1,'Publish move down']]){
+    const b=action(reorder,label,()=>{
+     const ids=slots.map(x=>x.slotId),j=i+offset;if(j<0||j>=ids.length)return;
+     [ids[i],ids[j]]=[ids[j],ids[i]];publishEdit(captured,draft,{type:'reorder',slotIds:ids});
+    });
+    b.disabled=i+offset<0||i+offset>=slots.length;
+   }
+   fields.append(reorder);
+   if(slot.measurement!=='reps'){fields.append(el('p',null,'Target and replacement editing currently supports repetition-based exercises only.'));return}
+   const target=el('div','edit-targets');
+   const number=(label,value,max)=>{const n=el('input');n.type='number';n.min='1';n.max=String(max);n.step='1';n.value=String(value);n.setAttribute('aria-label',label);return field(target,label,n)};
+   const sets=number('Working sets',slot.workingSets,20),min=number('Minimum reps',slot.min,10000),max=number('Maximum reps',slot.max,10000);
+   fields.append(target);
+   const quantities=()=>({workingSets:sets.valueAsNumber,min:min.valueAsNumber,max:max.valueAsNumber});
+   action(fields,'Publish targets',()=>publishEdit(captured,draft,{type:'targets',slotId:slot.slotId,...quantities()}));
+   const replace=el('select');replace.setAttribute('aria-label','Replacement exercise');
+   const placeholder=el('option',null,'Choose replacement');placeholder.value='';replace.append(placeholder);
+   for(const ex of editCatalog.filter(x=>x.measurement==='reps'&&x.exerciseId!==slot.exerciseId)){const option=el('option',null,name(ex));option.value=ex.exerciseId;replace.append(option)}
+   field(fields,'Replacement exercise',replace);
+   const submit=action(fields,'Publish replacement',()=>publishEdit(captured,draft,{type:'replace',slotId:slot.slotId,newSlotId:crypto.randomUUID(),exerciseId:replace.value,...quantities()}));
+   submit.disabled=true;replace.addEventListener('change',()=>submit.disabled=!replace.value);
+  }
+  select.addEventListener('change',renderFields);renderFields();editor.hidden=false;
+ }
+ function renderAuthority(captured,full,roster){
+  if(roster&&roster.revision===full.snapshot.revision){renderPermissions(captured,roster);renderEditor(captured,full,roster)}
+ }
+ async function publishEdit(captured,draft,change){
+  if(busy||editing||!dialog.open||!same(captured,ownContext()))return;
+  let command;try{command=draft.build(change,crypto.randomUUID())}catch(e){status.textContent='Invalid shared edit: '+e.message;return}
+  const seq=++epoch,t={ownerId:captured.ownerId,generation:captured.generation};
+  const valid=()=>dialog.open&&seq===epoch&&same(captured,ownContext());
+  busy=editing=true;show('Publishing shared workout change…');
+  let confirmed=false;
+  try{
+   await transport.command(t,command);confirmed=true;
+   if(!valid())return;
+   const full=await transport.structureSnapshot(t,captured.sessionId);if(!valid())return;
+   const participation=await participantRows(t,captured.sessionId);if(!valid())return;
+   const roster=await getRoster(t,captured.sessionId);if(!valid())return;
+   const observed=core.reviewSharedStructure(t,full);
+   present(full,observed,participation);renderAuthority(captured,full,roster);
+   status.textContent='Shared change published. '+status.textContent;
+  }catch(e){
+   if(valid())show(confirmed?'Shared change published. Refresh to review the latest plan.':e?.code==='40001'?'Shared plan changed. Refresh before editing.':e?.code==='42501'?'Shared editing is unavailable. Refresh to check permissions.':'Shared change could not be confirmed. Refresh before editing again.');
+  }finally{editing=false;if(seq===epoch){busy=false;accept.disabled=decline.disabled=refresh.disabled=false;syncHeader()}}
+ }
  async function getRoster(t,sid){
   if(typeof transport.participants!=='function')return null;
   try{return await transport.participants(t,sid)}catch{return null}
@@ -122,7 +197,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    if(!valid())return;
    const observed=core.reviewSharedStructure(t,full);
    present(full,observed,participation);
-   if(fresh&&fresh.revision===full.snapshot.revision)renderPermissions(captured,fresh);
+   renderAuthority(captured,full,fresh);
    status.textContent='Permission update confirmed. '+status.textContent;
   }catch(e){
    if(valid())show(e?.code==='40001'?'Session changed. Refresh before changing permissions.':e?.code==='42501'?'Permission change is unavailable. Refresh to check access.':'Permission update could not be confirmed. Refresh to check current permissions.');
@@ -188,7 +263,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    const roster=await getRoster(t,captured.sessionId);
    if(!valid())return;
    const observed=core.reviewSharedStructure(t,full);
-   if(!choice||observed.status!=='review-required'||expected?.planRevision!==observed.planRevision){present(full,observed,participation);if(roster&&roster.revision===full.snapshot.revision)renderPermissions(captured,roster);return}
+   if(!choice||observed.status!=='review-required'||expected?.planRevision!==observed.planRevision){present(full,observed,participation);renderAuthority(captured,full,roster);return}
    if(choice==='accept'&&(workoutSetEditSession||workoutHoldClock||firstExerciseWeightSeedTimers.size)){
     present(full,observed);status.textContent='Finish your current set edit or hold timer before applying shared changes.';return;
    }
@@ -205,7 +280,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   }
  }
  button.addEventListener('click',()=>{
-  if(button.hidden||dialog.open||inviting||changingPermission)return;
+  if(button.hidden||dialog.open||inviting||changingPermission||editing)return;
   opened=ownContext();button.setAttribute('aria-expanded','true');dialog.showModal();
   if(opened.sessionId)request();else if(friendsFlow)showFriends();else show('This is a personal workout. Invite controls will be added in the next Connected interface checkpoint.');
  });
