@@ -146,6 +146,19 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   const e=verify(disk[0]);if(JSON.stringify(e)!==JSON.stringify(verify(live[0])))throw Error('Local evidence mismatch');
   return e;
  }
+ // Only a committed finished history record authorizes remote finish.
+ // Neither active workout nor a journal receipt alone is sufficient.
+ function finishedEvidence(t,entry){
+  if(!same(t,current())||storageWriteBlocked)throw Error('Stale or unavailable workspace');
+  const saved=JSON.parse(swoleCatStorage.getItem(LSKEY)||'null');
+  if(!saved||!Array.isArray(saved.sessions))throw Error('Primary state unavailable');
+  const match=s=>s.sessions.filter(w=>w.connectedLocalProof?.association?.operationId===entry.operationId);
+  const disk=match(saved),live=match(state);
+  if(!disk.length&&!live.length)return null;
+  if(disk.length!==1||live.length!==1||disk[0].id!==live[0].id||state.activeWorkout?.id===disk[0].id||saved.activeWorkout?.id===disk[0].id)throw Error('Ambiguous finished evidence');
+  if([disk[0],live[0]].some(w=>w.status!=='finished'||w.connectedLocalProof?.finished!==true))throw Error('Missing finished proof');
+  return associationEvidence(t,entry,entry.intent.kind==='promote'?'host':'participant');
+ }
  function guestEvidence(t,entry){return associationEvidence(t,entry,'participant')}
  function captureGuestCommit(t,entry,handoff){
   if(!same(t,current())||state.activeWorkout||storageWriteBlocked)throw Error('Existing workout or unavailable workspace');
@@ -518,5 +531,5 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   }
   return {status:accepting?'applied':'declined',planRevision:s.planRevision,reordered,addedSets,retainedExtraSets,replacements:lines.filter(l=>l.replaced).length};
  }
- return Object.freeze({prepare,attach,launchGuest,guestEvidence,captureGuestCommit,hostIntent,hostEvidence,captureHostCommit,detachHost,reviewSharedReplacement,reviewSharedBatch,reviewSharedStructure,inspect(t){return copy(checked(t).connectedLocalProof)}});
+ return Object.freeze({prepare,attach,launchGuest,guestEvidence,finishedEvidence,captureGuestCommit,hostIntent,hostEvidence,captureHostCommit,detachHost,reviewSharedReplacement,reviewSharedBatch,reviewSharedStructure,inspect(t){return copy(checked(t).connectedLocalProof)}});
 }
