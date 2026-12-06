@@ -36,7 +36,7 @@ async function open(account,index,generation){
   window.net=createIsolatedHttpTransport({baseUrl,getIdentity:proofIdentity,getCredential:async t=>({...t,token})});
  },{token:account.token,baseUrl});
  await p.addScriptTag({url:origin+'/dev/connected/workout-panel-proof.js'});
- await p.evaluate(()=>window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net}));
+ await p.evaluate(()=>window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session}));
  return {ctx,p};
 }
 const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')));
@@ -590,7 +590,10 @@ try{
  const beforePanel=await h.p.evaluate(()=>({id:state.activeWorkout.id,deadline:restDeadlineMs}));
  await connectedButton.click();
  const dialog=h.p.locator('#connectedWorkoutDialog');
- await dialog.getByText('Hosting an active shared workout.',{exact:false}).waitFor();
+ // Wait for a terminal response, then assert actual status rather than
+ // hiding transport/authorization errors behind a long selector timeout.
+ await h.p.waitForFunction(()=>{const n=document.querySelector('#connectedWorkoutDialog [role="status"]');return n&&n.textContent&&!n.textContent.includes('Refreshing shared workout')},{},{timeout:10000});
+ assert.match(await dialog.locator('[role="status"]').textContent(),/Hosting an active shared workout\./);
  await dialog.getByRole('button',{name:'Close',exact:true}).click();
  assert.equal(await dialog.isVisible(),false);
  assert.equal(await h.p.evaluate(()=>document.activeElement.id),'connectedWorkoutBtn');
