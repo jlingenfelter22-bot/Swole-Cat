@@ -77,14 +77,18 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   const h=copy(raw),s=h?.snapshot,v=s?.viewer;
   const exact=(o,keys)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
   const rev=n=>Number.isSafeInteger(n)&&n>=0;
-  const full=exact(s,['version','sessionId','revision','planRevision','status','slots','retired','viewer']);
+  const v2=exact(s,['version','sessionId','revision','planRevision','status','slots','retired','viewer','planEvents']);
+  const full=v2||exact(s,['version','sessionId','revision','planRevision','status','slots','retired','viewer']);
   if(!exact(h,['context','snapshot'])||!same(t,h.context)||
    (!full&&!exact(s,['sessionId','revision','planRevision','status','slots','viewer']))||!validId(s.sessionId)||s.status!=='active'||!rev(s.revision)||!rev(s.planRevision)||s.planRevision>s.revision||
    !exact(v,['ownerId','participantId','workoutId','role','status','authorityRevision'])||v.ownerId!==t.ownerId||v.role!=='participant'||v.status!=='active'||!validId(v.participantId)||!validId(v.workoutId)||!rev(v.authorityRevision)||v.authorityRevision>s.revision||
    !Array.isArray(s.slots)||s.slots.length<1||s.slots.length>80||typeof validateSharedSlot!=='function')throw Error('Invalid guest handoff');
   // Network handoffs carry full replacement history. Legacy synthetic
   // handoffs remain supported for the older isolated regression fixtures.
-  if(full){
+  if(v2){
+   if(s.version!==2||typeof deriveUnified!=='function'||!Array.isArray(s.planEvents))throw Error('Invalid guest structure baseline');
+   deriveUnified({planRevision:s.planRevision,slots:s.slots,retired:s.retired,planEvents:s.planEvents},s,s.planEvents);
+  }else if(full){
    if(s.version!==1||typeof deriveLineages!=='function'||!Array.isArray(s.retired)||s.retired.length!==s.planRevision)throw Error('Invalid guest retirement baseline');
    deriveLineages(s,s);
   }
@@ -97,7 +101,7 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   const matches=m=>m?.ownerId===t.ownerId&&m.association?.sessionId===s.sessionId&&m.association?.remoteWorkoutId===v.workoutId&&m.association?.participantId===v.participantId;
   if(state.activeWorkout){
    const w=state.activeWorkout,m=w.connectedLocalProof;
-   if(matches(m)&&m.association.role==='participant'&&(operationId===null||m.association.operationId===operationId)&&!m.association.needsReconcile&&m.association.planRevision===s.planRevision&&canonical(m.association.slots)===canonical(s.slots)&&(!full||canonical(m.association.retired||[])===canonical(s.retired)))return {workoutId:w.id,resumed:true};
+   if(matches(m)&&m.association.role==='participant'&&(operationId===null||m.association.operationId===operationId)&&!m.association.needsReconcile&&m.association.planRevision===s.planRevision&&canonical(m.association.slots)===canonical(s.slots)&&(!full||canonical(m.association.retired||[])===canonical(s.retired))&&(!v2||canonical(m.association.planEvents)===canonical(s.planEvents)))return {workoutId:w.id,resumed:true};
    throw Error('Existing active workout must be preserved');
   }
   if(state.sessions.some(x=>{const m=x.connectedLocalProof;return m?.ownerId===t.ownerId&&(m.association?.sessionId===s.sessionId||m.association?.remoteWorkoutId===v.workoutId)}))throw Error('Guest workout already completed');
@@ -116,7 +120,7 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   });
   const date=new Date().toISOString(),w={id:uid(),routineId:null,routineName:'Shared workout',trainingMode:'guided',programId:null,programPhase:'normal',programWeekKey:null,programWeekIndex:null,startDate:date,status:'active',lastSavedAt:date,structureDirty:false,structureNoticeSeen:false,pausedAt:null,pausedDurationMs:0,focusExerciseIndex:0,focusSetIndex:0,deferredExerciseIndexes:[],exercises};
   if(state.sessions.some(x=>x.id===w.id))throw Error('Local identity collision');
-  w.connectedLocalProof={ownerId:t.ownerId,workoutId:w.id,revision:0,structureRevision:0,shape:fingerprint(w),association:{sessionId:s.sessionId,remoteWorkoutId:v.workoutId,participantId:v.participantId,role:'participant',...(operationId===null?{}:{operationId}),planRevision:s.planRevision,slots:copy(s.slots),...(full?{retired:copy(s.retired),lastObservedRevision:s.revision,untouchedBaselines:Object.fromEntries(exercises.map(e=>[e.connectedOccurrence.id,untouchedBaseline(e)]))}:{}),mapping:exercises.map((e,i)=>({occurrenceId:e.connectedOccurrence.id,slotId:s.slots[i].slotId})),needsReconcile:false}};
+  w.connectedLocalProof={ownerId:t.ownerId,workoutId:w.id,revision:0,structureRevision:0,shape:fingerprint(w),association:{sessionId:s.sessionId,remoteWorkoutId:v.workoutId,participantId:v.participantId,role:'participant',...(operationId===null?{}:{operationId}),planRevision:s.planRevision,slots:copy(s.slots),...(v2?{planEvents:copy(s.planEvents)}:{}),...(full?{retired:copy(s.retired),lastObservedRevision:s.revision,untouchedBaselines:Object.fromEntries(exercises.map(e=>[e.connectedOccurrence.id,untouchedBaseline(e)]))}:{}),mapping:exercises.map((e,i)=>({occurrenceId:e.connectedOccurrence.id,slotId:s.slots[i].slotId})),needsReconcile:false}};
   if(!same(t,current())||state.activeWorkout)throw Error('Workout changed before launch');
   const meta=copy(state.meta);
   state.activeWorkout=w;
