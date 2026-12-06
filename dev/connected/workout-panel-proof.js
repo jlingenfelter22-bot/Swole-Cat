@@ -39,10 +39,11 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  const close=el('button','btn secondary connected-panel-close','Close');close.type='button';head.append(title,close);
  const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  const details=el('ul','connected-panel-list'),actions=el('div','connected-panel-actions');
+ const permissions=el('ul','connected-panel-list');permissions.id='connectedParticipantPermissions';
  const refresh=el('button','btn secondary','Refresh'),accept=el('button','btn','Apply changes'),decline=el('button','btn secondary','Keep my workout');
  for(const b of [refresh,accept,decline])b.type='button';
- actions.append(refresh,accept,decline);dialog.append(head,status,details,actions);document.body.append(dialog);
- let epoch=0,busy=false,review=null,opened=null,inviting=false;
+ actions.append(refresh,accept,decline);dialog.append(head,status,permissions,details,actions);document.body.append(dialog);
+ let epoch=0,busy=false,review=null,opened=null,inviting=false,changingPermission=false;
  const association=()=>state.activeWorkout?.connectedLocalProof?.association;
  const ownContext=()=>{const t=getIdentity(),w=state.activeWorkout,a=association();return {ownerId:t.ownerId,generation:t.generation,workoutId:w?.id,sessionId:a&&!a.detached?a.sessionId:null}};
  const sameWorkout=(a,b)=>a&&b&&a.ownerId===b.ownerId&&a.generation===b.generation&&a.workoutId===b.workoutId;
@@ -57,7 +58,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   if(dialog.open&&(!state.activeWorkout||!(inviting?sameWorkout(opened,ownContext()):same(opened,ownContext()))))dialog.close();
  }
  function show(message,rows=[],proposal=null){
-  status.textContent=message;details.replaceChildren(...rows.map(x=>el('li',null,x)));
+  status.textContent=message;permissions.replaceChildren();details.replaceChildren(...rows.map(x=>el('li',null,x)));
   review=proposal;accept.hidden=decline.hidden=!proposal;refresh.hidden=!opened?.sessionId&&!friendsFlow;
   accept.disabled=decline.disabled=refresh.disabled=busy;
  }
@@ -77,6 +78,55 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    const label=row.joinState==='pending'?'Invitation pending':row.joinState==='joined'?'Joined workout':'Invitation '+row.joinState;
    return [row.peer.displayName+' · '+label];
   }catch{return ['Partner status unavailable. Refresh to retry.']}
+ }
+ // Permission controls use an independently authorized revisioned roster.
+ // Never rebase a stale click onto a newer revision or infer grant from a
+ // locally cached role. The fixture has at most one partner.
+ function renderPermissions(captured,roster){
+  permissions.replaceChildren();
+  if(!roster||roster.status!=='active'||roster.sessionId!==captured.sessionId)return;
+  const self=roster.roster.find(x=>x.participantId===roster.selfParticipantId);
+  if(!self)return;
+  const roleName=r=>r==='host'?'Host':r==='editor'?'Editor':'Participant';
+  permissions.append(el('li',null,'You · '+roleName(self.role)));
+  for(const peer of roster.roster.filter(x=>x.participantId!==self.participantId)){
+   const li=el('li','connected-peer'),label=el('span',null,'Partner · '+roleName(peer.role)+(peer.status==='finished'?' · Finished':''));
+   li.append(label);
+   if(self.role==='host'&&self.status==='active'&&peer.status==='active'&&['participant','editor'].includes(peer.role)){
+    const enabled=peer.role==='editor',control=el('button','btn small secondary',enabled?'Revoke editing':'Allow editing');
+    control.type='button';control.setAttribute('aria-label',enabled?'Revoke shared workout editing':'Allow shared workout editing');
+    control.addEventListener('click',()=>changePermission(captured,roster,peer));li.append(control);
+   }
+   permissions.append(li);
+  }
+ }
+ async function getRoster(t,sid){
+  if(typeof transport.participants!=='function')return null;
+  try{return await transport.participants(t,sid)}catch{return null}
+ }
+ async function changePermission(captured,roster,peer){
+  if(busy||changingPermission||!dialog.open||!same(captured,ownContext())||typeof transport.command!=='function')return;
+  const seq=++epoch,t={ownerId:captured.ownerId,generation:captured.generation};
+  const valid=()=>dialog.open&&seq===epoch&&same(captured,ownContext());
+  busy=changingPermission=true;show('Updating shared workout permissions…');
+  const command={version:1,sessionId:captured.sessionId,operationId:crypto.randomUUID(),expectedRevision:roster.revision,type:peer.role==='editor'?'revoke_editor':'grant_editor',payload:{participantId:peer.participantId}};
+  try{
+   await transport.command(t,command);
+   if(!valid())return;
+   // A successful receipt is not a current role projection. Re-read.
+   const fresh=await getRoster(t,captured.sessionId);
+   if(!valid())return;
+   const full=await transport.structureSnapshot(t,captured.sessionId);
+   if(!valid())return;
+   const participation=await participantRows(t,captured.sessionId);
+   if(!valid())return;
+   const observed=core.reviewSharedStructure(t,full);
+   present(full,observed,participation);
+   if(fresh&&fresh.revision===full.snapshot.revision)renderPermissions(captured,fresh);
+   status.textContent='Permission update confirmed. '+status.textContent;
+  }catch(e){
+   if(valid())show(e?.code==='40001'?'Session changed. Refresh before changing permissions.':e?.code==='42501'?'Permission change is unavailable. Refresh to check access.':'Permission update could not be confirmed. Refresh to check current permissions.');
+  }finally{changingPermission=false;if(seq===epoch){busy=false;accept.disabled=decline.disabled=refresh.disabled=false;syncHeader()}}
  }
  function peerAction(label,name,fn){
   const li=el('li','connected-peer'),text=el('span',null,label),b=el('button','btn small',name);
@@ -135,8 +185,10 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    if(!valid())return;
    const participation=await participantRows(t,captured.sessionId);
    if(!valid())return;
+   const roster=await getRoster(t,captured.sessionId);
+   if(!valid())return;
    const observed=core.reviewSharedStructure(t,full);
-   if(!choice||observed.status!=='review-required'||expected?.planRevision!==observed.planRevision){present(full,observed,participation);return}
+   if(!choice||observed.status!=='review-required'||expected?.planRevision!==observed.planRevision){present(full,observed,participation);if(roster&&roster.revision===full.snapshot.revision)renderPermissions(captured,roster);return}
    if(choice==='accept'&&(workoutSetEditSession||workoutHoldClock||firstExerciseWeightSeedTimers.size)){
     present(full,observed);status.textContent='Finish your current set edit or hold timer before applying shared changes.';return;
    }
@@ -153,7 +205,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   }
  }
  button.addEventListener('click',()=>{
-  if(button.hidden||dialog.open||inviting)return;
+  if(button.hidden||dialog.open||inviting||changingPermission)return;
   opened=ownContext();button.setAttribute('aria-expanded','true');dialog.showModal();
   if(opened.sessionId)request();else if(friendsFlow)showFriends();else show('This is a personal workout. Invite controls will be added in the next Connected interface checkpoint.');
  });
