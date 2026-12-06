@@ -91,6 +91,14 @@ export function createIsolatedHttpTransport({baseUrl,getIdentity,getCredential,f
  });
  const session=Object.freeze({
   snapshot:sessionSnapshot,
+  // Separate minimal roster projection. Do not add participant metadata to
+  // the personal-plan handoff, or expose peer owner/workout identifiers.
+  async participants(context,sessionId){
+   if(!id(sessionId))throw Error('Invalid session ID');
+   const t=structuredClone(context),raw=await rpc(t,'snapshot',{sessionId});assertCurrent(t);
+   const own=snapshot(raw,sessionId,t.ownerId);
+   return {sessionId,revision:own.revision,status:own.status,selfParticipantId:own.viewer.participantId,roster:structuredClone(raw.roster)};
+  },
   async structureSnapshot(context,sessionId){
    if(!id(sessionId))throw Error('Invalid session ID');
    const t=structuredClone(context),raw=await rpc(t,'structure_snapshot',{sessionId});assertCurrent(t);
