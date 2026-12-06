@@ -125,6 +125,8 @@ jobs:
         run: node scripts/connected-host-invitation-stress.mjs
       - name: Test durable independent workout finish recovery
         run: node scripts/connected-finish-recovery-stress.mjs
+      - name: Test durable shared session closure
+        run: node scripts/connected-session-close-stress.mjs
       - name: Install pinned Chromium browser fixture
         run: npx playwright install --with-deps chromium
       - name: Test real Chromium storage, writer lease and recovery
