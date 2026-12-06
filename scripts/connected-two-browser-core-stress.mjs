@@ -67,6 +67,21 @@ async function open(account,index,generation){
   const flow=createGuestInvitation({getIdentity:proofIdentity,hasActiveWorkout:()=>!!state.activeWorkout,journal,guest,transport,makeOperationId:()=>crypto.randomUUID()});
   window.incomingPanel=mountIncomingWorkoutPanel({getIdentity:proofIdentity,flow});
  });
+ await p.addScriptTag({url:origin+'/dev/connected/finish-panel-proof.js'});
+ await p.evaluate(async()=>{
+  const {createFinishRecovery}=await import('/src/connected/finish-recovery.mjs');
+  const transport={
+   async snapshot(t,sid){if(window.finishOffline)throw Error('Injected offline');return net.session.snapshot(t,sid)},
+   async command(t,command){
+    if(window.finishOffline)throw Error('Injected offline');
+    const result=await net.session.command(t,command);
+    if(window.loseFinishResponse){window.loseFinishResponse=false;throw Error('Injected lost finish response')}
+    return result;
+   }
+  };
+  const flow=createFinishRecovery({getIdentity:proofIdentity,journal,core:bridge,transport,makeOperationId:()=>crypto.randomUUID()});
+  window.finishPanel=mountConnectedFinishPanel({getIdentity:proofIdentity,flow});
+ });
  return {ctx,p};
 }
 const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')));
@@ -347,20 +362,51 @@ try{
 
 
 
- // Complete independently, using current authorized snapshot revisions.
- async function finish(x){
-  return x.p.evaluate(async s=>{
-   const t=identity(),snap=await net.session.snapshot(t,s),localId=state.activeWorkout.id;
-   finalizeWorkout(false);finalizeWorkout(false);
-   await net.session.command(t,{version:1,sessionId:s,operationId:crypto.randomUUID(),expectedRevision:snap.revision,type:'finish_self',payload:{workoutId:snap.viewer.workoutId}});
-   return localId;
-  },sid);
- }
- const hostId=await finish(a);
+ // Finish through the ordinary engine while offline. The home panel
+ // can only reconcile a saved history record, never finish local work.
+ const hostId=await a.p.evaluate(()=>{
+  window.finishOffline=true;const id=state.activeWorkout.id;
+  finalizeWorkout(false);finalizeWorkout(false);closeModal();return id;
+ });
  assert.equal(hostId,promoted.originalId);
+ assert.equal((await a.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).viewer.status,'active');
+ const hostFinish=a.p.locator('#connectedFinishPanel');
+ await hostFinish.getByRole('button',{name:'Confirm Connected completion',exact:true}).click();
+ await hostFinish.getByText('Connected completion not confirmed.',{exact:false}).waitFor();
+ const savedHost=await read(a.p);
+ assert.equal(savedHost.activeWorkout,null);
+ assert.equal(savedHost.sessions.filter(s=>s.id===hostId).length,1);
+ assert.equal((await a.p.evaluate(async()=> (await journal.inspect(identity())).operations[0])).status,'attached');
+ // Lose the acknowledgement after the real server commits the finish.
+ await a.p.evaluate(()=>{window.finishOffline=false;window.loseFinishResponse=true});
+ await hostFinish.getByRole('button',{name:'Retry Connected completion',exact:true}).click();
+ await hostFinish.getByText('Connected completion not confirmed.',{exact:false}).waitFor();
+ const uncertainFinish=await a.p.evaluate(async()=> (await journal.inspect(identity())).operations[0]);
+ assert.equal(uncertainFinish.status,'finishing');
+ assert.equal(uncertainFinish.finishCommand.type,'finish_self');
+ assert.equal((await a.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).viewer.status,'finished');
  assert.equal((await b.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).viewer.status,'active');
- const guestId=await finish(b);
+ // Reopen the real on-disk browser, recover exact command from IndexedDB.
+ await a.ctx.close();contexts.delete(a.ctx);
+ a=await open(accounts[0],0,'host-finish-reopen');
+ const reopenedFinish=a.p.locator('#connectedFinishPanel');
+ await reopenedFinish.getByRole('button',{name:'Retry Connected completion',exact:true}).click();
+ await reopenedFinish.getByText('Connected completion confirmed.',{exact:false}).waitFor();
+ const confirmedFinish=await a.p.evaluate(async()=> (await journal.inspect(identity())).operations[0]);
+ assert.equal(confirmedFinish.status,'closed');
+ assert.deepEqual(confirmedFinish.finishCommand,uncertainFinish.finishCommand);
+ assert.deepEqual((await read(a.p)).sessions.find(s=>s.id===hostId),savedHost.sessions.find(s=>s.id===hostId));
+ assert.equal((await b.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).viewer.status,'active');
+ const guestId=await b.p.evaluate(()=>{
+  const id=state.activeWorkout.id;finalizeWorkout(false);finalizeWorkout(false);closeModal();return id;
+ });
  assert.equal(guestId,joined.result.workoutId);
+ const guestFinish=b.p.locator('#connectedFinishPanel');
+ await guestFinish.getByRole('button',{name:'Confirm Connected completion',exact:true}).click();
+ await guestFinish.getByText('Connected completion confirmed.',{exact:false}).waitFor();
+ assert.equal((await b.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).viewer.status,'finished');
+ assert.equal((await b.p.evaluate(async()=> (await journal.inspect(identity())).operations[0])).status,'closed');
+ console.log('CONNECTED_TWO_BROWSER_UI_FINISH_RECOVERY_PASS');
  for(const [x,own,other,reps] of [[a,hostId,guestId,9],[b,guestId,hostId,11]]){
   const disk=await read(x.p),records=disk.sessions.filter(s=>s.id===own);
   assert.equal(records.length,1);assert.equal(disk.sessions.some(s=>s.id===other),false);
