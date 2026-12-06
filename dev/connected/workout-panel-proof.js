@@ -1,6 +1,7 @@
 // Developer-only Connected header and review surface. Loaded only by
 // isolated browser fixture; never part of the production bundle.
-function mountConnectedWorkoutPanel({getIdentity,core,transport}){
+function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null}){
+ if(typeof transport?.structureSnapshot!=='function')throw Error('Session snapshot adapter required');
  if(document.getElementById('connectedWorkoutBtn'))throw Error('Connected panel already mounted');
  const pause=document.getElementById('resumeWorkoutBtn'),settings=document.querySelector('.settings-header-control');
  if(!pause||!settings||pause.parentElement!==settings.parentElement)throw Error('Missing workout header controls');
@@ -54,7 +55,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport}){
  }
  function show(message,rows=[],proposal=null){
   status.textContent=message;details.replaceChildren(...rows.map(x=>el('li',null,x)));
-  review=proposal;accept.hidden=decline.hidden=!proposal;refresh.hidden=!opened?.sessionId;
+  review=proposal;accept.hidden=decline.hidden=!proposal;refresh.hidden=!opened?.sessionId&&!friendsFlow;
   accept.disabled=decline.disabled=refresh.disabled=busy;
  }
  function labels(slots){return slots.map(x=>{const name=exById(x.exerciseId)?.name||x.exerciseId;return name+' · '+x.workingSets+' sets · '+x.min+'–'+x.max+(x.measurement==='reps'?' reps':' target units')})}
@@ -65,6 +66,22 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport}){
    const lines=['Current shared plan: '+before.join(' / '),'Proposed shared plan:',...after.map((x,i)=>(i+1)+'. '+x)];
    show('Shared plan update. Review the new order and targets. Your existing sets and private notes will be preserved.',lines,{planRevision:result.planRevision});
   }else show((a.role==='host'?'Hosting':'Participating in')+' an active shared workout. Your personal progress stays private.',labels(full.snapshot.slots));
+ }
+ // Read-only friend picker is an independent UI slice. No promotion
+ // or journal mutation until the invitation coordinator is verified.
+ async function showFriends(){
+  if(busy||!dialog.open||opened?.sessionId||!friendsFlow)return;
+  const captured=opened,seq=++epoch;
+  const valid=()=>dialog.open&&seq===epoch&&same(captured,ownContext());
+  busy=true;show('Loading your friends…');
+  try{
+   const ok=await friendsFlow.refresh();
+   if(!valid())return;
+   if(!ok){show('Could not confirm friends. Refresh to retry.');return}
+   const peers=friendsFlow.invitationCandidates();
+   show(peers.length?'Friends available to invite. Invitation sending is not enabled in this development checkpoint.':'No accepted friends available to invite.',peers.map(p=>p.displayName+' (@'+p.handle+')'));
+  }catch(e){if(valid())show('Could not load friends. Refresh to retry.')}
+  finally{if(seq===epoch){busy=false;refresh.disabled=false;syncHeader()}}
  }
  async function request(choice=null){
   if(busy||!dialog.open||!opened?.sessionId)return;
@@ -95,11 +112,11 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport}){
  button.addEventListener('click',()=>{
   if(button.hidden||dialog.open)return;
   opened=ownContext();button.setAttribute('aria-expanded','true');dialog.showModal();
-  if(opened.sessionId)request();else show('This is a personal workout. Invite controls will be added in the next Connected interface checkpoint.');
+  if(opened.sessionId)request();else if(friendsFlow)showFriends();else show('This is a personal workout. Invite controls will be added in the next Connected interface checkpoint.');
  });
  close.addEventListener('click',()=>dialog.close());
  dialog.addEventListener('close',()=>{epoch++;busy=false;opened=null;review=null;button.setAttribute('aria-expanded','false');if(!button.hidden)button.focus()});
- refresh.addEventListener('click',()=>request());
+ refresh.addEventListener('click',()=>opened?.sessionId?request():showFriends());
  accept.addEventListener('click',()=>request('accept'));
  decline.addEventListener('click',()=>request('decline'));
  SwoleCatRuntime.events.addEventListener('state:saved',syncHeader);
