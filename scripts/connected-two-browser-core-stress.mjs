@@ -915,7 +915,7 @@ try{
  assert.equal(await guestHeader.getAttribute('data-pending'),'false');
  assert.equal(await guestHeader.getAttribute('data-peer'),'joined');
  const beforeWatch=await read(lp);
- const latest=await hp.evaluate(async sid=>{
+ await hp.evaluate(async sid=>{
   const t=identity(),s=await net.session.snapshot(t,sid),slot=s.slots[0];
   return net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'change_targets',payload:{slotId:slot.slotId,workingSets:slot.workingSets,min:10,max:14}});
  },latePair.sid);
