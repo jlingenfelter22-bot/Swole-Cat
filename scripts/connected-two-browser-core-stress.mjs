@@ -51,7 +51,10 @@ async function open(account,index,generation){
   // Exactly the two exercises in the disposable server catalog. Never
   // advertise unsupported production catalog entries.
   const editCatalog=['lib_0','lib_2'].map(exerciseId=>({exerciseId,measurement:'reps',loadType:'external'}));
-  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin,createEditDraft:createSharedEditDraft,editCatalog});
+  const {createSessionWatch}=await import('/src/connected/session-watch.mjs');
+  // Legacy regression scenarios have deliberate stale UI and storage
+  // assertions. Enable the watcher explicitly in its dedicated scenario.
+  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin,createEditDraft:createSharedEditDraft,editCatalog,createWatch:createSessionWatch,watchIntervalMs:500,autoWatch:false});
  });
  await p.addScriptTag({url:origin+'/dev/connected/incoming-workout-proof.js'});
  await p.evaluate(async()=>{
@@ -895,6 +898,68 @@ try{
  assert.deepEqual((await read(lp)).routines,originalGuest.routines);
  assert.deepEqual((await read(hp)).routines,originalHost.routines);
  console.log('CONNECTED_TWO_BROWSER_UI_SHARED_EDIT_AUTHORING_PASS');
+ // Automatic read-only indicator, without re-rendering workout input or
+ // overwriting the open shared editor's unsaved fields.
+ await guestPanel.getByRole('button',{name:'Keep my workout',exact:true}).click();
+ await guestPanel.getByText('Your personal workout was kept.',{exact:false}).waitFor();
+ await guestPanel.getByRole('button',{name:'Close',exact:true}).click();
+ await lp.evaluate(()=>{
+  connectedPanel.startLiveUpdates();
+  // Capture real active workout identity and a private draft.
+  if(!beginWorkoutSetEdit(0,0))throw Error('Missing edit fixture');
+  updateSet(0,0,'reps','14');
+  window.liveRefs={w:state.activeWorkout,ex:state.activeWorkout.exercises[0],set:state.activeWorkout.exercises[0].sets[0],edit:workoutSetEditSession,deadline:restDeadlineMs};
+ });
+ const guestHeader=lp.locator('#connectedWorkoutBtn');
+ await lp.waitForFunction(()=>document.getElementById('connectedWorkoutBtn').dataset.connection==='confirmed');
+ assert.equal(await guestHeader.getAttribute('data-pending'),'false');
+ assert.equal(await guestHeader.getAttribute('data-peer'),'joined');
+ const beforeWatch=await read(lp);
+ const latest=await hp.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid),slot=s.slots[0];
+  return net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'change_targets',payload:{slotId:slot.slotId,workingSets:slot.workingSets,min:10,max:14}});
+ },latePair.sid);
+ await lp.waitForFunction(()=>document.getElementById('connectedWorkoutBtn').dataset.pending==='true');
+ assert.equal(await lp.evaluate(()=>{
+  const q=window.liveRefs;
+  return state.activeWorkout===q.w&&state.activeWorkout.exercises[0]===q.ex&&q.ex.sets[0]===q.set&&workoutSetEditSession===q.edit&&q.edit.draft.reps===14&&restDeadlineMs===q.deadline;
+ }),true);
+ assert.deepEqual((await read(lp)).activeWorkout.exercises,beforeWatch.activeWorkout.exercises);
+ assert.deepEqual((await read(lp)).activeWorkout.connectedLocalProof,beforeWatch.activeWorkout.connectedLocalProof);
+ await lp.evaluate(()=>cancelWorkoutSetEdit());
+ await guestHeader.click();
+ await guestPanel.getByRole('button',{name:'Keep my workout',exact:true}).waitFor();
+ await guestPanel.getByRole('button',{name:'Keep my workout',exact:true}).click();
+ await guestPanel.getByText('Your personal workout was kept.',{exact:false}).waitFor();
+ assert.equal(await guestHeader.getAttribute('data-pending'),'false');
+ await guestPanel.getByRole('button',{name:'Close',exact:true}).click();
+
+ // The watcher may alert about a changed revision while an editor is
+ // open, but must not discard or silently rebase their draft.
+ await hostPanel.getByRole('button',{name:'Refresh',exact:true}).click();
+ await grant.click();
+ await revoke.waitFor();
+ await guestHeader.click();
+ await guestEditor.getByRole('heading',{name:'Edit shared workout'}).waitFor();
+ await guestEditor.getByLabel('Minimum reps',{exact:true}).fill('11');
+ await guestEditor.getByLabel('Maximum reps',{exact:true}).fill('15');
+ await hp.evaluate(async sid=>{
+  const t=identity(),s=await net.session.snapshot(t,sid);
+  await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type:'revoke_editor',payload:{participantId:s.roster?.find(x=>x.role==='editor')?.participantId||(await net.session.participants(t,sid)).roster.find(x=>x.role==='editor').participantId}});
+ },latePair.sid);
+ await guestPanel.locator('#connectedLiveStatus').getByText('Session changed since this view opened.',{exact:false}).waitFor();
+ assert.equal(await guestEditor.getByLabel('Minimum reps',{exact:true}).inputValue(),'11');
+ assert.equal(await guestEditor.getByLabel('Maximum reps',{exact:true}).inputValue(),'15');
+ await guestEditor.getByRole('button',{name:'Publish targets',exact:true}).click();
+ await guestPanel.getByText(/Shared plan changed|Shared editing is unavailable/).waitFor();
+ await guestPanel.getByRole('button',{name:'Refresh',exact:true}).click();
+ await guestPanel.getByText('You · Participant',{exact:true}).waitFor();
+ assert.equal(await guestEditor.isVisible(),false);
+ await guestPanel.getByRole('button',{name:'Close',exact:true}).click();
+ await lp.evaluate(()=>connectedPanel.stopLiveUpdates());
+ assert.equal(await guestHeader.getAttribute('data-connection'),'unknown');
+ console.log('CONNECTED_TWO_BROWSER_UI_LIVE_WATCH_PASS');
+
 
 
 
