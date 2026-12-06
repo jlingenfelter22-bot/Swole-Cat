@@ -124,6 +124,7 @@ export function createIsolatedHttpTransport({baseUrl,getIdentity,getCredential,f
    if(!exact(r,['sessionId','participantId','remoteWorkoutId'])||r.sessionId!==lobbyId||!id(r.participantId)||!id(r.remoteWorkoutId))throw fail('UNCONFIRMED','Invalid join proof');
    return r;
   },
+  async decline(t,{lobbyId,revision}){if(!id(lobbyId)||!int(revision)||revision<1)throw Error('Invalid decline');const r=await rpc(t,'decline_dropin',{lobbyId,revision});assertCurrent(t);if(r!==true)throw fail('UNCONFIRMED','Decline not confirmed');return r},
   snapshot:lobby.snapshot
  });
  return Object.freeze({profile,friends,lobby,session,dropin});
