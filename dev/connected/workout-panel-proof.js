@@ -1,6 +1,6 @@
 // Developer-only Connected header and review surface. Loaded only by
 // isolated browser fixture; never part of the production bundle.
-function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null,invitationFlow=null,dropin=null,createEditDraft=null,editCatalog=[]}){
+function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null,invitationFlow=null,dropin=null,createEditDraft=null,editCatalog=[],createWatch=null,watchIntervalMs=5000,autoWatch=true}){
  if(typeof transport?.structureSnapshot!=='function')throw Error('Session snapshot adapter required');
  if(document.getElementById('connectedWorkoutBtn'))throw Error('Connected panel already mounted');
  const pause=document.getElementById('resumeWorkoutBtn'),settings=document.querySelector('.settings-header-control');
@@ -19,6 +19,9 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  #connectedWorkoutBtn[data-connected="true"]{color:var(--cyan,#22d3ee);border-color:currentColor}
  #connectedWorkoutBtn[data-connected="true"] .connected-indicator{display:block}
  #connectedWorkoutBtn[data-pending="true"] .connected-indicator{display:block;border:1px solid currentColor;background:transparent;width:9px;height:9px}
+ #connectedWorkoutBtn[data-connection="unconfirmed"] .connected-indicator,#connectedWorkoutBtn[data-connection="unavailable"] .connected-indicator{border:1px dashed currentColor;background:transparent}
+ #connectedLiveStatus{font-size:.85rem;line-height:1.4;margin:8px 0}
+ #connectedLiveStatus[hidden]{display:none!important}
  #connectedWorkoutDialog{box-sizing:border-box;width:min(420px,calc(100% - 24px));max-height:calc(100dvh - 32px);overflow:auto;margin:auto;padding:18px;background:#0b111d;color:#e8eff9;border:1px solid #406080;border-radius:12px;box-shadow:0 16px 60px #0009}
  #connectedWorkoutDialog::backdrop{background:#03060cb8}
  #connectedWorkoutDialog .connected-panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -44,28 +47,39 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  const head=el('div','connected-panel-head'),title=el('h2',null,'Connected workout');title.id='connectedWorkoutTitle';
  const close=el('button','btn secondary connected-panel-close','Close');close.type='button';head.append(title,close);
  const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+ const live=el('p');live.id='connectedLiveStatus';live.setAttribute('aria-live','polite');live.hidden=true;
  const details=el('ul','connected-panel-list'),actions=el('div','connected-panel-actions');
  const permissions=el('ul','connected-panel-list');permissions.id='connectedParticipantPermissions';
  const editor=el('section');editor.id='connectedSharedEditor';editor.hidden=true;editor.setAttribute('aria-label','Shared workout editor');
  const refresh=el('button','btn secondary','Refresh'),accept=el('button','btn','Apply changes'),decline=el('button','btn secondary','Keep my workout');
  for(const b of [refresh,accept,decline])b.type='button';
- actions.append(refresh,accept,decline);dialog.append(head,status,permissions,editor,details,actions);document.body.append(dialog);
- let epoch=0,busy=false,review=null,opened=null,inviting=false,changingPermission=false,editing=false;
+ actions.append(refresh,accept,decline);dialog.append(head,status,live,permissions,editor,details,actions);document.body.append(dialog);
+ let epoch=0,busy=false,review=null,opened=null,inviting=false,changingPermission=false,editing=false,watchResult=null,watch=null,displayedRevision=null;
  const association=()=>state.activeWorkout?.connectedLocalProof?.association;
  const ownContext=()=>{const t=getIdentity(),w=state.activeWorkout,a=association();return {ownerId:t.ownerId,generation:t.generation,workoutId:w?.id,sessionId:a&&!a.detached?a.sessionId:null,participantId:a?.participantId,remoteWorkoutId:a?.remoteWorkoutId}};
  const sameWorkout=(a,b)=>a&&b&&a.ownerId===b.ownerId&&a.generation===b.generation&&a.workoutId===b.workoutId;
  const same=(a,b)=>sameWorkout(a,b)&&a.sessionId===b.sessionId&&a.participantId===b.participantId&&a.remoteWorkoutId===b.remoteWorkoutId;
  function syncHeader(){
-  const a=association();
+  const a=association(),ctx=ownContext();
+  if(watchResult&&!same(watchResult.context,ctx))watchResult=null;
   button.hidden=!state.activeWorkout;
   button.dataset.connected=String(!!a&&!a.detached);
-  const pending=!!(a?.pendingStructure||a?.pendingReplacement||a?.pendingBatch);
+  const confirmed=watchResult?.status==='confirmed'&&watchResult.revision>=(a?.lastObservedRevision||0);
+  const pending=!!(a?.pendingStructure||a?.pendingReplacement||a?.pendingBatch||(confirmed&&watchResult.planRevision>a?.planRevision));
   button.dataset.pending=String(pending);
-  button.setAttribute('aria-label',pending?'Connected workout, changes to review':a&&!a.detached?'Connected workout, active':'Connected workout');
+  button.dataset.connection=watchResult?.status||'unknown';
+  button.dataset.peer=confirmed?(watchResult.activePeers?'joined':watchResult.finishedPeers?'finished':'not-joined'):'unknown';
+  const message=pending?'Connected workout, changes to review':a&&!a.detached?'Connected workout, active':'Connected workout';
+  button.setAttribute('aria-label',message);
+  const text=!watchResult?'':!confirmed?'Connection not confirmed. Refresh to check the latest session.':
+   (watchResult.activePeers?'Partner joined.':watchResult.finishedPeers?'Partner finished.':'No joined partner confirmed.')+
+   (pending?' Shared changes available to review.':'')+
+   (dialog.open&&displayedRevision!==null&&watchResult.revision>displayedRevision?' Session changed since this view opened. Refresh before editing.':'');
+  live.hidden=!text;if(live.textContent!==text)live.textContent=text;
   if(dialog.open&&(!state.activeWorkout||!(inviting?sameWorkout(opened,ownContext()):same(opened,ownContext()))))dialog.close();
  }
  function show(message,rows=[],proposal=null){
-  status.textContent=message;permissions.replaceChildren();editor.replaceChildren();editor.hidden=true;details.replaceChildren(...rows.map(x=>el('li',null,x)));
+  displayedRevision=null;status.textContent=message;permissions.replaceChildren();editor.replaceChildren();editor.hidden=true;details.replaceChildren(...rows.map(x=>el('li',null,x)));
   review=proposal;accept.hidden=decline.hidden=!proposal;refresh.hidden=!opened?.sessionId&&!friendsFlow;
   accept.disabled=decline.disabled=refresh.disabled=busy;
  }
@@ -153,6 +167,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   select.addEventListener('change',renderFields);renderFields();editor.hidden=false;
  }
  function renderAuthority(captured,full,roster){
+  displayedRevision=full.snapshot.revision;
   if(roster&&roster.revision===full.snapshot.revision){renderPermissions(captured,roster);renderEditor(captured,full,roster)}
  }
  async function publishEdit(captured,draft,change){
@@ -291,6 +306,15 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  decline.addEventListener('click',()=>request('decline'));
  SwoleCatRuntime.events.addEventListener('state:saved',syncHeader);
  const observer=new MutationObserver(syncHeader);observer.observe(pause,{attributes:true,attributeFilter:['class','data-state']});
+ // No polling writes or renderWorkout calls; it only changes indicators.
+ // Avoid background requests and do not replace open dialog fields.
+ if(typeof createWatch==='function'&&typeof transport.participants==='function'){
+  watch=createWatch({getContext:ownContext,canRead:()=>document.visibilityState==='visible'&&!busy&&!inviting&&!changingPermission&&!editing,read:transport.participants,publish:result=>{watchResult=result;syncHeader()},intervalMs:watchIntervalMs,maxIntervalMs:30000});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')watch.wake();else{watchResult=null;syncHeader();watch.wake()}});
+  window.addEventListener('pagehide',()=>watch.stop());
+  window.addEventListener('pageshow',()=>{if(autoWatch)watch.start()});
+  if(autoWatch)watch.start();
+ }
  syncHeader();
- return {syncHeader};
+ return {syncHeader,startLiveUpdates:()=>watch?.start(),stopLiveUpdates:()=>{watch?.stop();watchResult=null;syncHeader()}};
 }
