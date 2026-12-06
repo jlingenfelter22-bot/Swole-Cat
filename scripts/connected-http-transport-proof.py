@@ -48,6 +48,7 @@ ROUTES = {
     "dropin_invites": (API + ".dropin_invites", (), ()),
     "join_dropin": (API + ".join_dropin", ("lobbyId", "revision", "operationId"), ()),
     "decline_dropin": (API + ".decline_dropin", ("lobbyId", "revision"), ()),
+    "cancel_promotion": (API + ".cancel_promotion", ("operationId",), ()),
     "snapshot": ("connected_fixture_api.snapshot", ("sessionId",), ()),
     "structure_snapshot": ("connected_fixture_api.structure_snapshot", ("sessionId",), ()),
     "command": ("connected_fixture_api.command", ("sessionId", "operationId", "revision", "type", "payload"), (4,)),
