@@ -1,0 +1,60 @@
+// Isolated home entry, never bundled. Read on explicit open/refresh.
+function mountIncomingWorkoutPanel({getIdentity,flow}){
+ const home=document.getElementById('home');
+ if(!home||document.getElementById('incomingWorkoutBtn'))throw Error('Missing home entry');
+ const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
+ const button=el('button','Workout invitations','btn secondary');button.id='incomingWorkoutBtn';button.type='button';button.setAttribute('aria-haspopup','dialog');
+ home.insertBefore(button,home.firstChild);
+ const dialog=el('dialog');dialog.id='incomingWorkoutDialog';dialog.setAttribute('aria-labelledby','incomingWorkoutTitle');
+ dialog.style.cssText='box-sizing:border-box;width:min(420px,calc(100% - 24px));max-height:85dvh;overflow:auto;margin:auto;padding:18px;background:#0b111d;color:#e8eff9;border:1px solid #406080;border-radius:12px';
+ const title=el('h2','Workout invitations');title.id='incomingWorkoutTitle';
+ const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+ const rows=el('div'),refresh=el('button','Refresh','btn secondary'),close=el('button','Close','btn secondary');
+ refresh.type=close.type='button';dialog.append(title,status,rows,refresh,close);document.body.append(dialog);
+ let epoch=0,busy=false,mutating=false;
+ const same=(a,b)=>a&&b&&a.ownerId===b.ownerId&&a.generation===b.generation;
+ function show(message){status.textContent=message;rows.replaceChildren();refresh.disabled=busy}
+ function action(text,fn,parent){const b=el('button',text,'btn small');b.type='button';b.addEventListener('click',fn);parent.append(b);return b}
+ async function load(){
+  if(busy||mutating||!dialog.open)return;
+  const t=getIdentity(),seq=++epoch,valid=()=>dialog.open&&seq===epoch&&same(t,getIdentity());
+  busy=true;show('Checking invitations…');
+  try{
+   const pending=await flow.inspect(t);if(!valid())return;
+   if(pending.status!=='ready'){
+    show('A previous Connected operation needs recovery.');
+    if(pending.operationId&&['prepared','sending','received','committing','attached'].includes(pending.status)&&!state.activeWorkout)action('Retry join',()=>mutate(t,()=>flow.retry(t,pending.operationId),'join'),rows);
+    return;
+   }
+   const invites=await flow.list(t);if(!valid())return;
+   show(invites.length?'Incoming workout invitations':'No pending workout invitations.');
+   for(const r of invites){
+    const card=el('div',null,'card');card.style.margin='8px 0';
+    card.append(el('p',r.peer.displayName+' invited you to a workout.'));
+    const join=action('Join workout',()=>mutate(t,()=>flow.join(t,r.lobbyId,r.revision),'join'),card);
+    join.disabled=!!state.activeWorkout;
+    if(state.activeWorkout)card.append(el('p','Finish or cancel your existing workout before joining.'));
+    action('Decline',()=>mutate(t,()=>flow.decline(t,r.lobbyId,r.revision),'decline'),card);
+    rows.append(card);
+   }
+  }catch(e){if(valid())show('Could not confirm invitations. Refresh to retry.')}
+  finally{if(seq===epoch){busy=false;refresh.disabled=false}}
+ }
+ async function mutate(t,fn,kind){
+  if(busy||mutating||!dialog.open||!same(t,getIdentity())||(kind==='join'&&state.activeWorkout))return;
+  const seq=++epoch,valid=()=>dialog.open&&seq===epoch&&same(t,getIdentity());
+  busy=mutating=true;show(kind==='join'?'Joining workout…':'Declining invitation…');
+  try{
+   const result=await fn();if(!valid())return;
+   if(kind==='decline'&&result===true){show('Invitation declined.');return}
+   if(result.status==='attached'&&state.activeWorkout?.id===result.workoutId){
+    show('Workout joined.');updateActiveWorkoutChrome();renderWorkout();go('workout');dialog.close();
+   }else show('Join needs recovery. Refresh to check the saved request.');
+  }catch(e){if(valid())show('Request could not be confirmed. Refresh to check or retry.')}
+  finally{mutating=false;if(seq===epoch){busy=false;refresh.disabled=false}}
+ }
+ button.addEventListener('click',()=>{if(!mutating&&!dialog.open){dialog.showModal();load()}});
+ refresh.addEventListener('click',load);close.addEventListener('click',()=>dialog.close());
+ dialog.addEventListener('close',()=>{epoch++;busy=false;if(button.isConnected&&activeViewId()==='home')button.focus()});
+ return {load};
+}
