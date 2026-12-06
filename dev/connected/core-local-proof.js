@@ -211,6 +211,23 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
    return w.id;
   };
  }
+ // Only an authenticated, journaled terminal cancellation permits
+ // removing the old association. Preserve every personal exercise/set.
+ function clearCancelledHost(t,entry){
+  if(!same(t,current())||storageWriteBlocked||entry.intent.kind!=='promote'||entry.cancelRequested!==true||entry.cancelConfirmed!==true)throw Error('Confirmed cancellation required');
+  const saved=JSON.parse(swoleCatStorage.getItem(LSKEY)||'null');
+  if(!saved||!Array.isArray(saved.sessions))throw Error('Primary state unavailable');
+  const find=s=>[s.activeWorkout,...s.sessions].filter(Boolean).filter(w=>w.connectedLocalProof?.association?.operationId===entry.operationId);
+  const disk=find(saved),live=find(state);
+  if(!disk.length&&!live.length)return true; // interrupted before attach or after clear
+  if(disk.length!==1||live.length!==1||disk[0].id!==live[0].id||live[0].id!==entry.intent.workoutId)throw Error('Ambiguous cancellation evidence');
+  const w=live[0],m=w.connectedLocalProof,a=m.association,r=entry.receipt;
+  if(m.ownerId!==t.ownerId||m.workoutId!==w.id||a.role!=='host'||!r||a.sessionId!==r.sessionId||a.participantId!==r.participantId||a.remoteWorkoutId!==r.remoteWorkoutId||canonical(disk[0].connectedLocalProof)!==canonical(m))throw Error('Cancellation association mismatch');
+  const meta=copy(state.meta);
+  w.connectedLocalProof={...m,association:null};
+  if(!save()){w.connectedLocalProof=m;state.meta=meta;throw Error('Local cancellation save failed')}
+  return true;
+ }
  function detachHost(t,entry){
   const w=checked(t),m=w.connectedLocalProof,a=m.association,r=entry.receipt;
   if(w.id!==entry.intent.workoutId||!a||a.operationId!==entry.operationId||a.role!=='host'||!r||a.sessionId!==r.sessionId||a.remoteWorkoutId!==r.remoteWorkoutId||a.participantId!==r.participantId)throw Error('Host association mismatch');
@@ -531,5 +548,5 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   }
   return {status:accepting?'applied':'declined',planRevision:s.planRevision,reordered,addedSets,retainedExtraSets,replacements:lines.filter(l=>l.replaced).length};
  }
- return Object.freeze({prepare,attach,launchGuest,guestEvidence,finishedEvidence,captureGuestCommit,hostIntent,hostEvidence,captureHostCommit,detachHost,reviewSharedReplacement,reviewSharedBatch,reviewSharedStructure,inspect(t){return copy(checked(t).connectedLocalProof)}});
+ return Object.freeze({prepare,attach,launchGuest,guestEvidence,finishedEvidence,captureGuestCommit,hostIntent,hostEvidence,captureHostCommit,detachHost,clearCancelledHost,reviewSharedReplacement,reviewSharedBatch,reviewSharedStructure,inspect(t){return copy(checked(t).connectedLocalProof)}});
 }
