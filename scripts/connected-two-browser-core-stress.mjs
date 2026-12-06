@@ -674,6 +674,90 @@ try{
  await dialog.getByRole('button',{name:'Close',exact:true}).click();
  assert.equal(await dialog.isVisible(),false);
  console.log('CONNECTED_TWO_BROWSER_HEADER_PANEL_PASS');
+ // Isolate edge scenarios from earlier journals and account relationships.
+ for(const ctx of [...contexts]){await ctx.close();contexts.delete(ctx)}
+ async function edgePair(index,label){
+  const x=await open(accounts[index],index,label+'-host'),y=await open(accounts[index+1],index+1,label+'-guest');
+  const peers=[];
+  for(const [i,z] of [x,y].entries()){
+   peers.push(await z.p.evaluate(async ({label,i})=>{
+    const t=identity();
+    await net.profile.create(t,{handle:label+'_fixture_'+i,displayName:label+' Fixture '+i,optIn:true,discoverable:true});
+    return (await net.profile.mine(t)).profile;
+   },{label,i}));
+  }
+  const request=await x.p.evaluate(peer=>net.friends.request(identity(),peer),peers[1].publicId);
+  await y.p.evaluate(r=>net.friends.respond(identity(),{requestId:r.requestId,revision:r.revision,action:'accept'}),request);
+  await x.p.evaluate(()=>{
+   const fixture=installRegressionFixturePlan(),r=fixture.routines[0];
+   r.exercises=r.exercises.filter(e=>e.exerciseId==='lib_0');
+   r.exercises.push({...structuredClone(r.exercises[0]),exerciseId:'lib_2'});
+   save();startRoutineFresh(r.id,fixture.program.id);
+  });
+  const panel=x.p.locator('#connectedWorkoutDialog');
+  await x.p.locator('#connectedWorkoutBtn').click();
+  await panel.getByRole('button',{name:'Invite',exact:true}).click();
+  await panel.getByText('Workout connected.',{exact:false}).waitFor();
+  await panel.getByRole('button',{name:'Close',exact:true}).click();
+  const sid=await x.p.evaluate(()=>state.activeWorkout.connectedLocalProof.association.sessionId);
+  return {x,y,sid};
+ }
+ const declinedPair=await edgePair(4,'decline');
+ const dguest=declinedPair.y.p;
+ await dguest.evaluate(()=>{
+  const fixture=installRegressionFixturePlan(),r=fixture.routines[0];
+  r.exercises=r.exercises.filter(e=>e.exerciseId==='lib_0');
+  save();startRoutineFresh(r.id,fixture.program.id);
+  updateSet(0,0,'weight','75');updateSet(0,0,'reps','8');toggleSet(0,0);save();
+  go('home');
+ });
+ const beforeDeclineWorkout=await read(dguest);
+ const declinePanel=dguest.locator('#incomingWorkoutDialog');
+ await dguest.locator('#incomingWorkoutBtn').click();
+ await declinePanel.getByText('decline Fixture 0 invited you to a workout.').waitFor();
+ assert.equal(await declinePanel.getByRole('button',{name:'Join workout',exact:true}).isDisabled(),true);
+ assert(await declinePanel.getByText('Finish or cancel your existing workout before joining.').isVisible());
+ assert.equal(await dguest.evaluate(async()=> (await journal.inspect(identity())).operations.length),0);
+ await declinePanel.getByRole('button',{name:'Decline',exact:true}).click();
+ await declinePanel.getByText('Invitation declined.',{exact:true}).waitFor();
+ assert.equal((await dguest.evaluate(()=>net.dropin.list(identity()))).length,0);
+ assert.deepEqual((await read(dguest)).activeWorkout,beforeDeclineWorkout.activeWorkout);
+ assert.equal(await dguest.evaluate(async()=> (await journal.inspect(identity())).operations.length),0);
+ await declinePanel.getByRole('button',{name:'Refresh',exact:true}).click();
+ await declinePanel.getByText('No pending workout invitations.',{exact:true}).waitFor();
+ console.log('CONNECTED_TWO_BROWSER_UI_DECLINE_ACTIVE_WORKOUT_PASS');
+ for(const ctx of [...contexts]){await ctx.close();contexts.delete(ctx)}
+
+ const latePair=await edgePair(6,'late');
+ const expectedLate=await latePair.x.p.evaluate(async sid=>{
+  const t=identity(),start=await net.session.snapshot(t,sid);
+  const change=async(type,payload)=>{
+   const s=await net.session.snapshot(t,sid);
+   await net.session.command(t,{version:1,sessionId:sid,operationId:crypto.randomUUID(),expectedRevision:s.revision,type,payload});
+  };
+  const old=start.slots[0],replacement={...old,slotId:crypto.randomUUID(),exerciseId:'lib_2'};
+  await change('replace_slot',{oldSlotId:old.slotId,slot:replacement});
+  await change('change_targets',{slotId:replacement.slotId,workingSets:2,min:6,max:9});
+  await change('reorder_slots',{slotIds:[start.slots[1].slotId,replacement.slotId]});
+  return net.session.structureSnapshot(t,sid);
+ },latePair.sid);
+ const lp=latePair.y.p,latePanel=lp.locator('#incomingWorkoutDialog');
+ await lp.locator('#incomingWorkoutBtn').click();
+ await latePanel.getByRole('button',{name:'Join workout',exact:true}).click();
+ await lp.waitForFunction(()=>activeViewId()==='workout'&&!!state.activeWorkout&&!document.getElementById('incomingWorkoutDialog').open);
+ const lateState=await read(lp),lateProof=lateState.activeWorkout.connectedLocalProof.association;
+ assert.equal(lateProof.planRevision,3);
+ assert.deepEqual(lateProof.slots,expectedLate.snapshot.slots);
+ assert.deepEqual(lateProof.retired,expectedLate.snapshot.retired);
+ assert.deepEqual(lateProof.planEvents,expectedLate.planEvents);
+ assert.equal(lateState.activeWorkout.exercises.length,2);
+ assert.deepEqual(lateState.activeWorkout.exercises.map(e=>e.exerciseId),expectedLate.snapshot.slots.map(e=>e.exerciseId));
+ assert.equal(lateState.activeWorkout.exercises[1].config.minReps,6);
+ assert.equal(lateState.activeWorkout.exercises[1].config.maxReps,9);
+ assert.equal(lateState.activeWorkout.exercises[1].sets.filter(s=>s.type==='working').length,2);
+ assert.equal(await lp.evaluate(async sid=>bridge.reviewSharedStructure(identity(),await net.session.structureSnapshot(identity(),sid)).status,latePair.sid),'current');
+ console.log('CONNECTED_TWO_BROWSER_UI_MIXED_LATE_JOIN_PASS');
+
 
 
 
