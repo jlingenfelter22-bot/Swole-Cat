@@ -144,6 +144,28 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    if(p.status!=='closed'||p.intent.kind!=='promote'||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='closed')fail('Invalid session close evidence');
    p.sessionClosed=true;return p;
   }),
+  // Reserve cancellation without marking the association detached. The
+  // server may reject cancellation if a guest joined concurrently.
+  reservePromotionCancel:(t,op)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.intent.kind!=='promote'||!['prepared','sending','received','committing','attached'].includes(p.status))fail('Promotion cancellation unavailable');
+   p.cancelRequested=true;return p;
+  }),
+  confirmPromotionCancelled:(t,op,evidence)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.intent.kind!=='promote'||p.cancelRequested!==true||!exact(evidence,['ownerId','operationId','terminal'])||evidence.ownerId!==t.ownerId||evidence.operationId!==op||evidence.terminal!==true)fail('Cancellation evidence required');
+   p.cancelConfirmed=true;return p;
+  }),
+  rejectPromotionCancel:(t,op)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.cancelRequested!==true||p.cancelConfirmed===true)fail('Cancellation reservation changed');
+   delete p.cancelRequested;return p;
+  }),
+  completePromotionCancel:(t,op)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.intent.kind!=='promote'||p.cancelRequested!==true||p.cancelConfirmed!==true)fail('Confirmed cancellation required');
+   p.status='closed';return p;
+  }),
   cancel:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.status==='closed')return p;p.status='cleanup';return p}),
   // Terminal evidence must come from trusted authenticated transport and
   // prevent delayed create/join. Missing snapshot is not terminal evidence.
