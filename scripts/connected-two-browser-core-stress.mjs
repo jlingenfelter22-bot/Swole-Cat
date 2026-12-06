@@ -47,7 +47,11 @@ async function open(account,index,generation){
    return proof;
   }};
   const invitationFlow=createHostInvitation({getIdentity:proofIdentity,getWorkoutId:()=>state.activeWorkout?.id,journal,host,transport:promotion,makeOperationId:()=>crypto.randomUUID()});
-  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin});
+  const {createSharedEditDraft}=await import('/src/connected/shared-edit-draft.mjs');
+  // Exactly the two exercises in the disposable server catalog. Never
+  // advertise unsupported production catalog entries.
+  const editCatalog=['lib_0','lib_2'].map(exerciseId=>({exerciseId,measurement:'reps',loadType:'external'}));
+  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin,createEditDraft:createSharedEditDraft,editCatalog});
  });
  await p.addScriptTag({url:origin+'/dev/connected/incoming-workout-proof.js'});
  await p.evaluate(async()=>{
@@ -820,6 +824,78 @@ try{
  assert.deepEqual(afterPermissions.routines,beforePermissions.routines);
  await hostPanel.getByRole('button',{name:'Close',exact:true}).click();
  console.log('CONNECTED_TWO_BROWSER_UI_EDITOR_PERMISSIONS_PASS');
+ // Publish all three structural command types via actual UI. The host
+ // also reviews their own published changes, rather than mutating local
+ // history at the point of publication.
+ const hostEditor=hostPanel.locator('#connectedSharedEditor'),guestEditor=guestPanel.locator('#connectedSharedEditor');
+ const originalHost=await read(hp),originalGuest=await read(lp);
+ await hp.locator('#connectedWorkoutBtn').click();
+ await hostEditor.getByRole('heading',{name:'Edit shared workout'}).waitFor();
+ const base=await hp.evaluate(sid=>net.session.structureSnapshot(identity(),sid),latePair.sid);
+ await hostEditor.getByLabel('Working sets',{exact:true}).fill('4');
+ await hostEditor.getByLabel('Minimum reps',{exact:true}).fill('12');
+ await hostEditor.getByLabel('Maximum reps',{exact:true}).fill('6');
+ await hostEditor.getByRole('button',{name:'Publish targets',exact:true}).click();
+ await hostPanel.getByText('Invalid shared edit:',{exact:false}).waitFor();
+ assert.equal((await hp.evaluate(sid=>net.session.snapshot(identity(),sid),latePair.sid)).revision,base.snapshot.revision);
+ await hostEditor.getByLabel('Minimum reps',{exact:true}).fill('8');
+ await hostEditor.getByLabel('Maximum reps',{exact:true}).fill('12');
+ await hostEditor.getByRole('button',{name:'Publish targets',exact:true}).click();
+ await hostPanel.getByText('Shared change published.',{exact:false}).waitFor();
+ const targets=await hp.evaluate(sid=>net.session.structureSnapshot(identity(),sid),latePair.sid);
+ assert.equal(targets.snapshot.planRevision,base.snapshot.planRevision+1);
+ assert.deepEqual([targets.snapshot.slots[0].workingSets,targets.snapshot.slots[0].min,targets.snapshot.slots[0].max],[4,8,12]);
+ await hostEditor.getByRole('button',{name:'Publish move down',exact:true}).click();
+ await hostPanel.getByText('Shared change published.',{exact:false}).waitFor();
+ const reordered=await hp.evaluate(sid=>net.session.structureSnapshot(identity(),sid),latePair.sid);
+ assert.deepEqual(reordered.snapshot.slots.map(x=>x.slotId),targets.snapshot.slots.map(x=>x.slotId).reverse());
+ await hostEditor.getByLabel('Replacement exercise',{exact:true}).selectOption('lib_0');
+ await hostEditor.getByRole('button',{name:'Publish replacement',exact:true}).click();
+ await hostPanel.getByText('Shared change published.',{exact:false}).waitFor();
+ const replaced=await hp.evaluate(sid=>net.session.structureSnapshot(identity(),sid),latePair.sid);
+ assert.equal(replaced.snapshot.planRevision,base.snapshot.planRevision+3);
+ assert.equal(replaced.snapshot.slots[0].exerciseId,'lib_0');
+ assert.notEqual(replaced.snapshot.slots[0].slotId,reordered.snapshot.slots[0].slotId);
+ assert.deepEqual((await read(hp)).activeWorkout.exercises,originalHost.activeWorkout.exercises);
+ assert.deepEqual((await read(lp)).activeWorkout.exercises,originalGuest.activeWorkout.exercises);
+ // Participant sees proposed plan but cannot author it.
+ await lp.locator('#connectedWorkoutBtn').click();
+ await guestPanel.getByRole('button',{name:'Apply changes'}).waitFor();
+ assert.equal(await guestEditor.isVisible(),false);
+ await guestPanel.getByRole('button',{name:'Close',exact:true}).click();
+ // Grant role, author a change from guest UI, and revoke it while
+ // their old editor view is open. Server must reject stale authority.
+ await grant.click();
+ await revoke.waitFor();
+ await lp.locator('#connectedWorkoutBtn').click();
+ await guestEditor.getByRole('heading',{name:'Edit shared workout'}).waitFor();
+ await guestEditor.getByLabel('Minimum reps',{exact:true}).fill('9');
+ await guestEditor.getByLabel('Maximum reps',{exact:true}).fill('13');
+ await guestEditor.getByRole('button',{name:'Publish targets',exact:true}).click();
+ await guestPanel.getByText('Shared change published.',{exact:false}).waitFor();
+ const editorPublished=await lp.evaluate(sid=>net.session.structureSnapshot(identity(),sid),latePair.sid);
+ assert.equal(editorPublished.snapshot.slots[0].min,9);
+ assert.equal(editorPublished.snapshot.planRevision,replaced.snapshot.planRevision+1);
+ await hostPanel.getByRole('button',{name:'Refresh',exact:true}).click();
+ await revoke.click();
+ await grant.waitFor();
+ await guestEditor.getByLabel('Minimum reps',{exact:true}).fill('10');
+ await guestEditor.getByLabel('Maximum reps',{exact:true}).fill('14');
+ await guestEditor.getByRole('button',{name:'Publish targets',exact:true}).click();
+ await guestPanel.getByText(/Shared plan changed|Shared editing is unavailable/).waitFor();
+ assert.equal(await guestEditor.isVisible(),false);
+ await guestPanel.getByRole('button',{name:'Refresh',exact:true}).click();
+ await guestPanel.getByText('You · Participant',{exact:true}).waitFor();
+ assert.equal(await guestEditor.isVisible(),false);
+ const deniedPlan=await lp.evaluate(sid=>net.session.structureSnapshot(identity(),sid),latePair.sid);
+ assert.equal(deniedPlan.snapshot.planRevision,editorPublished.snapshot.planRevision);
+ assert.deepEqual(deniedPlan.snapshot.slots,editorPublished.snapshot.slots);
+ assert.deepEqual((await read(lp)).activeWorkout.exercises,originalGuest.activeWorkout.exercises);
+ assert.deepEqual((await read(hp)).activeWorkout.exercises,originalHost.activeWorkout.exercises);
+ assert.deepEqual((await read(lp)).routines,originalGuest.routines);
+ assert.deepEqual((await read(hp)).routines,originalHost.routines);
+ console.log('CONNECTED_TWO_BROWSER_UI_SHARED_EDIT_AUTHORING_PASS');
+
 
 
 
