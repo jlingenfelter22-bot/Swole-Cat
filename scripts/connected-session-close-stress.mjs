@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {indexedDB} from 'fake-indexeddb';
 import {openConnectedJournal} from '../src/connected/durable-journal.mjs';
 import {createSessionClose} from '../src/connected/session-close.mjs';
+import {createDepartureRecovery} from '../src/connected/departure-recovery.mjs';
 const slot={format:'swole-cat-connected-measurement',version:1,slotId:'slot-a',exerciseId:'bench',loadType:'external',measurement:'reps',workingSets:3,min:8,max:12};
 let serial=0;
 async function fixture(){
@@ -25,9 +26,17 @@ async function fixture(){
    if(lose){lose=false;throw Error('Lost close response')}
   }
  };
- const core={finishedEvidence:()=>saved?structuredClone(evidence):null};
+ let failDetach=false,detached=false,leaveAttempts=0;
+ const core={finishedEvidence:()=>saved&&!detached?structuredClone(evidence):null,clearDepartedAssociation(_t,e){
+  assert.equal(e.departureProof.status,'finished');assert.equal(e.status,'closed');
+  if(failDetach){failDetach=false;throw Error('Local detach failed')}detached=true;
+ }};
+ const departure=()=>createDepartureRecovery({getIdentity,journal,core,transport:{async leave(_t,p){
+  leaveAttempts++;assert.deepEqual(p,{sessionId:receipt.sessionId,participantId:receipt.participantId,remoteWorkoutId:receipt.remoteWorkoutId});
+  return {ownerId:t.ownerId,...p,status:'finished'};
+ }}});
  const flow=()=>createSessionClose({getIdentity,journal,core,transport,makeOperationId:()=> 'close-'+(++next)});
- return {op,getIdentity,flow,attempts,accepted,peerFinish:()=>{peerStatus='finished';revision++},lose:()=>{lose=true},stale:()=>{stale=true},foreign:x=>{foreign=x},saved:x=>{saved=x},inspect:()=>journal.inspect(t),reopen:async()=>{const previous=t;journal.close();t={...t,generation:'g2'};journal=await open();await journal.bind(t,previous)},close:()=>journal.close()};
+ return {op,getIdentity,flow,departure,failDetach:()=>{failDetach=true},detached:()=>detached,leaveAttempts:()=>leaveAttempts,prepareNew:()=>journal.prepare(t,{kind:'join',operationId:'new-op',lobbyId:'new-session',revision:1}),attempts,accepted,peerFinish:()=>{peerStatus='finished';revision++},lose:()=>{lose=true},stale:()=>{stale=true},foreign:x=>{foreign=x},saved:x=>{saved=x},inspect:()=>journal.inspect(t),reopen:async()=>{const previous=t;journal.close();t={...t,generation:'g2'};journal=await open();await journal.bind(t,previous)},close:()=>journal.close()};
 }
 const a=await fixture();
 try{
@@ -56,3 +65,27 @@ try{
  assert.equal(b.accepted.size,1);
  console.log('CONNECTED_SESSION_CLOSE_STALE_REJECTION_PASS');
 }finally{b.close()}
+
+const c=await fixture();
+try{
+ c.peerFinish();c.lose();
+ await assert.rejects(c.flow().reconcile(c.getIdentity(),c.op),/Lost close response/);
+ await c.prepareNew(); // a prior closed host must not reopen over a newer operation
+ let departure=c.departure();
+ assert.deepEqual(await departure.pending(c.getIdentity()),[{operationId:c.op,workoutId:'local-a',status:'finished-host'}]);
+ c.failDetach();
+ await assert.rejects(departure.leave(c.getIdentity(),c.op),/Local detach failed/);
+ const prior=(await c.inspect()).operations[0];
+ assert.equal(prior.status,'closed');assert.equal(prior.departureFromClosed,true);
+ assert.equal(prior.departureProof.status,'finished');assert.notEqual(prior.departureCompleted,true);
+ assert.equal(c.detached(),false);assert.deepEqual(await c.flow().pending(c.getIdentity()),[]);
+ await assert.rejects(c.flow().reconcile(c.getIdentity(),c.op),/Saved host completion/);
+ await c.reopen();departure=c.departure();
+ assert.equal((await departure.pending(c.getIdentity()))[0].status,'departing');
+ assert.equal((await departure.leave(c.getIdentity(),c.op)).status,'departed');
+ assert.equal(c.leaveAttempts(),1);assert.equal(c.detached(),true);
+ assert.equal((await c.inspect()).operations[0].departureCompleted,true);
+ assert.equal((await c.inspect()).operations[1].status,'prepared');
+ assert.deepEqual(await departure.pending(c.getIdentity()),[]);
+ console.log('CONNECTED_FINISHED_HOST_DEPARTURE_RETRY_PASS');
+}finally{c.close()}
