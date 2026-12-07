@@ -26,7 +26,7 @@ create function connected_identity_private.friend_json(f connected_identity_priv
 returns jsonb language sql stable security invoker set search_path='' as $$
  select jsonb_build_object('requestId',f.request_id,'revision',f.revision,'status',f.status,
   'direction',case when f.requester=actor then 'outgoing' else 'incoming' end,
-  'profile',jsonb_build_object('publicId',p.public_id,'handle',p.handle,'displayName',p.display_name))
+  'profile',jsonb_build_object('publicId',p.public_id,'handle',p.handle))
  from connected_identity_private.profiles p where p.owner_id=case when f.pair_a=actor then f.pair_b else f.pair_a end
 $$;
 -- Opt-out cancels pending requests; existing accepted connections stay hidden
