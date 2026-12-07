@@ -24,9 +24,9 @@ const [a,b,c]=accounts.map(client);
 for(const [i,x] of [a,b,c].entries()){
  assert.equal(await x.profile.refresh(),true);
  assert.equal(x.profile.getState().phase,'create');
- assert.equal(await x.profile.create({handle:'node_fixture_'+i,displayName:'Node Fixture '+i,optIn:true,discoverable:true}),true);
+ assert.equal(await x.profile.create({handle:'node_fixture_'+i,optIn:true,discoverable:true}),true);
 }
-assert.equal(await a.profile.update({displayName:'Node Host',discoverable:true}),true);
+assert.equal(await a.profile.update({discoverable:true}),true);
 const aid=a.profile.getState().profile.publicId,bid=b.profile.getState().profile.publicId;
 assert.notEqual(aid,bid);
 assert.equal(await a.friends.refresh(),true);
