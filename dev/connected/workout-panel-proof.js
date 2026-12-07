@@ -1,6 +1,6 @@
 // Developer-only Connected header and review surface. Loaded only by
 // isolated browser fixture; never part of the production bundle.
-function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null,invitationFlow=null,dropin=null,createEditDraft=null,editCatalog=[],createWatch=null,watchIntervalMs=5000,autoWatch=true,cancelFlow=null,departureFlow=null}){
+function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null,invitationFlow=null,dropin=null,createEditDraft=null,editCatalog=[],createWatch=null,watchIntervalMs=5000,autoWatch=true,cancelFlow=null,departureFlow=null,profileGate=null}){
  if(typeof transport?.structureSnapshot!=='function')throw Error('Session snapshot adapter required');
  if(document.getElementById('connectedWorkoutBtn'))throw Error('Connected panel already mounted');
  const pause=document.getElementById('resumeWorkoutBtn'),settings=document.querySelector('.settings-header-control');
@@ -313,6 +313,8 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   busy=true;inviting=true;show(operationId?'Recovering invitation…':'Sending invitation…');
   const valid=()=>dialog.open&&seq===epoch&&sameWorkout(captured,ownContext());
   try{
+   if(!operationId&&profileGate&&!await profileGate.authorize(t)){if(valid())show('Connected profile not confirmed. Refresh before inviting.');return}
+   if(!valid())return;
    const result=operationId?await invitationFlow.retry(t,captured.workoutId,operationId):await invitationFlow.invite(t,captured.workoutId,peer);
    if(!valid())return;
    if(result.status!=='attached'||result.workoutId!==captured.workoutId||!ownContext().sessionId){show('Invitation needs recovery. Your workout remains available. Refresh to check the saved request.');return}
@@ -344,6 +346,12 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
      await cancellationControls(captured);
      return;
     }
+   }
+   if(profileGate){
+    const t={ownerId:captured.ownerId,generation:captured.generation};
+    const allowed=await profileGate.authorize(t);if(!valid())return;
+    if(!allowed){show('Confirm your Connected profile before inviting friends.');
+     peerAction('Connected profile','Set up or check profile',()=>{if(!valid())return;dialog.close();profileGate.open(()=>{if(same(captured,ownContext()))button.click()})});return}
    }
    const ok=await friendsFlow.refresh();
    if(!valid())return;
