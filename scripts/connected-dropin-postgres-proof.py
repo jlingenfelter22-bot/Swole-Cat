@@ -88,7 +88,9 @@ def main():
             future=pool.submit(waiting_join);wait_blocked(admin,a.get_backend_pid(),b.get_backend_pid());a.commit()
             assert future.result(timeout=15)=="42501"
         assert commit(b,"dropin_invites")==[]
+        assert commit(a,"participation_snapshot",s)["peerStatus"]=="ended"
         cmd(a,s,1,"close",{})
+        assert commit(a,"participation_snapshot",s)["peerStatus"]=="ended"
         key=op();proof=promote(key);s=proof["sessionId"];l=invite()
         execute(admin,f"update {P}.workout_lobbies set expires_at=now()-interval '1 minute' where lobby_id=%s",(s,))
         assert commit(a,"promotion_status",key)=={"ownerId":A,"operationId":key,"sessionId":s,"status":"expired"}
