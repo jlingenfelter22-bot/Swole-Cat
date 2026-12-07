@@ -61,7 +61,15 @@ async function open(account,index,generation){
    return result;
   }}});
   window.promotionCancelFlow=cancelFlow;
-  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin,createEditDraft:createSharedEditDraft,editCatalog,createWatch:createSessionWatch,watchIntervalMs:500,autoWatch:false,cancelFlow});
+  const {createDepartureRecovery}=await import('/src/connected/departure-recovery.mjs');
+  const departureFlow=createDepartureRecovery({getIdentity:proofIdentity,journal,core:bridge,transport:{async leave(t,request){
+   if(window.departureOffline)throw Error('Injected offline');
+   const result=await net.session.leave(t,request);
+   if(window.loseDepartureResponse){window.loseDepartureResponse=false;throw Error('Injected lost departure response')}
+   return result;
+  }}});
+  window.departureFlow=departureFlow;
+  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin,createEditDraft:createSharedEditDraft,editCatalog,createWatch:createSessionWatch,watchIntervalMs:500,autoWatch:false,cancelFlow,departureFlow});
  });
  await p.addScriptTag({url:origin+'/dev/connected/incoming-workout-proof.js'});
  await p.evaluate(async()=>{
@@ -94,6 +102,8 @@ async function open(account,index,generation){
  });
  await p.addScriptTag({url:origin+'/dev/connected/promotion-recovery-panel-proof.js'});
  await p.evaluate(()=>{window.promotionRecoveryPanel=mountPromotionRecoveryPanel({getIdentity:proofIdentity,flow:promotionCancelFlow})});
+ await p.addScriptTag({url:origin+'/dev/connected/departure-recovery-panel-proof.js'});
+ await p.evaluate(()=>{window.departureRecoveryPanel=mountDepartureRecoveryPanel({getIdentity:proofIdentity,flow:departureFlow})});
  return {ctx,p};
 }
 const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')));
@@ -483,6 +493,60 @@ try{
   }
   assert.equal((await a.p.evaluate(s=>net.session.snapshot(identity(),s),sid)).status,'closed');
   console.log('CONNECTED_TWO_BROWSER_UI_REPEAT_SESSION_PASS');
+  // Guest leaves the second session; host remains active. Lose committed
+  // acknowledgement, finish personally offline, reopen and recover at home.
+  const guestDialog=b.p.locator('#connectedWorkoutDialog');
+  const guestBaseline=await b.p.evaluate(()=>{
+   updateSet(0,0,'weight','85');commitFirstExerciseWeightAutofill(0,0);updateSet(0,0,'reps','8');toggleSet(0,0);updateNotes(0,'Private departure note');save();
+   window.departureRefs={w:state.activeWorkout,ex:state.activeWorkout.exercises[0],set:state.activeWorkout.exercises[0].sets[0],deadline:restDeadlineMs};
+   return structuredClone(state.activeWorkout);
+  });
+  await b.p.locator('#connectedWorkoutBtn').click();
+  await guestDialog.getByRole('button',{name:'Leave Connected',exact:true}).click();
+  await guestDialog.getByRole('button',{name:'Stay connected',exact:true}).click();
+  await guestDialog.getByRole('button',{name:'Leave Connected',exact:true}).click();
+  await b.p.evaluate(()=>{window.departureOffline=true});
+  await guestDialog.getByRole('button',{name:'Leave and continue solo',exact:true}).click();
+  await guestDialog.getByText('Departure not confirmed.',{exact:false}).waitFor();
+  assert.equal((await b.p.evaluate(s=>net.session.snapshot(identity(),s),secondSid)).viewer.status,'active');
+  assert.equal((await b.p.evaluate(async()=> (await journal.inspect(identity())).operations[1])).departureRequested,true);
+  await b.p.evaluate(()=>{window.departureOffline=false;window.loseDepartureResponse=true});
+  await guestDialog.getByRole('button',{name:'Retry departure',exact:true}).click();
+  await guestDialog.getByText('Departure not confirmed.',{exact:false}).waitFor();
+  assert.deepEqual((await read(b.p)).activeWorkout.exercises,guestBaseline.exercises);
+  assert.equal(await b.p.evaluate(()=>{const q=window.departureRefs;return state.activeWorkout===q.w&&q.w.exercises[0]===q.ex&&q.ex.sets[0]===q.set&&restDeadlineMs===q.deadline}),true);
+  assert.equal((await a.p.evaluate(s=>net.session.snapshot(identity(),s),secondSid)).viewer.status,'active');
+  await guestDialog.getByRole('button',{name:'Close',exact:true}).click();
+  await b.p.evaluate(()=>{finalizeWorkout(false);closeModal()});
+  const savedDeparture=await read(b.p);
+  await b.ctx.close();contexts.delete(b.ctx);
+  b=await open(accounts[1],1,'guest-departure-reopen');
+  const homeDeparture=b.p.locator('#connectedDepartureRecovery');
+  await homeDeparture.getByRole('button',{name:'Retry departure',exact:true}).click();
+  await homeDeparture.getByText('Previous Connected session left.',{exact:false}).waitFor();
+  const departedEntry=await b.p.evaluate(async()=> (await journal.inspect(identity())).operations[1]);
+  assert.equal(departedEntry.status,'closed');assert.equal(departedEntry.departureProof.status,'removed');
+  const finalGuest=await read(b.p),departedWorkout=savedDeparture.sessions.find(x=>x.id===guestBaseline.id);
+  assert.deepEqual(finalGuest.sessions,savedDeparture.sessions.map(x=>x.id===departedWorkout.id?{...x,connectedLocalProof:{...x.connectedLocalProof,association:null}}:x));
+  assert.equal(finalGuest.activeWorkout,null);
+  assert.deepEqual((await read(a.p)).activeWorkout.exercises,secondHost.activeWorkout.exercises);
+  // Revoked access still permits a self-only departure, and the host
+  // can continue the same local workout after the shared session ends.
+  await a.p.evaluate(peer=>net.friends.block(identity(),peer),profiles[1].publicId);
+  const hostBefore=await read(a.p);
+  await a.p.locator('#connectedWorkoutBtn').click();
+  await panel.getByText('Shared workout access is unavailable.',{exact:false}).waitFor();
+  await panel.getByRole('button',{name:'Leave Connected',exact:true}).click();
+  await panel.getByRole('button',{name:'Leave and continue solo',exact:true}).click();
+  await panel.getByText('Left Connected.',{exact:false}).waitFor();
+  const hostAfter=await read(a.p);
+  assert.equal(hostAfter.activeWorkout.id,hostBefore.activeWorkout.id);
+  assert.deepEqual(hostAfter.activeWorkout.exercises,hostBefore.activeWorkout.exercises);
+  assert.deepEqual(hostAfter.sessions,hostBefore.sessions);
+  assert.equal(hostAfter.activeWorkout.connectedLocalProof.association,null);
+  assert.equal((await a.p.evaluate(async()=> (await journal.inspect(identity())).operations[1])).departureProof.status,'removed');
+  console.log('CONNECTED_TWO_BROWSER_UI_DEPARTURE_HOME_RESTART_PASS');
+  console.log('CONNECTED_TWO_BROWSER_UI_DEPARTURE_REVOKED_PASS');
  }
 
  console.log('CONNECTED_TWO_BROWSER_CORE_PASS');
@@ -1165,6 +1229,38 @@ try{
  await lp.evaluate(()=>connectedPanel.stopLiveUpdates());
  assert.equal(await guestHeader.getAttribute('data-connection'),'unknown');
  console.log('CONNECTED_TWO_BROWSER_UI_LIVE_WATCH_PASS');
+ // Departing host does not finish or alter the guest. Confirm the
+ // remaining participant can save and close the orphaned session.
+ {
+  await hostPanel.getByRole('button',{name:'Close',exact:true}).click();
+  const hostBefore=await hp.evaluate(()=>{
+   save();window.leaveRefs={w:state.activeWorkout,ex:state.activeWorkout.exercises[0],set:state.activeWorkout.exercises[0].sets[0],deadline:restDeadlineMs};
+   return structuredClone(state.activeWorkout);
+  });
+  const guestBefore=await read(lp);
+  await hp.locator('#connectedWorkoutBtn').click();
+  await hostPanel.getByRole('button',{name:'Leave Connected',exact:true}).click();
+  await hostPanel.getByRole('button',{name:'Leave and continue solo',exact:true}).click();
+  await hostPanel.getByText('Left Connected.',{exact:false}).waitFor();
+  assert.equal(await hp.evaluate(()=>{const q=window.leaveRefs;return state.activeWorkout===q.w&&q.w.exercises[0]===q.ex&&q.ex.sets[0]===q.set&&restDeadlineMs===q.deadline}),true);
+  const hostAfter=await read(hp);
+  assert.equal(hostAfter.activeWorkout.id,hostBefore.id);
+  assert.deepEqual(hostAfter.activeWorkout.exercises,hostBefore.exercises);
+  assert.equal(hostAfter.activeWorkout.connectedLocalProof.association,null);
+  assert.deepEqual((await read(lp)).activeWorkout.exercises,guestBefore.activeWorkout.exercises);
+  assert.equal((await lp.evaluate(s=>net.session.snapshot(identity(),s),latePair.sid)).viewer.status,'active');
+  await guestHeader.click();
+  await guestPanel.getByText('You · Participant',{exact:true}).waitFor();
+  assert.equal(await guestEditor.isVisible(),false);
+  await guestPanel.getByRole('button',{name:'Close',exact:true}).click();
+  await lp.evaluate(()=>{finalizeWorkout(false);closeModal()});
+  const finish=lp.locator('#connectedFinishPanel');
+  await finish.getByRole('button',{name:'Confirm Connected completion',exact:true}).click();
+  await finish.getByText('Connected completion confirmed.',{exact:false}).waitFor();
+  assert.equal((await lp.evaluate(s=>net.session.snapshot(identity(),s),latePair.sid)).status,'closed');
+  assert.equal((await read(hp)).activeWorkout.id,hostBefore.id);
+  console.log('CONNECTED_TWO_BROWSER_UI_HOST_DEPARTURE_PASS');
+ }
 
 
 
