@@ -161,6 +161,33 @@ begin
 end $$;
 revoke all on function connected_identity_api.promotion_status(uuid) from public,anon,authenticated;
 grant execute on function connected_identity_api.promotion_status(uuid) to authenticated;
+-- Read-only, same-revision participation projection. The existing
+-- snapshot authorization/locks apply; no peer account, workout or reason
+-- for loss of access is disclosed. This is not a terminal cleanup proof.
+create function connected_identity_api.participation_snapshot(p_session text)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare a uuid:=auth.uid(); snap jsonb; l connected_identity_private.workout_lobbies%rowtype; peer connected_fixture_private.members%rowtype; st text;
+begin
+ snap:=connected_fixture_api.snapshot(p_session);
+ select * into l from connected_identity_private.workout_lobbies where lobby_id::text=p_session and mode='dropin';
+ if not found then raise exception 'access denied' using errcode='42501'; end if;
+ select * into peer from connected_fixture_private.members where session_id=p_session and owner_id=case when l.host_id=a then l.guest_id else l.host_id end;
+ if found then
+  if peer.departed then st:='left';
+  elsif peer.status='removed' then st:='removed';
+  else st:=peer.status;
+  end if;
+ elsif l.join_state='joined' then raise exception 'inconsistent membership' using errcode='55000';
+ elsif l.join_state='declined' then st:='declined';
+ elsif l.join_state='cancelled' then st:='ended';
+ elsif snap->>'status'='closed' or snap->'viewer'->>'status'<>'active' then st:='ended';
+ elsif l.expires_at<=clock_timestamp() then st:='expired';
+ else st:='pending';
+ end if;
+ return jsonb_build_object('sessionId',p_session,'revision',snap->'revision','planRevision',snap->'planRevision','status',snap->'status','selfParticipantId',snap->'viewer'->'participantId','roster',snap->'roster','peerStatus',st);
+end $$;
+revoke all on function connected_identity_api.participation_snapshot(text) from public,anon,authenticated;
+grant execute on function connected_identity_api.participation_snapshot(text) to authenticated;
 -- Self-service departure is deliberately narrower than ordinary session
 -- access. A revoked/expired member may still end their own participation.
 -- Membership identity is immutable and terminal status is monotonic, so
