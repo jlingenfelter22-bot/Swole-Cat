@@ -10,6 +10,7 @@ export function createGuestInvitation({getIdentity,hasActiveWorkout,journal,gues
  async function pending(t){guard(t);const j=await journal.inspect(t);guard(t);const rows=j.operations.filter(e=>e.status!=='closed');if(rows.length>1)throw Error('Ambiguous journal');return rows[0]||null}
  async function perform(t,e){
   guard(t);if(e.intent.kind!=='join')throw Error('Reconcile existing operation first');
+  if(e.departureRequested)throw Error('Recover pending departure first');
   const op=e.operationId;
   if(['committing','attached'].includes(e.status))return guest.recover(t,op);
   free(t);
@@ -29,7 +30,7 @@ export function createGuestInvitation({getIdentity,hasActiveWorkout,journal,gues
  }
  async function exclusive(fn){if(busy)throw Error('Invitation already in progress');busy=true;try{return await fn()}finally{busy=false}}
  return Object.freeze({
-  async inspect(t){const e=await pending(t);return !e?{status:'ready'}:e.intent.kind==='join'?{status:e.status,operationId:e.operationId,lobbyId:e.intent.lobbyId}:{status:'review-required'}},
+  async inspect(t){const e=await pending(t);return !e?{status:'ready'}:e.intent.kind==='join'?{status:e.departureRequested?'departing':e.status,operationId:e.operationId,lobbyId:e.intent.lobbyId}:{status:'review-required'}},
   async list(t){guard(t);const rows=await transport.list(t);guard(t);if(!Array.isArray(rows)||rows.length>100)throw Error('Invalid invitations');return rows.filter(r=>r.direction==='incoming'&&r.joinState==='pending').map(r=>{if(!id(r.lobbyId)||!rev(r.revision)||typeof r.peer?.displayName!=='string')throw Error('Invalid invitation');return structuredClone(r)})},
   join(t,lobbyId,revision){return exclusive(async()=>{
    free(t);if(!id(lobbyId)||!rev(revision))throw Error('Invalid invitation');
