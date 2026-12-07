@@ -153,6 +153,39 @@ begin
 end $$;
 revoke all on function connected_identity_api.promotion_status(uuid) from public,anon,authenticated;
 grant execute on function connected_identity_api.promotion_status(uuid) to authenticated;
+-- Self-service departure is deliberately narrower than ordinary session
+-- access. A revoked/expired member may still end their own participation.
+-- Membership identity is immutable and terminal status is monotonic, so
+-- replay of the same self identity cannot leave a different workout.
+create function connected_identity_api.leave_session(p_session text,p_participant text,p_workout text)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare a uuid:=auth.uid(); s connected_fixture_private.sessions%rowtype; m connected_fixture_private.members%rowtype; next_revision bigint;
+begin
+ if a is null or p_session is null or p_participant is null or p_workout is null or length(p_session)>180 or length(p_participant)>180 or length(p_workout)>180 then raise exception 'access denied' using errcode='42501'; end if;
+ perform pg_catalog.pg_advisory_xact_lock(741003,1);
+ -- Scope to real drop-in membership; no lookup of another user's data.
+ select * into m from connected_fixture_private.members where session_id=p_session and owner_id=a and participant_id=p_participant and workout_id=p_workout;
+ if not found or not exists(select 1 from connected_identity_private.workout_lobbies l where l.lobby_id::text=p_session and l.mode='dropin') then raise exception 'access denied' using errcode='42501'; end if;
+ select * into strict s from connected_fixture_private.sessions where session_id=p_session for update;
+ if m.status='active' then
+  next_revision:=s.revision+1;
+  update connected_fixture_private.members set status='removed',authority_revision=next_revision where session_id=p_session and owner_id=a;
+  m.status:='removed';
+  insert into connected_fixture_private.events values(p_session,next_revision,a,'leave_self');
+  update connected_fixture_private.sessions set revision=next_revision,topic_generation=topic_generation+1,
+   status=case when not exists(select 1 from connected_fixture_private.members where session_id=p_session and status='active') then 'closed' else status end
+   where session_id=p_session;
+ elsif s.status='active' and not exists(select 1 from connected_fixture_private.members where session_id=p_session and status='active') then
+  -- A previously finished/removed member may release an orphaned
+  -- session if every member is terminal. No other member is modified.
+  next_revision:=s.revision+1;
+  update connected_fixture_private.sessions set status='closed',revision=next_revision,topic_generation=topic_generation+1 where session_id=p_session;
+  insert into connected_fixture_private.events values(p_session,next_revision,a,'close_terminal');
+ end if;
+ return jsonb_build_object('ownerId',a,'sessionId',p_session,'participantId',m.participant_id,'remoteWorkoutId',m.workout_id,'status',m.status);
+end $$;
+revoke all on function connected_identity_api.leave_session(text,text,text) from public,anon,authenticated;
+grant execute on function connected_identity_api.leave_session(text,text,text) to authenticated;
 revoke all on function connected_identity_api.promote_workout(uuid,uuid,jsonb),connected_identity_api.dropin_invites(),connected_identity_api.join_dropin(uuid,bigint,uuid),connected_identity_api.cancel_promotion(uuid),connected_identity_api.decline_dropin(uuid,bigint) from public,anon,authenticated;
 grant execute on function connected_identity_api.promote_workout(uuid,uuid,jsonb),connected_identity_api.dropin_invites(),connected_identity_api.join_dropin(uuid,bigint,uuid),connected_identity_api.cancel_promotion(uuid),connected_identity_api.decline_dropin(uuid,bigint) to authenticated;
 commit;
