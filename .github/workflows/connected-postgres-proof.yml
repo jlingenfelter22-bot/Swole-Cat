@@ -131,6 +131,8 @@ jobs:
         run: node scripts/connected-promotion-cancel-stress.mjs
       - name: Test durable self departure recovery
         run: node scripts/connected-departure-recovery-stress.mjs
+      - name: Test exact lost join receipt release
+        run: node scripts/connected-join-release-stress.mjs
       - name: Install pinned Chromium browser fixture
         run: npx playwright install --with-deps chromium
       - name: Test real Chromium storage, writer lease and recovery
