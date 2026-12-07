@@ -11,6 +11,7 @@ export function createHostRecovery({journal,core,getIdentity}){
  }
  async function recover(t,op){
   const e=await entry(t,op);
+  if(e.cancelRequested||e.departureRequested)return {status:'review-required'};
   if(!['committing','attached'].includes(e.status))return {status:e.status};
   const evidence=core.hostEvidence(t,e);
   if(!evidence)return {status:'review-required'};
@@ -26,11 +27,11 @@ export function createHostRecovery({journal,core,getIdentity}){
   async attach(t,op,proof){
    const e=await entry(t,op);
    if(['committing','attached'].includes(e.status))return recover(t,op);
-   if(e.status!=='received'||!e.receipt)throw Error('Confirmed promotion receipt required');
+   if(e.cancelRequested||e.departureRequested||e.status!=='received'||!e.receipt)throw Error('Confirmed promotion receipt required');
    const commit=core.captureHostCommit(t,e,proof);
    await journal.beginLocalCommit(t,op);guard(t);
    const reserved=await entry(t,op);
-   if(reserved.status!=='committing')throw Error('Local reservation changed');
+   if(reserved.cancelRequested||reserved.departureRequested||reserved.status!=='committing')throw Error('Local reservation changed');
    guard(t);commit();
    return recover(t,op);
   },
