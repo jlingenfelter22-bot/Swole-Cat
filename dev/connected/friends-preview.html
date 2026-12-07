@@ -18,14 +18,14 @@ import {createMockFriendsTransport} from '../../src/connected/mock-friends-trans
 const el=id=>document.getElementById(id);let selected=null,generation=0,last=null;
 const getIdentity=()=>selected&&{...selected};
 const transport=createMockFriendsTransport({getIdentity,accounts:[
-{ownerId:'A',publicId:'public-a',handle:'alpha',displayName:'Alpha',discoverable:true},
-{ownerId:'B',publicId:'public-b',handle:'bravo',displayName:'Bravo',discoverable:true},
-{ownerId:'C',publicId:'public-c',handle:'charlie',displayName:'Charlie',discoverable:false}
+{ownerId:'A',publicId:'public-a',handle:'alpha',discoverable:true},
+{ownerId:'B',publicId:'public-b',handle:'bravo',discoverable:true},
+{ownerId:'C',publicId:'public-c',handle:'charlie',discoverable:false}
 ]});
 const flow=createFriendsFlow({getIdentity,transport});
 function line(container,text){const p=document.createElement('p');p.textContent=text;container.append(p);return p}
 function action(container,label,fn,disabled){const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=disabled;b.addEventListener('click',fn);container.append(b)}
-function item(container,p){const div=document.createElement('div');div.className='peer';line(div,p.displayName?p.displayName+' (@'+p.handle+')':'@'+p.handle);container.append(div);return div}
+function item(container,p){const div=document.createElement('div');div.className='peer';line(div,'@'+p.handle);container.append(div);return div}
 flow.subscribe(s=>{
  if(last!==selected?.generation){el('handle').value='';last=selected?.generation}
  el('status').textContent=s.busy?'Loading…':s.phase==='ready'?'Ready':s.phase==='refresh-required'?'Refresh required':s.phase==='signed-out'?'Select an account':'Refresh to load';
@@ -41,7 +41,7 @@ flow.subscribe(s=>{
  action(d,'Block',()=>{if(confirm('Block this account?'))flow.block(r.profile.publicId,s.view)},s.busy);}
  if(!s.blocked.length)line(el('blocks'),'No blocked users.');
  for(const p of s.blocked)action(item(el('blocks'),p),'Unblock',()=>flow.unblock(p.publicId,s.view),s.busy);
- for(const p of flow.invitationCandidates())line(el('picker'),p.displayName+' (@'+p.handle+')');
+ for(const p of flow.invitationCandidates())line(el('picker'),'@'+p.handle);
 });
 el('account').addEventListener('change',()=>{const ownerId=el('account').value;selected=ownerId?{ownerId,generation:String(++generation)}:null;flow.identityChanged();if(selected)flow.refresh()});
 el('refresh').addEventListener('click',()=>flow.refresh());
