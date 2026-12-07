@@ -1,5 +1,5 @@
 // Isolated home entry, never bundled. Read on explicit open/refresh.
-function mountIncomingWorkoutPanel({getIdentity,flow}){
+function mountIncomingWorkoutPanel({getIdentity,flow,onSettled=()=>{}}){
  const home=document.getElementById('home');
  if(!home||document.getElementById('incomingWorkoutBtn'))throw Error('Missing home entry');
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
@@ -54,7 +54,12 @@ function mountIncomingWorkoutPanel({getIdentity,flow}){
     catch(e){show('Workout joined and saved. Resume it from the workout header.')}
    }else show('Join needs recovery. Refresh to check the saved request.');
   }catch(e){if(valid())show(e?.code==='40001'?'Invitation changed. Refresh before responding.':e?.code==='42501'?'Invitation is no longer available. Refresh to check.':'Request could not be confirmed. Refresh to check or retry.')}
-  finally{mutating=false;if(seq===epoch){busy=false;refresh.disabled=false}}
+  finally{
+   mutating=false;if(seq===epoch){busy=false;refresh.disabled=false}
+   // A failed local launch may change only the journal, not core state.
+   // Refresh recovery surfaces even without a state:saved event.
+   if(same(t,getIdentity()))onSettled();
+  }
  }
  button.addEventListener('click',()=>{if(!mutating&&!dialog.open){openedIdentity=getIdentity();dialog.showModal();load()}});
  refresh.addEventListener('click',load);close.addEventListener('click',()=>dialog.close());
