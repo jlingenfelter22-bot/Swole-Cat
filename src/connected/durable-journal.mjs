@@ -107,7 +107,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    const c=clone(command);
    return transact(t,row=>{
     const p=operation(row,op);
-    if(p.cancelRequested||!['attached','finishing'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||c.type!=='finish_self'||c.sessionId!==p.receipt.sessionId||!id(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<0||c.expectedRevision>=Number.MAX_SAFE_INTEGER||!exact(c.payload,['workoutId'])||c.payload.workoutId!==p.receipt.remoteWorkoutId)fail('Invalid finish reservation');
+    if(p.cancelRequested||p.departureRequested||!['attached','finishing'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||c.type!=='finish_self'||c.sessionId!==p.receipt.sessionId||!id(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<0||c.expectedRevision>=Number.MAX_SAFE_INTEGER||!exact(c.payload,['workoutId'])||c.payload.workoutId!==p.receipt.remoteWorkoutId)fail('Invalid finish reservation');
     if(p.finishCommand&&stable(p.finishCommand)!==stable(c))fail('Finish command already reserved');
     p.finishCommand=c;p.status='finishing';return p;
    });
@@ -120,7 +120,26 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   }),
   confirmFinished:(t,op,evidence)=>transact(t,row=>{
    const p=operation(row,op);
-   if(p.cancelRequested||!['attached','finishing','closed'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='finished')fail('Invalid finish evidence');
+   if(p.cancelRequested||p.departureRequested||!['attached','finishing','closed'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='finished')fail('Invalid finish evidence');
+   p.status='closed';return p;
+  }),
+  // A self departure is monotonic for the immutable receipt membership.
+  // Reserve before sending; only a confirmed own terminal proof permits
+  // local detach. Keep an uncertain finish command for audit, not replay.
+  reserveDeparture:(t,op)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.cancelRequested||!['attached','finishing'].includes(p.status)||!p.receipt||!p.localWorkoutId)fail('Departure unavailable');
+   p.departureRequested=true;return p;
+  }),
+  confirmDeparture:(t,op,evidence)=>transact(t,row=>{
+   const p=operation(row,op),r=p.receipt;
+   if(!p.departureRequested||!r||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==r.sessionId||evidence.participantId!==r.participantId||evidence.remoteWorkoutId!==r.remoteWorkoutId||!['removed','finished'].includes(evidence.status))fail('Departure evidence required');
+   if(p.departureProof&&stable(p.departureProof)!==stable(evidence))fail('Conflicting departure evidence');
+   p.departureProof=clone(evidence);return p;
+  }),
+  completeDeparture:(t,op)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(!p.departureRequested||!p.departureProof)fail('Confirmed departure required');
    p.status='closed';return p;
   }),
   // Session-wide closure is independent of the owner's finished journal.
@@ -129,7 +148,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    const c=clone(command);
    return transact(t,row=>{
     const p=operation(row,op);
-    if(p.status!=='closed'||p.intent.kind!=='promote'||!p.receipt||!p.localWorkoutId||p.sessionClosed===true||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||c.type!=='close'||c.sessionId!==p.receipt.sessionId||!id(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<0||c.expectedRevision>=Number.MAX_SAFE_INTEGER||!exact(c.payload,[]))fail('Invalid close reservation');
+    if(p.departureRequested||p.status!=='closed'||p.intent.kind!=='promote'||!p.receipt||!p.localWorkoutId||p.sessionClosed===true||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||c.type!=='close'||c.sessionId!==p.receipt.sessionId||!id(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<0||c.expectedRevision>=Number.MAX_SAFE_INTEGER||!exact(c.payload,[]))fail('Invalid close reservation');
     if(p.closeCommand&&stable(p.closeCommand)!==stable(c))fail('Close command already reserved');
     p.closeCommand=c;return p;
    });
@@ -148,7 +167,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   // server may reject cancellation if a guest joined concurrently.
   reservePromotionCancel:(t,op)=>transact(t,row=>{
    const p=operation(row,op);
-   if(p.intent.kind!=='promote'||!['prepared','sending','received','committing','attached'].includes(p.status))fail('Promotion cancellation unavailable');
+   if(p.departureRequested||p.intent.kind!=='promote'||!['prepared','sending','received','committing','attached'].includes(p.status))fail('Promotion cancellation unavailable');
    p.cancelRequested=true;return p;
   }),
   confirmPromotionCancelled:(t,op,evidence)=>transact(t,row=>{
