@@ -245,6 +245,12 @@ begin
  elsif p_kind='finish_self' then
   if m.status<>'active' or p_payload is distinct from jsonb_build_object('workoutId',m.workout_id) then raise exception 'access denied' using errcode='42501'; end if;
   update connected_fixture_private.members set status='finished',authority_revision=next_revision where session_id=p_session and owner_id=v_actor;
+  -- A departed host cannot issue close. The last active member finishing
+  -- closes that orphaned session atomically, without touching personal logs.
+  if exists(select 1 from connected_fixture_private.members h where h.session_id=p_session and h.role='host' and h.status='removed')
+   and not exists(select 1 from connected_fixture_private.members where session_id=p_session and status='active') then
+   s.status:='closed';s.topic_generation:=s.topic_generation+1;
+  end if;
  elsif p_kind='close' then
   if m.role<>'host' or m.status<>'finished' or p_payload is distinct from '{}'::jsonb
    or exists(select 1 from connected_fixture_private.members where session_id=p_session and status='active')
