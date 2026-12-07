@@ -18,6 +18,24 @@ create table connected_identity_private.join_cancellations(
 alter table connected_identity_private.join_cancellations enable row level security;
 revoke all on connected_identity_private.join_cancellations from public,anon,authenticated;
 
+-- A pending invitation reserves its recipient only while it can be
+-- accepted. A declined/expired invite or departed participant must not
+-- prevent that person from training with somebody else. The host's own
+-- unresolved membership still occupies the host until terminal cleanup.
+create or replace function connected_identity_private.lobby_occupies(l connected_identity_private.workout_lobbies,a uuid)
+returns boolean language sql volatile security invoker set search_path='' as $$
+ select a in(l.host_id,l.guest_id) and connected_identity_private.lobby_access(l)
+ and case when l.mode='prestart' then
+  (l.status<>'started' or exists(select 1 from connected_fixture_private.sessions s where s.session_id=l.lobby_id::text and s.status='active'))
+ else exists(select 1 from connected_fixture_private.sessions s where s.session_id=l.lobby_id::text and s.status='active')
+ and (
+  exists(select 1 from connected_fixture_private.members m where m.session_id=l.lobby_id::text and m.owner_id=a and m.status in('active','finished') and not m.departed)
+  or (a=l.guest_id and l.join_state='pending' and l.expires_at>clock_timestamp()
+   and exists(select 1 from connected_fixture_private.members h where h.session_id=l.lobby_id::text and h.owner_id=l.host_id and h.status='active' and not h.departed))
+ )
+ end
+$$;
+
 -- Only actually joined members receive session snapshots. Pending drop-in
 -- guests see an invite, not a session or the host's plan.
 create or replace function connected_fixture_private.can_read(p_session text,p_actor uuid)
