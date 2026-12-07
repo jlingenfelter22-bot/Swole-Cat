@@ -78,6 +78,11 @@ async function open(account,index,generation){
    const receipt=await net.dropin.join(t,intent);
    if(window.loseJoinResponse){window.loseJoinResponse=false;throw Error('Injected lost join response')}
    return receipt;
+  },async cancelJoin(t,request){
+   if(window.joinReleaseOffline)throw Error('Injected offline');
+   const proof=await net.dropin.cancelJoin(t,request);
+   if(window.loseJoinReleaseResponse){window.loseJoinReleaseResponse=false;throw Error('Injected lost release response')}
+   return proof;
   }};
   const flow=createGuestInvitation({getIdentity:proofIdentity,hasActiveWorkout:()=>!!state.activeWorkout,journal,guest,transport,makeOperationId:()=>crypto.randomUUID()});
   window.incomingPanel=mountIncomingWorkoutPanel({getIdentity:proofIdentity,flow,onSettled:()=>{void window.departureRecoveryPanel?.refresh()}});
@@ -1294,6 +1299,74 @@ try{
   assert.deepEqual((await read(hp)).activeWorkout.exercises,hostPrior.activeWorkout.exercises);
   assert.equal((await hp.evaluate(s=>net.session.snapshot(identity(),s),newSid)).viewer.status,'active');
   console.log('CONNECTED_TWO_BROWSER_UI_UNATTACHED_RELEASE_PASS');
+  // Start a new invitation from the same host workout. Acceptance
+  // commits remotely, but the guest never receives its receipt.
+  await hp.locator('#connectedWorkoutBtn').click();
+  await hostPanel.getByRole('button',{name:'Leave Connected',exact:true}).click();
+  await hostPanel.getByRole('button',{name:'Leave and continue solo',exact:true}).click();
+  await hostPanel.getByText('Left Connected.',{exact:false}).waitFor();
+  await hostPanel.getByRole('button',{name:'Refresh',exact:true}).click();
+  await hostPanel.getByRole('button',{name:'Invite',exact:true}).click();
+  await hostPanel.getByText('Workout connected.',{exact:false}).waitFor();
+  const receiptSid=await hp.evaluate(()=>state.activeWorkout.connectedLocalProof.association.sessionId);
+  await hostPanel.getByRole('button',{name:'Close',exact:true}).click();
+  const hostReceiptBefore=await read(hp);
+  await lp.evaluate(()=>{window.loseJoinResponse=true});
+  await lp.locator('#incomingWorkoutBtn').click();
+  await latePanel.getByRole('button',{name:'Join workout',exact:true}).click();
+  await latePanel.getByText('Request could not be confirmed.',{exact:false}).waitFor();
+  const uncertain=await lp.evaluate(async()=> (await journal.inspect(identity())).operations.find(x=>x.status==='sending'));
+  assert(uncertain);assert.equal(uncertain.receipt,null);assert.equal(uncertain.intent.lobbyId,receiptSid);
+  assert.equal((await lp.evaluate(s=>net.session.snapshot(identity(),s),receiptSid)).viewer.status,'active');
+  await latePanel.getByRole('button',{name:'Close',exact:true}).click();
+  // A separate solo workout is started while the join is unresolved.
+  await lp.evaluate(()=>{
+   const fixture=installRegressionFixturePlan(),r=fixture.routines[0];
+   r.exercises=r.exercises.filter(e=>e.exerciseId==='lib_0');
+   save();startRoutineFresh(r.id,fixture.program.id);
+   updateSet(0,0,'weight','75');commitFirstExerciseWeightAutofill(0,0);updateSet(0,0,'reps','9');toggleSet(0,0);updateNotes(0,'Keep solo note');save();go('home');
+  });
+  const soloBefore=await read(lp);
+  await lp.locator('#incomingWorkoutBtn').click();
+  assert.equal(await latePanel.getByRole('button',{name:'Retry join',exact:true}).count(),0);
+  await latePanel.getByRole('button',{name:'Release unconfirmed join',exact:true}).click();
+  await latePanel.getByRole('button',{name:'Back',exact:true}).click();
+  await latePanel.getByRole('button',{name:'Release unconfirmed join',exact:true}).click();
+  await lp.evaluate(()=>{window.joinReleaseOffline=true});
+  await latePanel.getByRole('button',{name:'Confirm release',exact:true}).click();
+  await latePanel.getByText('Invitation release not confirmed.',{exact:false}).waitFor();
+  assert.equal((await lp.evaluate(s=>net.session.snapshot(identity(),s),receiptSid)).viewer.status,'active');
+  await lp.evaluate(()=>{window.joinReleaseOffline=false;window.loseJoinReleaseResponse=true});
+  await latePanel.getByRole('button',{name:'Refresh',exact:true}).click();
+  await latePanel.getByRole('button',{name:'Retry invitation release',exact:true}).click();
+  await latePanel.getByText('Invitation release not confirmed.',{exact:false}).waitFor();
+  assert.deepEqual((await read(lp)).activeWorkout.exercises,soloBefore.activeWorkout.exercises);
+  assert.deepEqual((await read(hp)).activeWorkout.exercises,hostReceiptBefore.activeWorkout.exercises);
+  assert.equal((await hp.evaluate(s=>net.session.snapshot(identity(),s),receiptSid)).viewer.status,'active');
+  const pendingRelease=await lp.evaluate(async op=>(await journal.inspect(identity())).operations.find(x=>x.operationId===op),uncertain.operationId);
+  assert.equal(pendingRelease.joinCancelRequested,true);
+  assert.equal(pendingRelease.joinCancelProof,undefined);
+  // Restart the guest's actual persistent browser context, revoke social
+  // access, and recover the exact saved release without joining again.
+  await latePair.y.ctx.close();contexts.delete(latePair.y.ctx);
+  const reopenedRelease=await open(accounts[7],7,'guest-release-reopen');
+  const releasePeer=await reopenedRelease.p.evaluate(async()=> (await net.profile.mine(identity())).profile.publicId);
+  await hp.evaluate(peer=>net.friends.block(identity(),peer),releasePeer);
+  const reopenedPanel=reopenedRelease.p.locator('#incomingWorkoutDialog');
+  await reopenedRelease.p.evaluate(()=>go('home'));
+  await reopenedRelease.p.locator('#incomingWorkoutBtn').click();
+  await reopenedPanel.getByRole('button',{name:'Retry invitation release',exact:true}).click();
+  await reopenedPanel.getByText('Invitation released.',{exact:false}).waitFor();
+  const releaseEntry=await reopenedRelease.p.evaluate(async op=>(await journal.inspect(identity())).operations.find(x=>x.operationId===op),uncertain.operationId);
+  assert.equal(releaseEntry.status,'closed');assert.equal(releaseEntry.joinCancelProof.terminal,true);
+  assert.equal(releaseEntry.joinCancelProof.sessionId,receiptSid);
+  const soloAfter=await read(reopenedRelease.p);
+  assert.equal(soloAfter.activeWorkout.id,soloBefore.activeWorkout.id);
+  assert.deepEqual(soloAfter.activeWorkout.exercises,soloBefore.activeWorkout.exercises);
+  assert.deepEqual(soloAfter.sessions,soloBefore.sessions);
+  assert.deepEqual(soloAfter.routines,soloBefore.routines);
+  assert.deepEqual((await read(hp)).activeWorkout.exercises,hostReceiptBefore.activeWorkout.exercises);
+  console.log('CONNECTED_TWO_BROWSER_UI_JOIN_RELEASE_RESTART_PASS');
  }
 
 
