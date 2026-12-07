@@ -4,9 +4,9 @@ import {createMockFriendsTransport} from '../src/connected/mock-friends-transpor
 let selected=null;
 const getIdentity=()=>selected&&{...selected};
 const mock=createMockFriendsTransport({getIdentity,accounts:[
- {ownerId:'A',publicId:'public-a',handle:'alpha',displayName:'Alpha',discoverable:true},
- {ownerId:'B',publicId:'public-b',handle:'bravo',displayName:'Bravo',discoverable:true},
- {ownerId:'C',publicId:'public-c',handle:'charlie',displayName:'Charlie',discoverable:false}
+ {ownerId:'A',publicId:'public-a',handle:'alpha',discoverable:true},
+ {ownerId:'B',publicId:'public-b',handle:'bravo',discoverable:true},
+ {ownerId:'C',publicId:'public-c',handle:'charlie',discoverable:false}
 ]});
 let hold=null,loseAck=false,corrupt=false;
 const transport={...mock,
