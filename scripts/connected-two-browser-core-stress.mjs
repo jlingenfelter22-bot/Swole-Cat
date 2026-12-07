@@ -571,6 +571,10 @@ try{
  await assert.rejects(g.p.evaluate(async ({sid,invalid})=>bridge.reviewSharedBatch(identity(),await net.session.snapshot(identity(),sid),invalid),{sid:batchSid,invalid}),/Invalid batch choices/);
  const batchResult=await g.p.evaluate(async ({sid,decisions})=>{
   const t=identity(),snapshot=await net.session.snapshot(t,sid),storage=SwoleCatRuntime.getService('storage'),original=storage.setItem;
+  // Flush ordinary delayed local writes before injecting the batch commit
+  // failure; a separate scenario tests a failing preflight save.
+  if(firstExerciseWeightSeedTimers.size)throw Error('Unexpected weight autofill before batch rollback');
+  if(!save()||pendingStateSave)throw Error('Could not establish batch rollback baseline');
   const before=localStorage.getItem('overload_v3'),q=window.batchRefs;
   storage.setItem=function(k,v){if(k==='overload_v3')throw Error('Synthetic quota failure');return original.call(this,k,v)};
   let failure;
