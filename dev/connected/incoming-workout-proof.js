@@ -1,5 +1,5 @@
 // Isolated home entry, never bundled. Read on explicit open/refresh.
-function mountIncomingWorkoutPanel({getIdentity,flow,onSettled=()=>{}}){
+function mountIncomingWorkoutPanel({getIdentity,flow,onSettled=()=>{},profileGate=null}){
  const home=document.getElementById('home');
  if(!home||document.getElementById('incomingWorkoutBtn'))throw Error('Missing home entry');
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
@@ -39,6 +39,11 @@ function mountIncomingWorkoutPanel({getIdentity,flow,onSettled=()=>{}}){
     }
     return;
    }
+   if(profileGate){
+    const allowed=await profileGate.authorize(t);if(!valid())return;
+    if(!allowed){show('Confirm your Connected profile before checking invitations.');
+     action('Set up or check profile',()=>{if(!valid())return;dialog.close();profileGate.open(()=>{if(same(t,getIdentity()))button.click()})},rows);return}
+   }
    const invites=await flow.list(t);if(!valid())return;
    show(invites.length?'Incoming workout invitations':'No pending workout invitations.');
    for(const r of invites){
@@ -59,6 +64,13 @@ function mountIncomingWorkoutPanel({getIdentity,flow,onSettled=()=>{}}){
   const seq=++epoch,valid=()=>dialog.open&&seq===epoch&&same(t,getIdentity());
   busy=mutating=true;show(kind==='release'?'Releasing saved invitation…':kind==='join'?'Joining workout…':'Declining invitation…');
   try{
+   // Only new social actions require a fresh profile. Saved operations
+   // retain their narrow recovery path after opt-out or revocation.
+   if(profileGate&&kind!=='release'){
+    const pending=await flow.inspect(t);if(!valid())return;
+    if(pending.status==='ready'&&!await profileGate.authorize(t)){if(valid())show('Connected profile not confirmed. Refresh before responding.');return}
+    if(!valid())return;
+   }
    const result=await fn();if(!valid())return;
    if(kind==='release'){if(result.status!=='released')throw Error('Release unconfirmed');show('Invitation released. Your personal workout is unchanged. Refresh to check invitations.');return}
    if(kind==='decline'&&result===true){show('Invitation declined.');return}
