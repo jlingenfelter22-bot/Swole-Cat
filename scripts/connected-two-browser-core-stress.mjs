@@ -833,7 +833,7 @@ try{
   const fixture=installRegressionFixturePlan(),r=fixture.routines[0];
   r.exercises=r.exercises.filter(e=>e.exerciseId==='lib_0');
   save();startRoutineFresh(r.id,fixture.program.id);
-  updateSet(0,0,'weight','75');updateSet(0,0,'reps','8');toggleSet(0,0);save();
+  updateSet(0,0,'weight','75');commitFirstExerciseWeightAutofill(0,0);updateSet(0,0,'reps','8');toggleSet(0,0);save();
   go('home');
  });
  const beforeDeclineWorkout=await read(dguest);
