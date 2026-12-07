@@ -131,6 +131,27 @@ try{
  // First-use onboarding for an already authenticated owner. Existing
  // local routines and program data remain byte-for-byte unchanged.
  await a.p.evaluate(()=>{const fixture=installRegressionFixturePlan();window.legacyRoutineId=fixture.routines[0].id;window.legacyProgramId=fixture.program.id;if(!save())throw Error('Legacy fixture save failed')});
+ // A solo host with no Connected profile must see the same first-use
+ // gate, not a friend picker or a server promotion. Cancel preserves
+ // the original local workout and journal; this fixture remains active.
+ await a.p.evaluate(()=>{
+  const r=state.routines.find(x=>x.id===window.legacyRoutineId);
+  r.exercises=r.exercises.filter(e=>e.exerciseId==='lib_0');
+  save();startRoutineFresh(r.id,window.legacyProgramId);
+  save();
+ });
+ const initialSolo=await read(a.p);
+ const hostGatePanel=a.p.locator('#connectedWorkoutDialog'),firstGate=a.p.locator('#connectedProfileGate');
+ await a.p.locator('#connectedWorkoutBtn').click();
+ await hostGatePanel.getByRole('button',{name:'Set up or check profile'}).click();
+ await firstGate.getByRole('heading',{name:'Welcome to Connected'}).waitFor();
+ await firstGate.getByLabel('Username',{exact:true}).fill('cancelled_host');
+ await firstGate.getByRole('button',{name:'Close',exact:true}).click();
+ assert.equal((await a.p.evaluate(()=>net.profile.mine(identity()))).profile,null);
+ assert.equal((await a.p.evaluate(async()=> (await journal.inspect(identity())).operations.length)),0);
+ assert.deepEqual((await read(a.p)).activeWorkout,initialSolo.activeWorkout);
+ await a.p.evaluate(()=>go('home'));
+ console.log('CONNECTED_TWO_BROWSER_UI_SOLO_HOST_PROFILE_GATE_PASS');
  const legacyRaw=await a.p.evaluate(()=>localStorage.getItem('overload_v3'));
  const setupA=a.p.locator('#connectedProfileGate'),setupB=b.p.locator('#connectedProfileGate');
  assert.equal((await a.p.evaluate(()=>net.profile.mine(identity()))).profile,null);
@@ -221,11 +242,8 @@ try{
  console.log('CONNECTED_TWO_BROWSER_UI_LEGACY_PROFILE_GATE_PASS');
  // The solo header can read accepted friends, but must not create any
  // remote session or durable promotion operation just by opening it.
- await a.p.evaluate(()=>{
-  const r=state.routines.find(x=>x.id===window.legacyRoutineId);
-  r.exercises=r.exercises.filter(e=>e.exerciseId==='lib_0');
-  save();startRoutineFresh(r.id,window.legacyProgramId);
- });
+ await a.p.evaluate(()=>go('workout'));
+ assert.equal((await read(a.p)).activeWorkout.id,initialSolo.activeWorkout.id);
  const soloButton=a.p.locator('#connectedWorkoutBtn'),soloDialog=a.p.locator('#connectedWorkoutDialog');
  await soloButton.click();
  await a.p.waitForFunction(()=>{const n=document.querySelector('#connectedWorkoutDialog [role="status"]');return n&&n.textContent&&!n.textContent.includes('Loading your friends')},{},{timeout:10000});
