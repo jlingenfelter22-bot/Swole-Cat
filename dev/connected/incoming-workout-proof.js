@@ -48,7 +48,7 @@ function mountIncomingWorkoutPanel({getIdentity,flow,onSettled=()=>{},profileGat
    show(invites.length?'Incoming workout invitations':'No pending workout invitations.');
    for(const r of invites){
     const card=el('div',null,'card');card.style.margin='8px 0';
-    card.append(el('p',r.peer.displayName+' invited you to a workout.'));
+    card.append(el('p','@'+r.peer.handle+' invited you to a workout.'));
     const join=action('Join workout',()=>mutate(t,()=>flow.join(t,r.lobbyId,r.revision),'join'),card);
     join.disabled=!!state.activeWorkout;
     if(state.activeWorkout)card.append(el('p','Finish or cancel your existing workout before joining.'));
