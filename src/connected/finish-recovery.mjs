@@ -4,10 +4,10 @@ const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
 export function createFinishRecovery({getIdentity,journal,core,transport,makeOperationId}){
  let busy=false;
  function guard(t){if(!same(t,getIdentity()))throw Error('Stale identity')}
- async function entry(t,op){
+ async function entry(t,op,{allowCommitting=false}={}){
   guard(t);const r=await journal.inspect(t);guard(t);
   const e=r.operations.find(x=>x.operationId===op);
-  if(!e||e.cancelRequested||e.departureRequested||!['attached','finishing','closed'].includes(e.status)||!e.receipt||!e.localWorkoutId)throw Error('No recoverable completion');
+  if(!e||e.cancelRequested||e.departureRequested||!['attached','finishing','closed',...(allowCommitting?['committing']:[])].includes(e.status)||!e.receipt||(e.status!=='committing'&&!e.localWorkoutId))throw Error('No recoverable completion');
   return e;
  }
  function verify(t,e,s){
@@ -22,13 +22,28 @@ export function createFinishRecovery({getIdentity,journal,core,transport,makeOpe
  return Object.freeze({
   async pending(t){
    guard(t);const r=await journal.inspect(t);guard(t);
-   return r.operations.filter(e=>!e.cancelRequested&&!e.departureRequested&&['attached','finishing'].includes(e.status)&&core.finishedEvidence(t,e)).map(e=>({operationId:e.operationId,workoutId:e.localWorkoutId,status:e.status}));
+   // Discover interrupted local confirmation without writing or relaunching.
+   const pending=[];
+   for(const e of r.operations){
+    if(e.cancelRequested||e.departureRequested||!['committing','attached','finishing'].includes(e.status)||!e.receipt)continue;
+    const proof=core.finishedEvidence(t,e);
+    if(proof&&(!e.localWorkoutId||proof.localWorkoutId===e.localWorkoutId))pending.push({operationId:e.operationId,workoutId:proof.localWorkoutId,status:e.status});
+   }
+   return pending;
   },
   async reconcile(t,op){
    if(busy)throw Error('Completion already in progress');busy=true;
    try{
-    const e=await entry(t,op),proof=core.finishedEvidence(t,e);
-    if(!proof||proof.localWorkoutId!==e.localWorkoutId)throw Error('Local completion not saved');
+    let e=await entry(t,op,{allowCommitting:true});
+    const proof=core.finishedEvidence(t,e);
+    if(!proof||(e.localWorkoutId&&proof.localWorkoutId!==e.localWorkoutId))throw Error('Local completion not saved');
+    // The core save can succeed before IndexedDB confirms the attachment.
+    // Repair only from the actual finished record, never launch a workout.
+    if(e.status==='committing'){
+     await journal.confirmLocal(t,op,proof);guard(t);
+     e=await entry(t,op);
+     if(e.localWorkoutId!==proof.localWorkoutId)throw Error('Local completion identity changed');
+    }
     if(e.status==='closed')return {status:'finished'};
     let command=e.finishCommand;
     if(!command){
@@ -39,7 +54,12 @@ export function createFinishRecovery({getIdentity,journal,core,transport,makeOpe
      await journal.reserveFinish(t,op,command);guard(t);
     }
     // Recheck durable local history immediately before every send/retry.
-    if(!core.finishedEvidence(t,e))throw Error('Local completion not saved');
+    const latest=await entry(t,op);
+    if(latest.status==='closed')return {status:'finished'};
+    // Revalidate the same reserved command inside the journal transaction;
+    // a competing departure reservation forbids a new finish send.
+    await journal.reserveFinish(t,op,command);guard(t);
+    if(core.finishedEvidence(t,latest)?.localWorkoutId!==latest.localWorkoutId)throw Error('Local completion not saved');
     try{await transport.command(t,structuredClone(command));guard(t)}
     catch(err){
      guard(t);
