@@ -24,9 +24,9 @@ function mountDepartureRecoveryPanel({getIdentity,flow}){
    show('A previous Connected membership may need recovery. Your personal workout history stays unchanged.');
    for(const e of rows){
     if(e.status==='departing')action('Retry departure',()=>leave(t,e));
-    else action('Leave previous Connected session',()=>{
+    else action(e.status==='unattached'?'Release incomplete Connected session':'Leave previous Connected session',()=>{
      if(busy||!valid(t,n,e))return;
-     show('Leave this previous session? Your own workout records will remain available.');
+     show(e.status==='unattached'?'The shared membership exists, but no matching personal workout was found. Release this membership without creating or changing any workout?':'Leave this previous session? Your own workout records will remain available.');
      action('Confirm departure',()=>leave(t,e));action('Back',refresh);
     });
    }
