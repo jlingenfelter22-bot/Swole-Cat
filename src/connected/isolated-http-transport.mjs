@@ -65,8 +65,8 @@ export function createIsolatedHttpTransport({baseUrl,getIdentity,getCredential,f
  }
  const profile=Object.freeze({
   mine:t=>rpc(t,'mine'),
-  create:(t,p)=>{const x=createProfileInput(p);return rpc(t,'create_profile',{handle:x.handle,name:x.displayName,optIn:x.optIn,discoverable:x.discoverable})},
-  update:(t,p)=>{const x=updateProfileInput(p);return rpc(t,'update_profile',{revision:x.expectedRevision,name:x.displayName,discoverable:x.discoverable})},
+  create:(t,p)=>{const x=createProfileInput(p);return rpc(t,'create_profile',{handle:x.handle,optIn:x.optIn,discoverable:x.discoverable})},
+  update:(t,p)=>{const x=updateProfileInput(p);return rpc(t,'update_profile',{revision:x.expectedRevision,discoverable:x.discoverable})},
   participation:(t,p)=>{const x=participationInput(p);return rpc(t,'set_participation',{revision:x.expectedRevision,enabled:x.enabled})}
  });
  const friends=Object.freeze({
