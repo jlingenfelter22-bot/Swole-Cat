@@ -53,6 +53,7 @@ ROUTES = {
     "leave_session": (API + ".leave_session", ("sessionId", "participantId", "remoteWorkoutId"), ()),
     "cancel_join": (API + ".cancel_join", ("lobbyId", "operationId"), ()),
     "snapshot": ("connected_fixture_api.snapshot", ("sessionId",), ()),
+    "participation_snapshot": (API + ".participation_snapshot", ("sessionId",), ()),
     "structure_snapshot": ("connected_fixture_api.structure_snapshot", ("sessionId",), ()),
     "command": ("connected_fixture_api.command", ("sessionId", "operationId", "revision", "type", "payload"), (4,)),
 }
