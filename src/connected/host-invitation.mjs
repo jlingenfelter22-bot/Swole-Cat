@@ -18,7 +18,7 @@ export function createHostInvitation({getIdentity,getWorkoutId,journal,host,tran
  async function perform(t,w,e){
   workout(t,w);
   if(e.intent.kind!=='promote'||e.intent.workoutId!==w)throw Error('Reconcile existing operation first');
-  if(e.cancelRequested)throw Error('Recover pending cancellation first');
+  if(e.cancelRequested||e.departureRequested)throw Error('Recover pending cancellation or departure first');
   const op=e.operationId;
   if(['committing','attached'].includes(e.status)){
    const result=await host.recover(t,op);guard(t);return result;
@@ -46,7 +46,7 @@ export function createHostInvitation({getIdentity,getWorkoutId,journal,host,tran
    workout(t,w);const e=await pending(t);workout(t,w);
    if(!e)return {status:'ready'};
    if(e.intent.kind!=='promote'||e.intent.workoutId!==w)return {status:'review-required'};
-   return {status:e.cancelRequested?'cancel-pending':e.status,operationId:e.operationId,peerId:e.intent.peerId};
+   return {status:e.departureRequested?'departing':e.cancelRequested?'cancel-pending':e.status,operationId:e.operationId,peerId:e.intent.peerId};
   },
   invite(t,w,peerId){return exclusive(async()=>{
    workout(t,w);if(!id(peerId))throw Error('Invalid peer');
