@@ -224,8 +224,13 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   const w=live[0],m=w.connectedLocalProof,a=m.association,r=entry.receipt;
   if(m.ownerId!==t.ownerId||m.workoutId!==w.id||a.role!=='host'||!r||a.sessionId!==r.sessionId||a.participantId!==r.participantId||a.remoteWorkoutId!==r.remoteWorkoutId||canonical(disk[0].connectedLocalProof)!==canonical(m))throw Error('Cancellation association mismatch');
   const meta=copy(state.meta);
+  const pending=pendingStateSave,syncRelevant=pendingStateSaveSyncRelevant;
   w.connectedLocalProof={...m,association:null};
-  if(!save()){w.connectedLocalProof=m;state.meta=meta;throw Error('Local cancellation save failed')}
+  if(!save()){
+   w.connectedLocalProof=m;state.meta=meta;
+   if(pending)scheduleStateSave(1000,syncRelevant);
+   throw Error('Local cancellation save failed');
+  }
   return true;
  }
  function detachHost(t,entry){
