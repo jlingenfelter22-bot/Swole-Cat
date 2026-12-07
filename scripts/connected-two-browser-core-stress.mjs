@@ -130,7 +130,7 @@ try{
  assert.equal(await a.p.locator('#connectedWorkoutBtn').isVisible(),false);
  // First-use onboarding for an already authenticated owner. Existing
  // local routines and program data remain byte-for-byte unchanged.
- await a.p.evaluate(()=>{installRegressionFixturePlan();if(!save())throw Error('Legacy fixture save failed')});
+ await a.p.evaluate(()=>{const fixture=installRegressionFixturePlan();window.legacyRoutineId=fixture.routines[0].id;window.legacyProgramId=fixture.program.id;if(!save())throw Error('Legacy fixture save failed')});
  const legacyRaw=await a.p.evaluate(()=>localStorage.getItem('overload_v3'));
  const setupA=a.p.locator('#connectedProfileGate'),setupB=b.p.locator('#connectedProfileGate');
  assert.equal((await a.p.evaluate(()=>net.profile.mine(identity()))).profile,null);
@@ -192,7 +192,19 @@ try{
  const secondProfile=(await b.p.evaluate(()=>net.profile.mine(identity()))).profile;
  assert.equal(secondProfile.handle,'browser_fixture_1');
  assert.equal(secondProfile.discoverable,true);
- const profiles=[firstProfile,secondProfile];
+ // Opted-out account is not a missing profile. Re-enable the same
+ // identity privately without changing its name, handle or public ID.
+ await a.p.evaluate(async()=>{const t=identity(),p=(await net.profile.mine(t)).profile;await net.profile.participation(t,{expectedRevision:p.revision,enabled:false})});
+ await a.p.locator('#connectedFriendsBtn').click();
+ await setupA.getByText('Connected is disabled for this account.',{exact:true}).waitFor();
+ assert.equal(await setupA.getByRole('button',{name:'Create Connected profile'}).isVisible(),false);
+ assert.equal(await setupA.getByRole('button',{name:'Find',exact:true}).count(),0);
+ await setupA.getByRole('button',{name:'Enable Connected (private)'}).click();
+ await setupA.getByRole('button',{name:'Find',exact:true}).waitFor();
+ const reenabled=(await a.p.evaluate(()=>net.profile.mine(identity()))).profile;
+ assert.equal(reenabled.publicId,firstProfile.publicId);assert.equal(reenabled.displayName,firstProfile.displayName);assert.equal(reenabled.handle,firstProfile.handle);assert.equal(reenabled.discoverable,false);assert.equal(reenabled.revision,firstProfile.revision+2);
+ await setupA.getByRole('button',{name:'Close',exact:true}).click();
+ const profiles=[reenabled,secondProfile];
  await a.p.locator('#connectedFriendsBtn').click();
  await setupA.getByLabel('Find by username').fill('browser_fixture_1');
  await setupA.getByRole('button',{name:'Find',exact:true}).click();
@@ -209,9 +221,9 @@ try{
  // The solo header can read accepted friends, but must not create any
  // remote session or durable promotion operation just by opening it.
  await a.p.evaluate(()=>{
-  const fixture=installRegressionFixturePlan(),r=fixture.routines[0];
+  const r=state.routines.find(x=>x.id===window.legacyRoutineId);
   r.exercises=r.exercises.filter(e=>e.exerciseId==='lib_0');
-  save();startRoutineFresh(r.id,fixture.program.id);
+  save();startRoutineFresh(r.id,window.legacyProgramId);
  });
  const soloButton=a.p.locator('#connectedWorkoutBtn'),soloDialog=a.p.locator('#connectedWorkoutDialog');
  await soloButton.click();
