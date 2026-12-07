@@ -1,6 +1,6 @@
 // Developer-only home completion card. Local evidence lookup is read-only.
 // No network on save, boot or display; sending requires an explicit action.
-function mountConnectedFinishPanel({getIdentity,flow,closeFlow=null}){
+function mountConnectedFinishPanel({getIdentity,flow,closeFlow=null,onSettled=()=>{}}){
  const home=document.getElementById('home');
  if(!home||document.getElementById('connectedFinishPanel'))throw Error('Missing completion home entry');
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
@@ -56,6 +56,7 @@ function mountConnectedFinishPanel({getIdentity,flow,closeFlow=null}){
     const b=el('button','Retry Connected completion','btn secondary');b.type='button';b.addEventListener('click',()=>finish(t,op));actions.append(b);
    }
    if(dirty){dirty=false;if(!retry)void refresh({keepMessage:true})}
+   onSettled();
   }
  }
  async function closeSession(t,op){
@@ -87,6 +88,7 @@ function mountConnectedFinishPanel({getIdentity,flow,closeFlow=null}){
     }
     closeActions(t,closable.filter(e=>e.operationId!==op));
    }catch{}
+   if(current(t,n))onSettled();
   }
  }
  // state:saved is emitted only after the ordinary local write succeeds.
