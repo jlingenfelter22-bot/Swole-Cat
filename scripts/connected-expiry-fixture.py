@@ -18,6 +18,7 @@ def main():
     admin=f.connection(True)
     try:
         assert f.execute(admin,"select current_database()")[0][0]=="connected_isolated_test"
+        admin.autocommit=False
         with admin.cursor() as q:
             q.execute("select pg_catalog.pg_advisory_xact_lock(741003,1)")
             q.execute(f"""update {f.P}.workout_lobbies
