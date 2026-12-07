@@ -128,7 +128,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   // local detach. Keep an uncertain finish command for audit, not replay.
   reserveDeparture:(t,op)=>transact(t,row=>{
    const p=operation(row,op);
-   if(p.cancelRequested||!['attached','finishing'].includes(p.status)||!p.receipt||!p.localWorkoutId)fail('Departure unavailable');
+   if(p.cancelRequested||!['received','committing','attached','finishing'].includes(p.status)||!p.receipt||(['attached','finishing'].includes(p.status)&&!p.localWorkoutId))fail('Departure unavailable');
    p.departureRequested=true;return p;
   }),
   confirmDeparture:(t,op,evidence)=>transact(t,row=>{
