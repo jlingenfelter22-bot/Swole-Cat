@@ -6,7 +6,7 @@ export function createMockLobbyTransport({getIdentity,now=Date.now,accounts}){
  const users=new Map(accounts.map(a=>[a.ownerId,{...copy(a),eligible:true}])),lobbies=[],friends=new Set();let serial=0;
  const key=(a,b)=>JSON.stringify([a,b].sort());
  const user=(t)=>{const c=getIdentity();if(!c||c.ownerId!==t.ownerId||c.generation!==t.generation||!users.get(t.ownerId)?.eligible)deny('42501');return t.ownerId};
- const projection=a=>{const {publicId,handle,displayName}=users.get(a);return {publicId,handle,displayName}};
+ const projection=a=>{const {publicId,handle}=users.get(a);return {publicId,handle}};
  const allowed=l=>['pending','accepted','started'].includes(l.status)&&(l.status==='started'||Date.parse(l.expiresAt)>now())&&users.get(l.host).eligible&&users.get(l.guest).eligible&&friends.has(key(l.host,l.guest));
  const row=(l,a)=>({lobbyId:l.id,revision:l.revision,status:l.status,direction:a===l.host?'outgoing':'incoming',expiresAt:l.expiresAt,peer:projection(a===l.host?l.guest:l.host)});
  const scoped=(a,id)=>{const l=lobbies.find(l=>l.id===id&&[l.host,l.guest].includes(a));if(!l||!allowed(l))deny('42501');return l};
