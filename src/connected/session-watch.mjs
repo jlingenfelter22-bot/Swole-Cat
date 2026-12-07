@@ -22,10 +22,13 @@ export function createSessionWatch({getContext,canRead,read,publish,intervalMs=5
    const self=raw.roster.find(x=>x.participantId===t.participantId);
    if(!self||!['host','editor','participant'].includes(self.role)||!['active','finished'].includes(self.status))throw Error('Invalid watch member');
    if(baseline&&(raw.revision<baseline.revision||raw.planRevision<baseline.planRevision))return;
+   const peers=raw.roster.filter(x=>x.participantId!==t.participantId);
+   const activePeers=peers.filter(x=>x.status==='active').length,finishedPeers=peers.filter(x=>x.status==='finished').length;
+   const peerStatus=raw.peerStatus??(activePeers?'active':finishedPeers?'finished':'unknown');
+   if(!['active','finished','left','removed','pending','declined','expired','ended','unknown'].includes(peerStatus)||(peerStatus==='active'?!activePeers:peerStatus==='finished'?!finishedPeers:peerStatus!=='unknown'&&peers.length>0))throw Error('Invalid peer status');
    baseline={context:structuredClone(t),revision:raw.revision,planRevision:raw.planRevision};
    failures=0;
-   const peers=raw.roster.filter(x=>x.participantId!==t.participantId);
-   publish({context:structuredClone(t),status:'confirmed',revision:raw.revision,planRevision:raw.planRevision,sessionStatus:raw.status,selfRole:self.role,selfStatus:self.status,activePeers:peers.filter(x=>x.status==='active').length,finishedPeers:peers.filter(x=>x.status==='finished').length});
+   publish({context:structuredClone(t),status:'confirmed',revision:raw.revision,planRevision:raw.planRevision,sessionStatus:raw.status,selfRole:self.role,selfStatus:self.status,activePeers,finishedPeers,peerStatus});
   }catch(e){
    if(!valid(t,n))return;
    failures=Math.min(failures+1,16);
