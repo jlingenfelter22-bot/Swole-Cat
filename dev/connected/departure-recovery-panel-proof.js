@@ -1,6 +1,6 @@
 // Developer-only home recovery for a departure without its original
 // active workout. Discovery is local; network mutation is explicit.
-function mountDepartureRecoveryPanel({getIdentity,flow}){
+function mountDepartureRecoveryPanel({getIdentity,flow,onSettled=()=>{}}){
  const home=document.getElementById('home');
  if(!home||document.getElementById('connectedDepartureRecovery'))throw Error('Missing departure home entry');
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
@@ -24,9 +24,9 @@ function mountDepartureRecoveryPanel({getIdentity,flow}){
    show('A previous Connected membership may need recovery. Your personal workout history stays unchanged.');
    for(const e of rows){
     if(e.status==='departing')action('Retry departure',()=>leave(t,e));
-    else action(e.status==='unattached'?'Release incomplete Connected session':'Leave previous Connected session',()=>{
+    else action(e.status==='unattached'?'Release incomplete Connected session':e.status==='finished-host'?'Release finished host membership':'Leave previous Connected session',()=>{
      if(busy||!valid(t,n,e))return;
-     show(e.status==='unattached'?'The shared membership exists, but no matching personal workout was found. Release this membership without creating or changing any workout?':'Leave this previous session? Your own workout records will remain available.');
+     show(e.status==='unattached'?'The shared membership exists, but no matching personal workout was found. Release this membership without creating or changing any workout?':e.status==='finished-host'?'Release this finished host membership? Your personal workout stays saved. Any remaining partner can finish independently.':'Leave this previous session? Your own workout records will remain available.');
      action('Confirm departure',()=>leave(t,e));action('Back',refresh);
     });
    }
@@ -40,7 +40,7 @@ function mountDepartureRecoveryPanel({getIdentity,flow}){
    if(result.status!=='departed')throw Error('Departure not confirmed');
    show('Previous Connected session left. Your personal workout history is unchanged.');
   }catch(err){if(valid(t,n,e)){show('Departure not confirmed. Your personal history is unchanged.');action('Retry departure',()=>leave(t,e))}}
-  finally{busy=false;if(!valid(t,n,e)){panel.hidden=true;actions.replaceChildren();void refresh()}else dirty=false}
+  finally{busy=false;if(!valid(t,n,e)){panel.hidden=true;actions.replaceChildren();void refresh()}else{dirty=false;onSettled()}}
  }
  SwoleCatRuntime.events.addEventListener('state:saved',()=>{void refresh()});
  void refresh();
