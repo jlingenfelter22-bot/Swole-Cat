@@ -192,6 +192,90 @@ try{
  assert.deepEqual(await p.evaluate(()=>guest.recover(identity(),'guest-op')),{status:'attached',workoutId:guestId});
  assert.equal((await read(p)).activeWorkout.id,guestId);
  console.log('CONNECTED_BROWSER_WRITER_OWNER_PASS');
+ // UI identity switching is simulated separately from the actual core
+ // workspace binding. Never rebind the live private workspace to B.
+ await p.evaluate(()=>go('home'));
+ const beforeGate=await p.evaluate(()=>localStorage.getItem('overload_v3'));
+ await p.addScriptTag({url:origin+'/dev/connected/profile-gate-proof.js'});
+ await p.evaluate(async()=>{
+  const {createProfileFlow}=await import('/src/connected/profile-flow.mjs');
+  const {createMockIdentityTransport}=await import('/src/connected/mock-identity-transport.mjs');
+  const {createFriendsFlow}=await import('/src/connected/friends-flow.mjs');
+  const {createMockFriendsTransport}=await import('/src/connected/mock-friends-transport.mjs');
+  let selected={ownerId:'A',generation:'ui-a1'},hold=null;
+  const getIdentity=()=>selected&&structuredClone(selected);
+  const mock=createMockIdentityTransport({getIdentity,accounts:['A','B']});
+  const social=createMockFriendsTransport({getIdentity,accounts:[
+   {ownerId:'A',publicId:'fixture-A',handle:'alpha',discoverable:true},
+   {ownerId:'B',publicId:'fixture-B',handle:'bravo',discoverable:true}
+  ]});
+  const calls={create:0,mine:0,find:0};
+  const gate=createProfileFlow({getIdentity,transport:{...mock,async mine(t){
+   calls.mine++;const result=await mock.mine(t);
+   if(hold){const h=hold;hold=null;h.arrived=true;await h.promise}
+   return result;
+  },async create(t,input){calls.create++;return mock.create(t,input)}}});
+  const friends=createFriendsFlow({getIdentity,transport:{...social,async find(t,key){calls.find++;return social.find(t,key)}}});
+  window.gateTest={calls,gate:mountConnectedProfileGate({getIdentity,profileFlow:gate,friendsFlow:friends}),
+   switch(ownerId,generation){selected=ownerId?{ownerId,generation}:null;this.gate.identityChanged()},
+   eligible(owner,enabled){mock.setEligible(owner,enabled)},
+   hold(){let release;const promise=new Promise(r=>{release=r});const h={promise,release,arrived:false};hold=h;window.heldProfile=h},
+   raw:()=>mock.mine(getIdentity())
+  };
+ });
+ const setup=p.locator('#connectedProfileGate'),friendsButton=p.locator('#connectedFriendsBtn');
+ await p.evaluate(()=>gateTest.eligible('A',false));
+ await friendsButton.click();
+ await setup.getByText('Connected access is unavailable.',{exact:false}).waitFor();
+ assert.equal(await setup.getByRole('button',{name:'Create Connected profile'}).isVisible(),false);
+ assert.equal(await setup.getByRole('button',{name:'Find',exact:true}).count(),0);
+ await p.evaluate(()=>gateTest.eligible('A',true));
+ await setup.getByRole('button',{name:'Refresh profile'}).click();
+ await setup.getByRole('heading',{name:'Welcome to Connected'}).waitFor();
+ await setup.getByLabel('Username',{exact:true}).fill('alpha');
+ await setup.getByLabel('Enable Connected (my personal workout history remains private)').check();
+ await p.evaluate(()=>gateTest.hold());
+ await setup.getByRole('button',{name:'Create Connected profile'}).click();
+ await p.waitForFunction(()=>heldProfile.arrived);
+ // Profile write committed, confirmation read held. Close and reopen.
+ await setup.getByRole('button',{name:'Close',exact:true}).click();
+ await friendsButton.click();
+ await p.evaluate(()=>heldProfile.release());
+ await setup.getByText('Connected as @alpha',{exact:true}).waitFor();
+ await setup.getByRole('button',{name:'Find',exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>gateTest.calls.create),1);
+ // Detached Friends search form must be inert after refresh.
+ await p.evaluate(()=>{window.oldSearch=document.getElementById('connectedFriendSearch').form;oldSearch.querySelector('input').value='bravo'});
+ await setup.getByRole('button',{name:'Refresh profile'}).click();
+ await setup.getByRole('button',{name:'Find',exact:true}).waitFor();
+ await p.evaluate(()=>oldSearch.dispatchEvent(new Event('submit',{cancelable:true})));
+ assert.equal(await p.evaluate(()=>gateTest.calls.find),0);
+ // Begin an A read and switch to B, then back to A before the response.
+ await setup.getByRole('button',{name:'Close',exact:true}).click();
+ await p.evaluate(()=>gateTest.hold());
+ await friendsButton.click();await p.waitForFunction(()=>heldProfile.arrived);
+ await p.evaluate(()=>gateTest.switch('B','ui-b1'));
+ assert.equal(await setup.isVisible(),false);
+ await friendsButton.click();
+ await setup.getByRole('heading',{name:'Welcome to Connected'}).waitFor();
+ assert.equal(await setup.getByLabel('Username',{exact:true}).inputValue(),'');
+ await setup.getByLabel('Username',{exact:true}).fill('bravo_draft');
+ await p.evaluate(()=>gateTest.switch('A','ui-a2'));
+ await friendsButton.click();
+ await setup.getByText('Connected as @alpha',{exact:true}).waitFor();
+ await p.evaluate(()=>heldProfile.release());
+ await setup.getByRole('button',{name:'Find',exact:true}).waitFor();
+ assert.equal(await setup.getByLabel('Username',{exact:true}).isVisible(),false);
+ await p.evaluate(()=>gateTest.switch(null,null));
+ assert.equal(await setup.isVisible(),false);
+ await friendsButton.click();
+ await setup.getByText('Sign in to your cloud account to use Connected.',{exact:true}).waitFor();
+ assert.equal(await setup.getByRole('button',{name:'Find',exact:true}).count(),0);
+ await setup.getByRole('button',{name:'Close',exact:true}).click();
+ assert.equal(await p.evaluate(()=>localStorage.getItem('overload_v3')),beforeGate);
+ assert.equal(await p.evaluate(()=>identity().ownerId),'A');
+ console.log('CONNECTED_BROWSER_PROFILE_GATE_IDENTITY_FENCE_PASS');
+
  // Actual backup import strips association. Recovery refuses to recreate
  // a missing association. The ordinary personal workout is still there.
  await p.evaluate(()=>{
