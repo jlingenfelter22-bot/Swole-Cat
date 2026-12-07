@@ -103,12 +103,12 @@ async function open(account,index,generation){
   const flow=createFinishRecovery({getIdentity:proofIdentity,journal,core:bridge,transport,makeOperationId:()=>crypto.randomUUID()});
   const {createSessionClose}=await import('/src/connected/session-close.mjs');
   const closeFlow=createSessionClose({getIdentity:proofIdentity,journal,core:bridge,transport:{...transport,participants:net.session.participants},makeOperationId:()=>crypto.randomUUID()});
-  window.finishPanel=mountConnectedFinishPanel({getIdentity:proofIdentity,flow,closeFlow});
+  window.finishPanel=mountConnectedFinishPanel({getIdentity:proofIdentity,flow,closeFlow,onSettled:()=>{void window.departureRecoveryPanel?.refresh()}});
  });
  await p.addScriptTag({url:origin+'/dev/connected/promotion-recovery-panel-proof.js'});
  await p.evaluate(()=>{window.promotionRecoveryPanel=mountPromotionRecoveryPanel({getIdentity:proofIdentity,flow:promotionCancelFlow})});
  await p.addScriptTag({url:origin+'/dev/connected/departure-recovery-panel-proof.js'});
- await p.evaluate(()=>{window.departureRecoveryPanel=mountDepartureRecoveryPanel({getIdentity:proofIdentity,flow:departureFlow})});
+ await p.evaluate(()=>{window.departureRecoveryPanel=mountDepartureRecoveryPanel({getIdentity:proofIdentity,flow:departureFlow,onSettled:()=>{void window.finishPanel?.refresh()}})});
  return {ctx,p};
 }
 const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')));
@@ -1357,6 +1357,15 @@ try{
   const afterOrdinaryRestart=await read(reopenedRelease.p);
   assert.deepEqual(afterOrdinaryRestart.routines,soloBefore.routines);
   assert.deepEqual(afterOrdinaryRestart.sessions,soloBefore.sessions);
+  // Host saves and confirms personal completion before graph revocation.
+  // Later closure authority can be relinquished from home, without
+  // recreating the finished workout or modifying the guest's solo workout.
+  await hp.evaluate(()=>{finalizeWorkout(false);closeModal()});
+  const hostFinished=await read(hp),hostFinishPanel=hp.locator('#connectedFinishPanel');
+  await hostFinishPanel.getByRole('button',{name:'Confirm Connected completion',exact:true}).click();
+  await hostFinishPanel.getByText('Connected completion confirmed.',{exact:false}).waitFor();
+  const hostSavedEntry=await hp.evaluate(async sid=>(await journal.inspect(identity())).operations.find(x=>x.receipt?.sessionId===sid),receiptSid);
+  assert.equal(hostSavedEntry.status,'closed');assert.notEqual(hostSavedEntry.sessionClosed,true);
   const releasePeer=await reopenedRelease.p.evaluate(async()=> (await net.profile.mine(identity())).profile.publicId);
   await hp.evaluate(peer=>net.friends.block(identity(),peer),releasePeer);
   const reopenedPanel=reopenedRelease.p.locator('#incomingWorkoutDialog');
@@ -1372,8 +1381,18 @@ try{
   assert.deepEqual(soloAfter.activeWorkout.exercises,soloBefore.activeWorkout.exercises);
   assert.deepEqual(soloAfter.sessions,soloBefore.sessions);
   assert.deepEqual(soloAfter.routines,afterOrdinaryRestart.routines);
-  assert.deepEqual((await read(hp)).activeWorkout.exercises,hostReceiptBefore.activeWorkout.exercises);
+  assert.deepEqual((await read(hp)).sessions,hostFinished.sessions);
   console.log('CONNECTED_TWO_BROWSER_UI_JOIN_RELEASE_RESTART_PASS');
+  const finishedHostRecovery=hp.locator('#connectedDepartureRecovery');
+  await finishedHostRecovery.getByRole('button',{name:'Release finished host membership',exact:true}).click();
+  await finishedHostRecovery.getByRole('button',{name:'Confirm departure',exact:true}).click();
+  await finishedHostRecovery.getByText('Previous Connected session left.',{exact:false}).waitFor();
+  const hostRecovered=await read(hp),hostRecoveredEntry=await hp.evaluate(async op=>(await journal.inspect(identity())).operations.find(x=>x.operationId===op),hostSavedEntry.operationId);
+  assert.equal(hostRecoveredEntry.status,'closed');assert.equal(hostRecoveredEntry.departureProof.status,'finished');assert.equal(hostRecoveredEntry.departureCompleted,true);
+  assert.deepEqual(hostRecovered.sessions,hostFinished.sessions.map(x=>x.id===hostSavedEntry.localWorkoutId?{...x,connectedLocalProof:{...x.connectedLocalProof,association:null}}:x));
+  assert.equal(hostRecovered.activeWorkout,null);
+  assert.deepEqual((await read(reopenedRelease.p)).activeWorkout.exercises,soloBefore.activeWorkout.exercises);
+  console.log('CONNECTED_TWO_BROWSER_UI_FINISHED_HOST_REVOKED_RELEASE_PASS');
  }
 
 
