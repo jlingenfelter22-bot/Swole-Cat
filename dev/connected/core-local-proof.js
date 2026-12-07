@@ -214,7 +214,7 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
  // Only an authenticated, journaled terminal cancellation permits
  // removing the old association. Preserve every personal exercise/set.
  function clearDepartedAssociation(t,entry){
-  if(!same(t,current())||storageWriteBlocked||!entry.departureRequested||!entry.departureProof||!entry.receipt||!entry.localWorkoutId)throw Error('Confirmed departure required');
+  if(!same(t,current())||storageWriteBlocked||!entry.departureRequested||!entry.departureProof||!entry.receipt)throw Error('Confirmed departure required');
   const r=entry.receipt,p=entry.departureProof;
   if(p.ownerId!==t.ownerId||p.sessionId!==r.sessionId||p.participantId!==r.participantId||p.remoteWorkoutId!==r.remoteWorkoutId||!['removed','finished'].includes(p.status))throw Error('Departure proof mismatch');
   const saved=JSON.parse(swoleCatStorage.getItem(LSKEY)||'null');
@@ -222,9 +222,10 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   const find=s=>[s.activeWorkout,...s.sessions].filter(Boolean).filter(w=>w.connectedLocalProof?.association?.operationId===entry.operationId);
   const disk=find(saved),live=find(state);
   if(!disk.length&&!live.length)return true;
-  if(disk.length!==1||live.length!==1||disk[0].id!==entry.localWorkoutId||live[0].id!==entry.localWorkoutId)throw Error('Ambiguous departure evidence');
+  const expectedId=entry.localWorkoutId||(entry.intent.kind==='promote'?entry.intent.workoutId:null);
+  if(disk.length!==1||live.length!==1||disk[0].id!==live[0].id||(expectedId&&live[0].id!==expectedId))throw Error('Ambiguous departure evidence');
   const w=live[0],m=w.connectedLocalProof,a=m.association;
-  if(m.ownerId!==t.ownerId||m.workoutId!==w.id||a.sessionId!==r.sessionId||a.participantId!==r.participantId||a.remoteWorkoutId!==r.remoteWorkoutId||canonical(disk[0].connectedLocalProof)!==canonical(m))throw Error('Departure association mismatch');
+  if(m.ownerId!==t.ownerId||m.workoutId!==w.id||a.role!==(entry.intent.kind==='promote'?'host':'participant')||a.sessionId!==r.sessionId||a.participantId!==r.participantId||a.remoteWorkoutId!==r.remoteWorkoutId||canonical(disk[0].connectedLocalProof)!==canonical(m))throw Error('Departure association mismatch');
   const meta=copy(state.meta),pending=pendingStateSave,syncRelevant=pendingStateSaveSyncRelevant;
   w.connectedLocalProof={...m,association:null};
   if(!save()){
