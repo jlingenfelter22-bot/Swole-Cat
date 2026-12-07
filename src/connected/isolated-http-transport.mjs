@@ -133,6 +133,7 @@ export function createIsolatedHttpTransport({baseUrl,getIdentity,getCredential,f
    return r;
   },
   async decline(t,{lobbyId,revision}){if(!id(lobbyId)||!int(revision)||revision<1)throw Error('Invalid decline');const r=await rpc(t,'decline_dropin',{lobbyId,revision});assertCurrent(t);if(r!==true)throw fail('UNCONFIRMED','Decline not confirmed');return r},
+  async promotionStatus(t,operationId){if(!id(operationId))throw Error('Invalid promotion identity');const r=await rpc(t,'promotion_status',{operationId});assertCurrent(t);if(!exact(r,['ownerId','operationId','sessionId','status'])||r.ownerId!==t.ownerId||r.operationId!==operationId||!(r.sessionId===null||id(r.sessionId))||!['unknown','pending','joined','declined','expired','ended','unavailable','cancelled'].includes(r.status)||((r.status==='unknown')!==(r.sessionId===null)&&r.status!=='cancelled'))throw fail('UNCONFIRMED','Invalid invitation status');return r},
   async cancelPromotion(t,operationId){if(!id(operationId))throw Error('Invalid promotion identity');const r=await rpc(t,'cancel_promotion',{operationId});assertCurrent(t);if(!exact(r,['ownerId','operationId','terminal'])||r.ownerId!==t.ownerId||r.operationId!==operationId||r.terminal!==true)throw fail('UNCONFIRMED','Cancellation not confirmed');return r},
   snapshot:lobby.snapshot
  });
