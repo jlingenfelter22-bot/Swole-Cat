@@ -12,7 +12,7 @@ A,B,C,D=f.A,f.B,f.C,f.D
 P,API,S=f.P,f.API,f.S
 op,slot,snapshot,cmd=f.op,f.slot,f.snapshot,f.cmd
 def rpc(c,name,*args):
-    assert name in ["mine","update_profile","request_friend","respond_friend","block_friend","unblock_friend","promote_workout","dropin_invites","join_dropin","cancel_promotion","decline_dropin","workout_lobbies","promotion_status"]
+    assert name in ["mine","update_profile","request_friend","respond_friend","block_friend","unblock_friend","promote_workout","dropin_invites","join_dropin","cancel_promotion","decline_dropin","workout_lobbies","promotion_status","leave_session"]
     return execute(c,f"select {API}.{name}({','.join(['%s']*len(args))})",args)[0][0]
 def commit(c,name,*args):
     r=rpc(c,name,*args);c.commit();return r
@@ -116,6 +116,47 @@ def main():
         reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],op()),"42501")
         assert commit(a,"cancel_promotion",key)["terminal"]
         print("CONNECTED_DROPIN_REVOCATION_PASS",flush=True)
+        # Host can leave a joined session without finishing the guest.
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+        joined=commit(b,"join_dropin",s,l["revision"],op())
+        args=(s,proof["participantId"],proof["remoteWorkoutId"])
+        reject(b,lambda:rpc(b,"leave_session",*args),"42501")
+        reject(d,lambda:rpc(d,"leave_session",*args),"42501")
+        reject(a,lambda:rpc(a,"leave_session",s,proof["participantId"],joined["remoteWorkoutId"]),"42501")
+        before=snapshot(b,s)
+        left=commit(a,"leave_session",*args)
+        assert left=={"ownerId":A,"sessionId":s,"participantId":proof["participantId"],"remoteWorkoutId":proof["remoteWorkoutId"],"status":"removed"}
+        assert commit(a,"leave_session",*args)==left
+        reject(a,lambda:snapshot(a,s),"42501")
+        remaining=snapshot(b,s)
+        assert remaining["revision"]==before["revision"]+1 and remaining["status"]=="active"
+        assert remaining["viewer"]["status"]=="active" and remaining["slots"]==before["slots"]
+        reject(b,lambda:cmd(b,s,remaining["revision"],"change_targets",{"slotId":"bench-1","workingSets":3,"min":9,"max":12}),"42501")
+        cmd(b,s,remaining["revision"],"finish_self",{"workoutId":joined["remoteWorkoutId"]})
+        assert snapshot(b,s)["status"]=="closed"
+        assert commit(a,"leave_session",*args)==left
+        print("CONNECTED_DEPARTURE_HOST_FREEZE_PASS",flush=True)
+        # Guest departure must not close an active host's workout.
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+        joined=commit(b,"join_dropin",s,l["revision"],op())
+        args=(s,joined["participantId"],joined["remoteWorkoutId"])
+        assert commit(b,"leave_session",*args)["status"]=="removed"
+        reject(b,lambda:snapshot(b,s),"42501")
+        remaining=snapshot(a,s)
+        assert remaining["status"]=="active" and remaining["viewer"]["status"]=="active"
+        cmd(a,s,remaining["revision"],"finish_self",{"workoutId":proof["remoteWorkoutId"]})
+        cmd(a,s,remaining["revision"]+1,"close",{})
+        print("CONNECTED_DEPARTURE_GUEST_INDEPENDENCE_PASS",flush=True)
+        # Revocation denies shared reads, but neither owner is trapped.
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+        joined=commit(b,"join_dropin",s,l["revision"],op())
+        commit(a,"block_friend",bid)
+        reject(b,lambda:snapshot(b,s),"42501")
+        reject(a,lambda:snapshot(a,s),"42501")
+        assert commit(b,"leave_session",s,joined["participantId"],joined["remoteWorkoutId"])["status"]=="removed"
+        assert commit(a,"leave_session",s,proof["participantId"],proof["remoteWorkoutId"])["status"]=="removed"
+        assert execute(admin,f"select status from {S}.sessions where session_id=%s",(s,))[0][0]=="closed"
+        print("CONNECTED_DEPARTURE_REVOKED_ACCESS_PASS",flush=True)
         print("CONNECTED_DROPIN_DB_PASS",flush=True)
     finally:
         for c in clients:c.close()
