@@ -136,11 +136,12 @@ try{
  assert.equal((await a.p.evaluate(()=>net.profile.mine(identity()))).profile,null);
  await a.p.locator('#connectedFriendsBtn').click();
  await setupA.getByRole('heading',{name:'Welcome to Connected'}).waitFor();
- assert.equal(await setupA.getByLabel('Display name',{exact:true}).inputValue(),'');
+ assert.equal(await setupA.getByLabel('Username',{exact:true}).inputValue(),'');
+ assert.equal(await setupA.getByLabel('Display name',{exact:true}).count(),0);
  assert.equal(await setupA.getByLabel('Allow others to find me by exact username').isChecked(),false);
  assert.equal(await setupA.getByLabel('Enable Connected (my personal workout history remains private)').isChecked(),false);
  assert.equal(await setupA.getByRole('button',{name:'Find',exact:true}).count(),0);
- await setupA.getByLabel('Display name',{exact:true}).fill('Cancelled draft');
+ await setupA.getByLabel('Username',{exact:true}).fill('cancelled_draft');
  await setupA.getByRole('button',{name:'Close',exact:true}).click();
  assert.equal((await a.p.evaluate(()=>net.profile.mine(identity()))).profile,null);
  assert.equal(await a.p.evaluate(()=>localStorage.getItem('overload_v3')),legacyRaw);
@@ -151,15 +152,14 @@ try{
  await a.p.evaluate(()=>{window.profileOffline=false});
  await setupA.getByRole('button',{name:'Refresh profile'}).click();
  await setupA.getByRole('heading',{name:'Welcome to Connected'}).waitFor();
- assert.equal(await setupA.getByLabel('Display name',{exact:true}).inputValue(),'');
- await setupA.getByLabel('Display name',{exact:true}).fill('Browser Fixture 0');
+ assert.equal(await setupA.getByLabel('Username',{exact:true}).inputValue(),'');
  await setupA.getByLabel('Username',{exact:true}).fill('@Browser_Fixture_0');
  await setupA.getByLabel('Enable Connected (my personal workout history remains private)').check();
  await setupA.getByRole('button',{name:'Create Connected profile'}).click();
- await setupA.getByText('Connected as Browser Fixture 0 (@browser_fixture_0)',{exact:true}).waitFor();
+ await setupA.getByText('Connected as @browser_fixture_0',{exact:true}).waitFor();
  await setupA.getByRole('button',{name:'Find',exact:true}).waitFor();
  const firstProfile=(await a.p.evaluate(()=>net.profile.mine(identity()))).profile;
- assert.equal(firstProfile.discoverable,false);
+ assert.equal(firstProfile.discoverable,false);assert.equal(Object.hasOwn(firstProfile,'displayName'),false);
  assert.equal(await a.p.evaluate(()=>localStorage.getItem('overload_v3')),legacyRaw);
  await setupA.getByRole('button',{name:'Close',exact:true}).click();
  await a.p.locator('#connectedFriendsBtn').click();
@@ -173,7 +173,7 @@ try{
  const gatedIncoming=b.p.locator('#incomingWorkoutDialog');
  await gatedIncoming.getByRole('button',{name:'Set up or check profile'}).click();
  await setupB.getByRole('heading',{name:'Welcome to Connected'}).waitFor();
- await setupB.getByLabel('Display name',{exact:true}).fill('Browser Fixture 1');
+ assert.equal(await setupB.getByLabel('Display name',{exact:true}).count(),0);
  await setupB.getByLabel('Username',{exact:true}).fill('browser_fixture_0');
  await setupB.getByLabel('Enable Connected (my personal workout history remains private)').check();
  await setupB.getByRole('button',{name:'Create Connected profile'}).click();
@@ -202,21 +202,22 @@ try{
  await setupA.getByRole('button',{name:'Enable Connected (private)'}).click();
  await setupA.getByRole('button',{name:'Find',exact:true}).waitFor();
  const reenabled=(await a.p.evaluate(()=>net.profile.mine(identity()))).profile;
- assert.equal(reenabled.publicId,firstProfile.publicId);assert.equal(reenabled.displayName,firstProfile.displayName);assert.equal(reenabled.handle,firstProfile.handle);assert.equal(reenabled.discoverable,false);assert.equal(reenabled.revision,firstProfile.revision+2);
+ assert.equal(reenabled.publicId,firstProfile.publicId);assert.equal(Object.hasOwn(reenabled,'displayName'),false);assert.equal(reenabled.handle,firstProfile.handle);assert.equal(reenabled.discoverable,false);assert.equal(reenabled.revision,firstProfile.revision+2);
  await setupA.getByRole('button',{name:'Close',exact:true}).click();
  const profiles=[reenabled,secondProfile];
  await a.p.locator('#connectedFriendsBtn').click();
  await setupA.getByLabel('Find by username').fill('browser_fixture_1');
  await setupA.getByRole('button',{name:'Find',exact:true}).click();
  await setupA.getByRole('button',{name:'Add friend',exact:true}).click();
- await setupA.getByText('Browser Fixture 1 (@browser_fixture_1) · Requested',{exact:true}).waitFor();
+ await setupA.getByText('@browser_fixture_1 · Requested',{exact:true}).waitFor();
  await setupA.getByRole('button',{name:'Close',exact:true}).click();
  await b.p.locator('#connectedFriendsBtn').click();
  await setupB.getByRole('button',{name:'Accept',exact:true}).click();
- await setupB.getByText('Browser Fixture 0 (@browser_fixture_0) · Friends',{exact:true}).waitFor();
+ await setupB.getByText('@browser_fixture_0 · Friends',{exact:true}).waitFor();
  await setupB.getByRole('button',{name:'Close',exact:true}).click();
  assert.equal(await a.p.evaluate(()=>localStorage.getItem('overload_v3')),legacyRaw);
  assert.equal(await b.p.evaluate(()=>localStorage.getItem('overload_v3')),guestRaw);
+ console.log('CONNECTED_TWO_BROWSER_UI_SINGLE_USERNAME_PASS');
  console.log('CONNECTED_TWO_BROWSER_UI_LEGACY_PROFILE_GATE_PASS');
  // The solo header can read accepted friends, but must not create any
  // remote session or durable promotion operation just by opening it.
@@ -229,7 +230,7 @@ try{
  await soloButton.click();
  await a.p.waitForFunction(()=>{const n=document.querySelector('#connectedWorkoutDialog [role="status"]');return n&&n.textContent&&!n.textContent.includes('Loading your friends')},{},{timeout:10000});
  assert.match(await soloDialog.locator('[role="status"]').textContent(),/Friends available to invite/);
- assert(await soloDialog.getByText('Browser Fixture 1 (@browser_fixture_1)',{exact:true}).isVisible());
+ assert(await soloDialog.getByText('@browser_fixture_1',{exact:true}).isVisible());
  assert(await soloDialog.getByRole('button',{name:'Invite',exact:true}).isVisible());
  assert.equal(await soloDialog.getByRole('button',{name:'Apply changes'}).isVisible(),false);
  assert.equal(await a.p.evaluate(async()=> (await journal.inspect(identity())).operations.length),0);
@@ -257,7 +258,7 @@ try{
  await soloButton.click();
  await soloDialog.getByRole('button',{name:'Retry invitation',exact:true}).click();
  await soloDialog.getByText('Workout connected.',{exact:false}).waitFor();
- assert(await soloDialog.getByText('Browser Fixture 1 · Invitation pending',{exact:true}).isVisible());
+ assert(await soloDialog.getByText('@browser_fixture_1 · Invitation pending',{exact:true}).isVisible());
  const promoted=await a.p.evaluate(async()=>{
   const q=window.inviteRefs,w=state.activeWorkout,entry=(await journal.inspect(identity())).operations[0],a=w.connectedLocalProof.association;
   return {proof:{sessionId:a.sessionId,remoteWorkoutId:a.remoteWorkoutId},result:{status:entry.status,workoutId:entry.localWorkoutId},originalId:q.w.id,sameRefs:w===q.w&&w.exercises[0].sets[0]===q.set&&restDeadlineMs===q.deadline,operationId:entry.operationId};
@@ -279,7 +280,7 @@ try{
  },sid);
  const incoming=b.p.locator('#incomingWorkoutDialog');
  await b.p.locator('#incomingWorkoutBtn').click();
- await incoming.getByText('Browser Fixture 0 invited you to a workout.').waitFor();
+ await incoming.getByText('@browser_fixture_0 invited you to a workout.').waitFor();
  await incoming.getByRole('button',{name:'Join workout',exact:true}).click();
  await incoming.getByText('Request could not be confirmed.',{exact:false}).waitFor();
  const uncertain=await b.p.evaluate(async()=>({active:!!state.activeWorkout,entry:(await journal.inspect(identity())).operations[0]}));
@@ -302,7 +303,7 @@ try{
  assert.deepEqual((await read(a.p)).activeWorkout.exercises[0].sets[0],hostBefore.activeWorkout.exercises[0].sets[0]);
  assert.equal(guestBefore.activeWorkout.connectedLocalProof.association.sessionId,sid);
  await soloButton.click();
- await soloDialog.getByText('Browser Fixture 1 · Joined workout',{exact:true}).waitFor();
+ await soloDialog.getByText('@browser_fixture_1 · Joined workout',{exact:true}).waitFor();
  await soloDialog.getByRole('button',{name:'Close',exact:true}).click();
  console.log('CONNECTED_TWO_BROWSER_UI_PARTICIPANT_STATUS_PASS');
  console.log('CONNECTED_TWO_BROWSER_DROPIN_PASS');
@@ -653,7 +654,7 @@ try{
  for(const [i,x] of [h,g].entries()){
   peers.push(await x.p.evaluate(async i=>{
    const t=identity();
-   await net.profile.create(t,{handle:'batch_fixture_'+i,displayName:'Batch Fixture '+i,optIn:true,discoverable:true});
+   await net.profile.create(t,{handle:'batch_fixture_'+i,optIn:true,discoverable:true});
    return (await net.profile.mine(t)).profile;
   },i));
  }
@@ -971,7 +972,7 @@ try{
   for(const [i,z] of [x,y].entries()){
    peers.push(await z.p.evaluate(async ({label,i})=>{
     const t=identity();
-    await net.profile.create(t,{handle:label+'_fixture_'+i,displayName:label+' Fixture '+i,optIn:true,discoverable:true});
+    await net.profile.create(t,{handle:label+'_fixture_'+i,optIn:true,discoverable:true});
     return (await net.profile.mine(t)).profile;
    },{label,i}));
   }
@@ -1003,7 +1004,7 @@ try{
  const beforeDeclineWorkout=await read(dguest);
  const declinePanel=dguest.locator('#incomingWorkoutDialog');
  await dguest.locator('#incomingWorkoutBtn').click();
- await declinePanel.getByText('decline Fixture 0 invited you to a workout.').waitFor();
+ await declinePanel.getByText('@decline_fixture_0 invited you to a workout.').waitFor();
  assert.equal(await declinePanel.getByRole('button',{name:'Join workout',exact:true}).isDisabled(),true);
  assert(await declinePanel.getByText('Finish or cancel your existing workout before joining.').isVisible());
  assert.equal(await dguest.evaluate(async()=> (await journal.inspect(identity())).operations.length),0);
