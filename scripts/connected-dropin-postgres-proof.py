@@ -262,6 +262,39 @@ def main():
             cmd(b,s,p["revision"],"finish_self",{"workoutId":joined["remoteWorkoutId"]})
             assert snapshot(b,s)["status"]=="closed"
         print("CONNECTED_FINISH_DEPARTURE_TRANSACTION_ORDER_PASS",flush=True)
+        # An expired/declined invite or departed guest must not occupy
+        # the recipient; the still-active original host remains occupied.
+        pd=commit(d,"mine")["profile"]
+        pd=commit(d,"update_profile",pd["revision"],pd["displayName"],True)
+        request=commit(b,"request_friend",pd["publicId"])
+        commit(d,"respond_friend",request["requestId"],request["revision"],"accept")
+        for terminal in ["expired","declined","left","host-finished"]:
+            key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+            alternate=lambda:commit(b,"promote_workout",pd["publicId"],op(),Json(plan))
+            reject(b,alternate,"55000")
+            if terminal=="expired":
+                execute(admin,f"update {P}.workout_lobbies set expires_at=clock_timestamp()-interval '1 second' where lobby_id=%s",(s,))
+            elif terminal=="declined":
+                assert commit(b,"decline_dropin",s,l["revision"])
+            elif terminal=="left":
+                joined=commit(b,"join_dropin",s,l["revision"],op())
+                reject(b,alternate,"55000")
+                assert commit(b,"leave_session",s,joined["participantId"],joined["remoteWorkoutId"])["status"]=="removed"
+            else:
+                cmd(a,s,0,"finish_self",{"workoutId":proof["remoteWorkoutId"]})
+            next_proof=alternate()
+            assert next_proof["sessionId"]!=s
+            assert snapshot(b,next_proof["sessionId"])["viewer"]["status"]=="active"
+            assert snapshot(a,s)["status"]=="active"
+            reject(a,lambda:rpc(a,"promote_workout",bid,op(),Json(plan)),"55000")
+            reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],op()),"42501")
+            assert commit(b,"cancel_promotion",next_proof["operationId"])["terminal"]
+            if terminal=="left":
+                current=snapshot(a,s);cmd(a,s,current["revision"],"finish_self",{"workoutId":proof["remoteWorkoutId"]})
+                cmd(a,s,current["revision"]+1,"close",{})
+            else:
+                assert commit(a,"cancel_promotion",key)["terminal"]
+        print("CONNECTED_TERMINAL_INVITATION_OCCUPANCY_PASS",flush=True)
         # Revocation denies shared reads, but neither owner is trapped.
         key=op();proof=promote(key);s=proof["sessionId"];l=invite()
         joined=commit(b,"join_dropin",s,l["revision"],op())
