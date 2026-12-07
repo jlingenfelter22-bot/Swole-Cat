@@ -1,14 +1,14 @@
 // Phase 03b functional lobby controller. No network, core mutation or auth.
 // Transport must bind each request to verified captured owner/generation.
 import {validatePlanSlot} from './measurement.mjs';
-import {normalizeHandle,normalizeDisplayName} from './identity-contract.mjs';
+import {normalizeHandle} from './identity-contract.mjs';
 const copy=structuredClone;
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
 const integer=x=>Number.isSafeInteger(x)&&x>=0;
 const exact=(o,keys)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const bad=()=>{throw Error('Invalid lobby data');};
 function peer(p){
- if(!exact(p,['publicId','handle','displayName'])||!id(p.publicId)||normalizeHandle(p.handle)!==p.handle||normalizeDisplayName(p.displayName)!==p.displayName)bad();
+ if(!exact(p,['publicId','handle'])||!id(p.publicId)||normalizeHandle(p.handle)!==p.handle)bad();
  return p;
 }
 function slots(p){
