@@ -23,7 +23,20 @@ function mountIncomingWorkoutPanel({getIdentity,flow,onSettled=()=>{}}){
    const pending=await flow.inspect(t);if(!valid())return;
    if(pending.status!=='ready'){
     show('A previous Connected operation needs recovery.');
-    if(pending.operationId&&['prepared','sending','received','committing','attached'].includes(pending.status)&&!state.activeWorkout)action('Retry join',()=>mutate(t,()=>flow.retry(t,pending.operationId),'join'),rows);
+    if(pending.operationId&&['prepared','sending','received','committing','attached'].includes(pending.status)&&!state.activeWorkout)action('Retry join',()=>{if(valid())void mutate(t,()=>flow.retry(t,pending.operationId),'join')},rows);
+    if(pending.operationId&&typeof flow.release==='function'){
+     if(pending.status==='join-release-pending'){
+      show('Invitation release needs confirmation. Your personal workout is unchanged.');
+      action('Retry invitation release',()=>{if(valid())void mutate(t,()=>flow.release(t,pending.operationId),'release')},rows);
+     }else if(['prepared','sending'].includes(pending.status)){
+      action('Release unconfirmed join',()=>{
+       if(busy||mutating||!valid())return;
+       show('Release this unconfirmed join? Your existing personal workouts will not change. If the server accepted the request, only your membership will end.');
+       action('Confirm release',()=>{if(valid())void mutate(t,()=>flow.release(t,pending.operationId),'release')},rows);
+       action('Back',()=>{if(valid())void load()},rows);
+      },rows);
+     }
+    }
     return;
    }
    const invites=await flow.list(t);if(!valid())return;
@@ -44,16 +57,17 @@ function mountIncomingWorkoutPanel({getIdentity,flow,onSettled=()=>{}}){
   if(busy||mutating||!dialog.open||!same(t,getIdentity()))return;
   if(kind==='join'&&state.activeWorkout){show('Your current workout is still active. Finish it before joining. Refresh to review invitations.');return;}
   const seq=++epoch,valid=()=>dialog.open&&seq===epoch&&same(t,getIdentity());
-  busy=mutating=true;show(kind==='join'?'Joining workout…':'Declining invitation…');
+  busy=mutating=true;show(kind==='release'?'Releasing saved invitation…':kind==='join'?'Joining workout…':'Declining invitation…');
   try{
    const result=await fn();if(!valid())return;
+   if(kind==='release'){if(result.status!=='released')throw Error('Release unconfirmed');show('Invitation released. Your personal workout is unchanged. Refresh to check invitations.');return}
    if(kind==='decline'&&result===true){show('Invitation declined.');return}
    if(result.status==='attached'&&state.activeWorkout?.id===result.workoutId){
     show('Workout joined.');
     try{updateActiveWorkoutChrome();renderWorkout();go('workout');dialog.close()}
     catch(e){show('Workout joined and saved. Resume it from the workout header.')}
    }else show('Join needs recovery. Refresh to check the saved request.');
-  }catch(e){if(valid())show(e?.code==='40001'?'Invitation changed. Refresh before responding.':e?.code==='42501'?'Invitation is no longer available. Refresh to check.':'Request could not be confirmed. Refresh to check or retry.')}
+  }catch(e){if(valid())show(kind==='release'?'Invitation release not confirmed. Your personal workout is unchanged. Refresh to recover.':e?.code==='40001'?'Invitation changed. Refresh before responding.':e?.code==='42501'?'Invitation is no longer available. Refresh to check.':'Request could not be confirmed. Refresh to check or retry.')}
   finally{
    mutating=false;if(seq===epoch){busy=false;refresh.disabled=false}
    // A failed local launch may change only the journal, not core state.
