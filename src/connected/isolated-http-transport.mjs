@@ -91,6 +91,11 @@ export function createIsolatedHttpTransport({baseUrl,getIdentity,getCredential,f
  });
  const session=Object.freeze({
   snapshot:sessionSnapshot,
+  async leave(t,{sessionId,participantId,remoteWorkoutId}){
+   if(![sessionId,participantId,remoteWorkoutId].every(id))throw Error('Invalid departure identity');
+   const r=await rpc(t,'leave_session',{sessionId,participantId,remoteWorkoutId});assertCurrent(t);
+   if(!exact(r,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||r.ownerId!==t.ownerId||r.sessionId!==sessionId||r.participantId!==participantId||r.remoteWorkoutId!==remoteWorkoutId||!['removed','finished'].includes(r.status))throw fail('UNCONFIRMED','Departure not confirmed');return r;
+  },
   // Separate minimal roster projection. Do not add participant metadata to
   // the personal-plan handoff, or expose peer owner/workout identifiers.
   async participants(context,sessionId){
