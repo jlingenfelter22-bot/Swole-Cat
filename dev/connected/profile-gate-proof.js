@@ -27,46 +27,49 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
  dialog.append(title,status,error,form,actions,social,el('p','Your existing account, workouts and private history stay unchanged.'),close);
  document.body.append(dialog);
  const style=el('style');style.textContent='#connectedProfileGate [hidden]{display:none!important}#connectedProfileGate label{display:block;margin:8px 0}#connectedProfileGate button{min-height:44px;margin:4px 4px 4px 0}#connectedProfileGate p{overflow-wrap:anywhere}';document.head.append(style);
- let epoch=0,opened=null,destination=null,busy=false,approved=false;
+ let epoch=0,renderVersion=0,opened=null,destination=null,busy=false,approved=false;
  const same=(a,b)=>a===null?b===null:!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
  const valid=n=>dialog.open&&n===epoch&&same(opened,getIdentity());
  const action=(parent,label,fn)=>{const b=el('button',label,'btn secondary');b.type='button';b.addEventListener('click',fn);parent.append(b);return b};
- function clear(){form.reset();form.hidden=true;actions.replaceChildren();social.replaceChildren();social.hidden=true;error.textContent=''}
+ function clear(){renderVersion++;form.reset();form.hidden=true;actions.replaceChildren();social.replaceChildren();social.hidden=true;error.textContent=''}
  function renderFriends(n,s){
   if(!valid(n)||!approved)return;
+  const view=++renderVersion,allowed=()=>valid(n)&&approved&&view===renderVersion;
   social.replaceChildren();social.hidden=false;
   social.append(el('h3','Friends'));
   if(s.busy){social.append(el('p','Checking connections…'));return}
-  if(s.phase!=='ready'){social.append(el('p',s.error||'Connections not confirmed.'));action(social,'Refresh Friends',()=>check(n));return}
+  if(s.phase!=='ready'){social.append(el('p',s.error||'Connections not confirmed.'));action(social,'Refresh Friends',()=>{if(allowed())void check(n)});return}
   const search=el('form'),label=el('label','Find by username'),field=el('input'),submit=el('button','Find','btn');
   field.id='connectedFriendSearch';field.required=true;field.autocomplete='off';label.htmlFor=field.id;submit.type='submit';search.append(label,field,submit);
-  search.addEventListener('submit',e=>{e.preventDefault();if(valid(n)&&approved)void friendsFlow.search(field.value,s.view)});
+  search.addEventListener('submit',e=>{e.preventDefault();if(allowed())void friendsFlow.search(field.value,s.view)});
   social.append(search);
   if(s.searched&&!s.result)social.append(el('p','No matching profile.'));
   if(s.result){
    social.append(el('p','@'+s.result.handle));
-   if(!s.rows.some(r=>r.profile.publicId===s.result.publicId))action(social,'Add friend',()=>{if(valid(n)&&approved)void friendsFlow.add(s.result.publicId,s.view)});
+   if(!s.rows.some(r=>r.profile.publicId===s.result.publicId))action(social,'Add friend',()=>{if(allowed())void friendsFlow.add(s.result.publicId,s.view)});
   }
   for(const r of s.rows){
    const row=el('div');row.append(el('p','@'+r.profile.handle+' · '+(r.status==='accepted'?'Friends':r.direction==='incoming'?'Incoming request':'Requested')));
    const choices=r.status==='accepted'?['remove']:r.direction==='incoming'?['accept','decline']:['cancel'];
-   for(const a of choices)action(row,a[0].toUpperCase()+a.slice(1),()=>{if(valid(n)&&approved)void friendsFlow.respond(r.requestId,a,s.view)});
-   action(row,'Block',()=>{if(valid(n)&&approved&&confirm('Block this account?'))void friendsFlow.block(r.profile.publicId,s.view)});
+   for(const a of choices)action(row,a[0].toUpperCase()+a.slice(1),()=>{if(allowed())void friendsFlow.respond(r.requestId,a,s.view)});
+   action(row,'Block',()=>{if(allowed()&&confirm('Block this account?')&&allowed())void friendsFlow.block(r.profile.publicId,s.view)});
    social.append(row);
   }
   if(!s.rows.length)social.append(el('p','No connections yet.'));
-  for(const p of s.blocked)action(social,'Unblock @'+p.handle,()=>{if(valid(n)&&approved)void friendsFlow.unblock(p.publicId,s.view)});
+  for(const p of s.blocked)action(social,'Unblock @'+p.handle,()=>{if(allowed())void friendsFlow.unblock(p.publicId,s.view)});
  }
  const render=(n,s)=>{
   if(!valid(n))return;
+  renderVersion++;
   actions.replaceChildren();form.hidden=s.phase!=='create'||s.busy;fields.disabled=s.busy;error.textContent=s.error||'';
   if(s.phase!=='profile'||s.busy){approved=false;social.hidden=true;social.replaceChildren()}
   title.textContent=s.phase==='create'?'Welcome to Connected':'Connected';
   status.textContent=s.busy?'Checking your Connected profile…':({create:'Choose your unique username. This is the name your friends will see. No additional sign-in is required.',disabled:'Connected is disabled for this account.',unavailable:'Connected access is unavailable. You can continue tracking workouts offline.','refresh-required':'Your profile is not confirmed. Refresh before continuing.','signed-out':'Sign in to your cloud account to use Connected.',idle:'Checking your profile.',profile:'Your Connected profile is ready.'})[s.phase]||'Check your profile.';
   if(!s.busy){
-   if(s.phase==='disabled')action(actions,'Enable Connected (private)',()=>mutate(n,()=>profileFlow.setParticipation(true)));
-   if(s.phase==='signed-out'&&onSignIn)action(actions,'Sign in',()=>{if(valid(n)){dialog.close();onSignIn()}});
-   if(s.phase!=='signed-out')action(actions,'Refresh profile',()=>check(n));
+   const view=renderVersion,allowed=()=>valid(n)&&view===renderVersion&&!busy;
+   if(s.phase==='disabled')action(actions,'Enable Connected (private)',()=>{if(allowed())void mutate(n,()=>profileFlow.setParticipation(true))});
+   if(s.phase==='signed-out'&&onSignIn)action(actions,'Sign in',()=>{if(allowed()){closeView();onSignIn()}});
+   if(s.phase!=='signed-out')action(actions,'Refresh profile',()=>{if(allowed())void check(n)});
   }
  };
  async function finish(n){
@@ -74,32 +77,34 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
   const s=profileFlow.getState();render(n,s);
   if(s.busy||s.phase!=='profile'||!s.eligible||!s.profile?.optedIn)return;
   approved=true;
-  if(destination!=='friends'){const next=destination;destination=null;dialog.close();next();return}
+  if(destination!=='friends'){const next=destination;closeView();next();return}
   status.textContent='Connected as @'+s.profile.handle;
   await friendsFlow.refresh();
   if(valid(n)&&approved)renderFriends(n,friendsFlow.getState());
  }
  async function check(n){
   if(!valid(n)||busy)return;
-  approved=false;social.hidden=true;social.replaceChildren();busy=true;form.hidden=true;actions.replaceChildren();status.textContent='Checking your Connected profile…';
+  renderVersion++;approved=false;social.hidden=true;social.replaceChildren();busy=true;form.hidden=true;actions.replaceChildren();status.textContent='Checking your Connected profile…';
   try{await profileFlow.refresh();if(valid(n))await finish(n)}finally{if(n===epoch)busy=false}
  }
  async function mutate(n,fn){
   if(!valid(n)||busy)return;
-  busy=true;fields.disabled=true;actions.replaceChildren();error.textContent='';
+  renderVersion++;busy=true;fields.disabled=true;actions.replaceChildren();error.textContent='';
   try{await fn();if(valid(n))await finish(n)}finally{if(n===epoch){busy=false;fields.disabled=false}}
  }
  function open(next='friends'){
   if(dialog.open)return;
-  opened=getIdentity();destination=next;const n=++epoch;busy=false;approved=false;clear();title.textContent='Connected';dialog.showModal();
+  const identity=getIdentity();opened=identity?structuredClone(identity):null;destination=next;const n=++epoch;busy=false;approved=false;clear();title.textContent='Connected';dialog.showModal();
   void check(n);
  }
- form.addEventListener('submit',e=>{e.preventDefault();const n=epoch;if(valid(n)&&consent.checked)void mutate(n,()=>profileFlow.create({handle:handle.value,optIn:true,discoverable:discover.checked}))});
+ form.addEventListener('submit',e=>{e.preventDefault();const n=epoch;if(valid(n)&&!form.hidden&&!fields.disabled&&consent.checked)void mutate(n,()=>profileFlow.create({handle:handle.value,optIn:true,discoverable:discover.checked}))});
  button.addEventListener('click',()=>open());
- close.addEventListener('click',()=>dialog.close());
- dialog.addEventListener('close',()=>{if(dialog.open)return;epoch++;busy=false;approved=false;opened=null;destination=null;clear()});
+ function closeView(){epoch++;busy=false;approved=false;opened=null;destination=null;clear();if(dialog.open)dialog.close()}
+ close.addEventListener('click',closeView);
+ dialog.addEventListener('cancel',e=>{e.preventDefault();closeView()});
+ dialog.addEventListener('close',()=>{if(!dialog.open&&opened!==null)closeView()});
  friendsFlow.subscribe(s=>{if(dialog.open&&approved)renderFriends(epoch,s)});
- function identityChanged(){if(dialog.open&&!same(opened,getIdentity())){epoch++;approved=false;busy=false;clear();dialog.close()}profileFlow.identityChanged();friendsFlow.identityChanged()}
+ function identityChanged(){if(dialog.open&&!same(opened,getIdentity()))closeView();profileFlow.identityChanged();friendsFlow.identityChanged()}
  SwoleCatRuntime.events.addEventListener('state:saved',identityChanged);
  // Entry checks always refresh; never infer eligibility from a cached
  // username or local flag. Recovery surfaces bypass this gate only
@@ -107,7 +112,7 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
  async function authorize(t){
   if(!t||!same(t,getIdentity())||dialog.open)return false;
   const ok=await profileFlow.refresh();
-  if(!ok||!same(t,getIdentity()))return false;
+  if(!ok||dialog.open||!same(t,getIdentity()))return false;
   const s=profileFlow.getState();
   return !s.busy&&s.phase==='profile'&&s.eligible===true&&s.profile?.optedIn===true;
  }
