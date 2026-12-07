@@ -72,12 +72,13 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    });
   },
   // Mark BEFORE network request. On lost response retry exact intent only.
-  markSending:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.cancelRequested||p.departureRequested||!['prepared','sending'].includes(p.status))fail('Operation not sendable');p.status='sending';return p.intent}),
+  markSending:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.joinCancelRequested||p.cancelRequested||p.departureRequested||!['prepared','sending'].includes(p.status))fail('Operation not sendable');p.status='sending';return p.intent}),
   async recordReceipt(t,op,raw){
    const receipt=clone(raw);
    if(!exact(receipt,['ownerId','operationId','sessionId','participantId','remoteWorkoutId'])||receipt.ownerId!==t.ownerId||receipt.operationId!==op||!['sessionId','participantId','remoteWorkoutId'].every(k=>id(receipt[k])))fail('Invalid receipt');
    return transact(t,row=>{
     const p=operation(row,op);
+    if(p.joinCancelRequested)fail('Join release pending');
     if(p.intent.kind==='join'&&p.intent.lobbyId!==receipt.sessionId)fail('Wrong session');
     if(p.receipt&&stable(p.receipt)!==stable(receipt))fail('Conflicting receipt');
     if(!['sending','received','cleanup'].includes(p.status))fail('Unexpected receipt');
@@ -122,6 +123,18 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    const p=operation(row,op);
    if(p.cancelRequested||p.departureRequested||!['attached','finishing','closed'].includes(p.status)||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='finished')fail('Invalid finish evidence');
    p.status='closed';return p;
+  }),
+  // No receipt exists yet; exact join cancellation permanently fences
+  // the original operation. If a receipt wins first, use departure instead.
+  reserveJoinCancel:(t,op)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.intent.kind!=='join'||p.receipt||p.localWorkoutId||!['prepared','sending'].includes(p.status))fail('Join release unavailable');
+   p.joinCancelRequested=true;return p;
+  }),
+  confirmJoinCancelled:(t,op,evidence)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.intent.kind!=='join'||!p.joinCancelRequested||p.receipt||p.localWorkoutId||!exact(evidence,['ownerId','operationId','sessionId','terminal'])||evidence.ownerId!==t.ownerId||evidence.operationId!==op||evidence.sessionId!==p.intent.lobbyId||evidence.terminal!==true)fail('Join release evidence required');
+   p.joinCancelProof=clone(evidence);p.status='closed';return p;
   }),
   // A self departure is monotonic for the immutable receipt membership.
   // Reserve before sending; only a confirmed own terminal proof permits
@@ -185,7 +198,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    if(p.intent.kind!=='promote'||p.cancelRequested!==true||p.cancelConfirmed!==true)fail('Confirmed cancellation required');
    p.status='closed';return p;
   }),
-  cancel:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.status==='closed')return p;if(p.cancelRequested||p.departureRequested||p.status==='finishing')fail('Resolve pending lifecycle operation first');p.status='cleanup';return p}),
+  cancel:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.status==='closed')return p;if(p.joinCancelRequested||p.cancelRequested||p.departureRequested||p.status==='finishing')fail('Resolve pending lifecycle operation first');p.status='cleanup';return p}),
   // Terminal evidence must come from trusted authenticated transport and
   // prevent delayed create/join. Missing snapshot is not terminal evidence.
   async confirmTerminal(t,op,evidence){
