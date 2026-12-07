@@ -68,11 +68,12 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   const pending=!!(a?.pendingStructure||a?.pendingReplacement||a?.pendingBatch||(confirmed&&watchResult.planRevision>a?.planRevision));
   button.dataset.pending=String(pending);
   button.dataset.connection=watchResult?.status||'unknown';
-  button.dataset.peer=confirmed?(watchResult.activePeers?'joined':watchResult.finishedPeers?'finished':'not-joined'):'unknown';
+  const peer=confirmed?(watchResult.peerStatus??(watchResult.activePeers?'active':watchResult.finishedPeers?'finished':'unknown')):'unknown';
+  button.dataset.peer=peer==='active'?'joined':peer;
   const message=pending?'Connected workout, changes to review':a&&!a.detached?'Connected workout, active':'Connected workout';
   button.setAttribute('aria-label',message);
   const text=!watchResult?'':!confirmed?'Connection not confirmed. Refresh to check the latest session.':
-   (watchResult.activePeers?'Partner joined.':watchResult.finishedPeers?'Partner finished.':'No joined partner confirmed.')+
+   (({active:'Partner joined.',finished:'Partner finished.',left:'Partner left the shared workout.',removed:'Partner is no longer participating.',pending:'Invitation pending.',declined:'Invitation declined.',expired:'Invitation expired.',ended:'Invitation ended.'})[peer]||'Partner status not confirmed.')+
    (pending?' Shared changes available to review.':'')+
    (dialog.open&&displayedRevision!==null&&watchResult.revision>displayedRevision?' Session changed since this view opened. Refresh before editing.':'');
   live.hidden=!text;if(live.textContent!==text)live.textContent=text;
@@ -92,7 +93,18 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    show('Shared plan update. Review the new order and targets. Your existing sets and private notes will be preserved.',lines,{planRevision:result.planRevision});
   }else show((a.role==='host'?'Hosting':'Participating in')+' an active shared workout. Your personal progress stays private.',[...participation,...labels(full.snapshot.slots)]);
  }
- async function participantRows(t,sid){
+ async function participantRows(t,sid,projection=undefined){
+  if(typeof transport.participation==='function'){
+   const p=projection===undefined?await getRoster(t,sid):projection;
+   if(!p||p.sessionId!==sid)return ['Partner status unavailable. Refresh to retry.'];
+   const label=({active:'Joined workout',finished:'Finished workout',left:'Left shared workout',removed:'No longer participating',pending:'Invitation pending',declined:'Invitation declined',expired:'Invitation expired',ended:'Invitation ended'})[p.peerStatus];
+   if(!label)return ['Partner status unavailable. Refresh to retry.'];
+   // Names are presentation only. The invitation list cannot override
+   // the authenticated participation projection (especially after exit).
+   let name='Partner';
+   try{const row=(await dropin?.list(t))?.find(x=>x.lobbyId===sid);if(typeof row?.peer?.displayName==='string'&&row.peer.displayName)name=row.peer.displayName}catch{}
+   return [name+' · '+label];
+  }
   if(!dropin)return [];
   try{const row=(await dropin.list(t)).find(x=>x.lobbyId===sid);
    if(!row)return ['Partner status unavailable.'];
@@ -181,8 +193,8 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    await transport.command(t,command);confirmed=true;
    if(!valid())return;
    const full=await transport.structureSnapshot(t,captured.sessionId);if(!valid())return;
-   const participation=await participantRows(t,captured.sessionId);if(!valid())return;
    const roster=await getRoster(t,captured.sessionId);if(!valid())return;
+   const participation=await participantRows(t,captured.sessionId,roster);if(!valid())return;
    const observed=core.reviewSharedStructure(t,full);
    present(full,observed,participation);renderAuthority(captured,full,roster);
    status.textContent='Shared change published. '+status.textContent;
@@ -191,8 +203,9 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   }finally{editing=false;if(seq===epoch){busy=false;accept.disabled=decline.disabled=refresh.disabled=false;syncHeader()}}
  }
  async function getRoster(t,sid){
-  if(typeof transport.participants!=='function')return null;
-  try{return await transport.participants(t,sid)}catch{return null}
+  const read=transport.participation||transport.participants;
+  if(typeof read!=='function')return null;
+  try{return await read(t,sid)}catch{return null}
  }
  async function changePermission(captured,roster,peer){
   if(busy||changingPermission||!dialog.open||!same(captured,ownContext())||typeof transport.command!=='function')return;
@@ -208,7 +221,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    if(!valid())return;
    const full=await transport.structureSnapshot(t,captured.sessionId);
    if(!valid())return;
-   const participation=await participantRows(t,captured.sessionId);
+   const participation=await participantRows(t,captured.sessionId,fresh);
    if(!valid())return;
    const observed=core.reviewSharedStructure(t,full);
    present(full,observed,participation);
@@ -353,9 +366,9 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    if(cancelFlow){const pending=(await cancelFlow.inspect(t)).find(e=>e.workoutId===captured.workoutId&&e.status==='cancel-pending');if(!valid())return;if(pending){await cancellationControls(captured);return}}
    const full=await transport.structureSnapshot(t,captured.sessionId);
    if(!valid())return;
-   const participation=await participantRows(t,captured.sessionId);
-   if(!valid())return;
    const roster=await getRoster(t,captured.sessionId);
+   if(!valid())return;
+   const participation=await participantRows(t,captured.sessionId,roster);
    if(!valid())return;
    const observed=core.reviewSharedStructure(t,full);
    if(!choice||observed.status!=='review-required'||expected?.planRevision!==observed.planRevision){present(full,observed,participation);renderAuthority(captured,full,roster);await cancellationControls(captured,roster);await departureControls(captured);return}
@@ -389,7 +402,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  // No polling writes or renderWorkout calls; it only changes indicators.
  // Avoid background requests and do not replace open dialog fields.
  if(typeof createWatch==='function'&&typeof transport.participants==='function'){
-  watch=createWatch({getContext:ownContext,canRead:()=>document.visibilityState==='visible'&&!busy&&!inviting&&!changingPermission&&!editing&&!cancelling&&!departing,read:transport.participants,publish:result=>{watchResult=result;syncHeader()},intervalMs:watchIntervalMs,maxIntervalMs:30000});
+  watch=createWatch({getContext:ownContext,canRead:()=>document.visibilityState==='visible'&&!busy&&!inviting&&!changingPermission&&!editing&&!cancelling&&!departing,read:transport.participation||transport.participants,publish:result=>{watchResult=result;syncHeader()},intervalMs:watchIntervalMs,maxIntervalMs:30000});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')watch.wake();else{watchResult=null;syncHeader();watch.wake()}});
   window.addEventListener('pagehide',()=>watch.stop());
   window.addEventListener('pageshow',()=>{if(autoWatch)watch.start()});
