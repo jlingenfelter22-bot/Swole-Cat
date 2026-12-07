@@ -102,14 +102,14 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    // Names are presentation only. The invitation list cannot override
    // the authenticated participation projection (especially after exit).
    let name='Partner';
-   try{const row=(await dropin?.list(t))?.find(x=>x.lobbyId===sid);if(typeof row?.peer?.displayName==='string'&&row.peer.displayName)name=row.peer.displayName}catch{}
+   try{const row=(await dropin?.list(t))?.find(x=>x.lobbyId===sid);if(typeof row?.peer?.handle==='string'&&row.peer.handle)name='@'+row.peer.handle}catch{}
    return [name+' · '+label];
   }
   if(!dropin)return [];
   try{const row=(await dropin.list(t)).find(x=>x.lobbyId===sid);
    if(!row)return ['Partner status unavailable.'];
    const label=row.joinState==='pending'?'Invitation pending':row.joinState==='joined'?'Joined workout':'Invitation '+row.joinState;
-   return [row.peer.displayName+' · '+label];
+   return ['@'+row.peer.handle+' · '+label];
   }catch{return ['Partner status unavailable. Refresh to retry.']}
  }
  // Permission controls use an independently authorized revisioned roster.
@@ -358,7 +358,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    if(!ok){show('Could not confirm friends. Refresh to retry.');return}
    const peers=friendsFlow.invitationCandidates();
    show(peers.length?'Friends available to invite.':'No accepted friends available to invite.');
-   for(const p of peers){const label=p.displayName+' (@'+p.handle+')';if(invitationFlow)peerAction(label,'Invite',()=>sendInvitation(captured,p.publicId));else details.append(el('li',null,label))}
+   for(const p of peers){const label='@'+p.handle;if(invitationFlow)peerAction(label,'Invite',()=>sendInvitation(captured,p.publicId));else details.append(el('li',null,label))}
   }catch(e){if(valid())show('Could not load friends. Refresh to retry.')}
   finally{if(seq===epoch){busy=false;refresh.disabled=false;syncHeader()}}
  }
