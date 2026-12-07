@@ -7,7 +7,7 @@ export function createFinishRecovery({getIdentity,journal,core,transport,makeOpe
  async function entry(t,op){
   guard(t);const r=await journal.inspect(t);guard(t);
   const e=r.operations.find(x=>x.operationId===op);
-  if(!e||!['attached','finishing','closed'].includes(e.status)||!e.receipt||!e.localWorkoutId)throw Error('No recoverable completion');
+  if(!e||e.cancelRequested||!['attached','finishing','closed'].includes(e.status)||!e.receipt||!e.localWorkoutId)throw Error('No recoverable completion');
   return e;
  }
  function verify(t,e,s){
@@ -22,7 +22,7 @@ export function createFinishRecovery({getIdentity,journal,core,transport,makeOpe
  return Object.freeze({
   async pending(t){
    guard(t);const r=await journal.inspect(t);guard(t);
-   return r.operations.filter(e=>['attached','finishing'].includes(e.status)&&core.finishedEvidence(t,e)).map(e=>({operationId:e.operationId,workoutId:e.localWorkoutId,status:e.status}));
+   return r.operations.filter(e=>!e.cancelRequested&&['attached','finishing'].includes(e.status)&&core.finishedEvidence(t,e)).map(e=>({operationId:e.operationId,workoutId:e.localWorkoutId,status:e.status}));
   },
   async reconcile(t,op){
    if(busy)throw Error('Completion already in progress');busy=true;
