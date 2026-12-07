@@ -16,7 +16,6 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
   else{l.prepend(n);fields.append(l);return n}
   fields.append(l,n);return n;
  }
- const name=input('Display name','connectedSetupName');name.required=true;name.maxLength=80;
  const handle=input('Username','connectedSetupHandle');handle.required=true;handle.maxLength=25;handle.autocapitalize='none';handle.spellcheck=false;
  fields.append(el('p','Choose a unique username with 3 to 24 letters, numbers or underscores.'));
  const discover=input('Allow others to find me by exact username','connectedSetupDiscover','checkbox');
@@ -45,11 +44,11 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
   social.append(search);
   if(s.searched&&!s.result)social.append(el('p','No matching profile.'));
   if(s.result){
-   social.append(el('p',s.result.displayName+' (@'+s.result.handle+')'));
+   social.append(el('p','@'+s.result.handle));
    if(!s.rows.some(r=>r.profile.publicId===s.result.publicId))action(social,'Add friend',()=>{if(valid(n)&&approved)void friendsFlow.add(s.result.publicId,s.view)});
   }
   for(const r of s.rows){
-   const row=el('div');row.append(el('p',r.profile.displayName+' (@'+r.profile.handle+') · '+(r.status==='accepted'?'Friends':r.direction==='incoming'?'Incoming request':'Requested')));
+   const row=el('div');row.append(el('p','@'+r.profile.handle+' · '+(r.status==='accepted'?'Friends':r.direction==='incoming'?'Incoming request':'Requested')));
    const choices=r.status==='accepted'?['remove']:r.direction==='incoming'?['accept','decline']:['cancel'];
    for(const a of choices)action(row,a[0].toUpperCase()+a.slice(1),()=>{if(valid(n)&&approved)void friendsFlow.respond(r.requestId,a,s.view)});
    action(row,'Block',()=>{if(valid(n)&&approved&&confirm('Block this account?'))void friendsFlow.block(r.profile.publicId,s.view)});
@@ -63,7 +62,7 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
   actions.replaceChildren();form.hidden=s.phase!=='create'||s.busy;fields.disabled=s.busy;error.textContent=s.error||'';
   if(s.phase!=='profile'||s.busy){approved=false;social.hidden=true;social.replaceChildren()}
   title.textContent=s.phase==='create'?'Welcome to Connected':'Connected';
-  status.textContent=s.busy?'Checking your Connected profile…':({create:'Choose your display name and username. No additional sign-in is required.',disabled:'Connected is disabled for this account.',unavailable:'Connected access is unavailable. You can continue tracking workouts offline.','refresh-required':'Your profile is not confirmed. Refresh before continuing.','signed-out':'Sign in to your cloud account to use Connected.',idle:'Checking your profile.',profile:'Your Connected profile is ready.'})[s.phase]||'Check your profile.';
+  status.textContent=s.busy?'Checking your Connected profile…':({create:'Choose your unique username. This is the name your friends will see. No additional sign-in is required.',disabled:'Connected is disabled for this account.',unavailable:'Connected access is unavailable. You can continue tracking workouts offline.','refresh-required':'Your profile is not confirmed. Refresh before continuing.','signed-out':'Sign in to your cloud account to use Connected.',idle:'Checking your profile.',profile:'Your Connected profile is ready.'})[s.phase]||'Check your profile.';
   if(!s.busy){
    if(s.phase==='disabled')action(actions,'Enable Connected (private)',()=>mutate(n,()=>profileFlow.setParticipation(true)));
    if(s.phase==='signed-out'&&onSignIn)action(actions,'Sign in',()=>{if(valid(n)){dialog.close();onSignIn()}});
@@ -76,7 +75,7 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
   if(s.busy||s.phase!=='profile'||!s.eligible||!s.profile?.optedIn)return;
   approved=true;
   if(destination!=='friends'){const next=destination;destination=null;dialog.close();next();return}
-  status.textContent='Connected as '+s.profile.displayName+' (@'+s.profile.handle+')';
+  status.textContent='Connected as @'+s.profile.handle;
   await friendsFlow.refresh();
   if(valid(n)&&approved)renderFriends(n,friendsFlow.getState());
  }
@@ -95,7 +94,7 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
   opened=getIdentity();destination=next;const n=++epoch;busy=false;approved=false;clear();title.textContent='Connected';dialog.showModal();
   void check(n);
  }
- form.addEventListener('submit',e=>{e.preventDefault();const n=epoch;if(valid(n)&&consent.checked)void mutate(n,()=>profileFlow.create({displayName:name.value,handle:handle.value,optIn:true,discoverable:discover.checked}))});
+ form.addEventListener('submit',e=>{e.preventDefault();const n=epoch;if(valid(n)&&consent.checked)void mutate(n,()=>profileFlow.create({handle:handle.value,optIn:true,discoverable:discover.checked}))});
  button.addEventListener('click',()=>open());
  close.addEventListener('click',()=>dialog.close());
  dialog.addEventListener('close',()=>{if(dialog.open)return;epoch++;busy=false;approved=false;opened=null;destination=null;clear()});
@@ -103,7 +102,7 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
  function identityChanged(){if(dialog.open&&!same(opened,getIdentity())){epoch++;approved=false;busy=false;clear();dialog.close()}profileFlow.identityChanged();friendsFlow.identityChanged()}
  SwoleCatRuntime.events.addEventListener('state:saved',identityChanged);
  // Entry checks always refresh; never infer eligibility from a cached
- // display name or local flag. Recovery surfaces bypass this gate only
+ // username or local flag. Recovery surfaces bypass this gate only
  // for existing operations, whose server endpoints enforce own identity.
  async function authorize(t){
   if(!t||!same(t,getIdentity())||dialog.open)return false;
