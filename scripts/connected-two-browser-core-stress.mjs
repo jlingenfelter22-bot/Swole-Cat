@@ -54,7 +54,13 @@ async function open(account,index,generation){
   const {createSessionWatch}=await import('/src/connected/session-watch.mjs');
   // Legacy regression scenarios have deliberate stale UI and storage
   // assertions. Enable the watcher explicitly in its dedicated scenario.
-  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin,createEditDraft:createSharedEditDraft,editCatalog,createWatch:createSessionWatch,watchIntervalMs:500,autoWatch:false});
+  const {createPromotionCancel}=await import('/src/connected/promotion-cancel.mjs');
+  const cancelFlow=createPromotionCancel({getIdentity:proofIdentity,journal,core:bridge,transport:{async cancelPromotion(t,op){
+   const result=await net.dropin.cancelPromotion(t,op);
+   if(window.loseCancelResponse){window.loseCancelResponse=false;throw Error('Injected lost cancellation response')}
+   return result;
+  }}});
+  window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin,createEditDraft:createSharedEditDraft,editCatalog,createWatch:createSessionWatch,watchIntervalMs:500,autoWatch:false,cancelFlow});
  });
  await p.addScriptTag({url:origin+'/dev/connected/incoming-workout-proof.js'});
  await p.evaluate(async()=>{
@@ -524,7 +530,7 @@ try{
   try{bridge.launchGuest(t,{context:t,snapshot:malformed},operationId)}catch(e){denied=/retirement baseline/.test(e.message)}
   if(!denied||state.activeWorkout)throw Error('Invalid late join baseline must fail without local workout');
   const result=await guest.launch(t,operationId,{context:t,snapshot});
-  updateSet(0,0,'weight','65');updateSet(0,0,'reps','11');toggleSet(0,0);
+  updateSet(0,0,'weight','65');commitFirstExerciseWeightAutofill(0,0);updateSet(0,0,'reps','11');toggleSet(0,0);
   updateNotes(1,'Personal preference');save();
   return {result,operationId};
  },batchSid);
@@ -845,6 +851,46 @@ try{
  await declinePanel.getByRole('button',{name:'Refresh',exact:true}).click();
  await declinePanel.getByText('No pending workout invitations.',{exact:true}).waitFor();
  console.log('CONNECTED_TWO_BROWSER_UI_DECLINE_ACTIVE_WORKOUT_PASS');
+ // Host retains the original active workout and can cancel the declined
+ // invitation even though it disappeared from the incoming list.
+ {
+  const p=declinedPair.x.p,dialog=p.locator('#connectedWorkoutDialog');
+  const baseline=await p.evaluate(()=>{
+   updateSet(0,0,'weight','95');commitFirstExerciseWeightAutofill(0,0);updateSet(0,0,'reps','9');toggleSet(0,0);updateNotes(0,'Keep this private');save();
+   window.cancelRefs={w:state.activeWorkout,ex:state.activeWorkout.exercises[0],set:state.activeWorkout.exercises[0].sets[0],deadline:restDeadlineMs};
+   return structuredClone(state.activeWorkout);
+  });
+  await p.locator('#connectedWorkoutBtn').click();
+  await dialog.getByRole('button',{name:'Cancel invitation',exact:true}).waitFor();
+  await p.evaluate(()=>{window.loseCancelResponse=true});
+  await dialog.getByRole('button',{name:'Cancel invitation',exact:true}).click();
+  await dialog.getByText('Cancellation not confirmed.',{exact:false}).waitFor();
+  const pending=await p.evaluate(async()=> (await journal.inspect(identity())).operations[0]);
+  assert.equal(pending.cancelRequested,true);
+  assert.equal(pending.cancelConfirmed,undefined);
+  assert.deepEqual((await read(p)).activeWorkout.connectedLocalProof.association,baseline.connectedLocalProof.association);
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  await p.locator('#connectedWorkoutBtn').click();
+  await dialog.getByRole('button',{name:'Retry cancellation',exact:true}).click();
+  await dialog.getByText('Invitation cancelled.',{exact:false}).waitFor();
+  const disk=await read(p);
+  assert.equal(disk.activeWorkout.id,baseline.id);
+  assert.deepEqual(disk.activeWorkout.exercises,baseline.exercises);
+  assert.equal(disk.activeWorkout.connectedLocalProof.association,null);
+  assert.equal(await p.evaluate(()=>{const q=window.cancelRefs;return state.activeWorkout===q.w&&q.w.exercises[0]===q.ex&&q.ex.sets[0]===q.set&&restDeadlineMs===q.deadline}),true);
+  const terminal=await p.evaluate(async()=> (await journal.inspect(identity())).operations[0]);
+  assert.equal(terminal.status,'closed');assert.equal(terminal.cancelConfirmed,true);
+  await dialog.getByRole('button',{name:'Refresh',exact:true}).click();
+  await dialog.getByRole('button',{name:'Invite',exact:true}).click();
+  await dialog.getByText('Workout connected.',{exact:false}).waitFor();
+  const next=await read(p);
+  assert.equal(next.activeWorkout.id,baseline.id);
+  assert.deepEqual(next.activeWorkout.exercises,baseline.exercises);
+  assert.notEqual(next.activeWorkout.connectedLocalProof.association.sessionId,declinedPair.sid);
+  assert.equal((await p.evaluate(async()=> (await journal.inspect(identity())).operations)).length,2);
+  console.log('CONNECTED_TWO_BROWSER_UI_CANCEL_REINVITE_PASS');
+ }
+
  for(const ctx of [...contexts]){await ctx.close();contexts.delete(ctx)}
 
  const latePair=await edgePair(6,'late');
@@ -861,6 +907,9 @@ try{
   return net.session.structureSnapshot(t,sid);
  },latePair.sid);
  const lp=latePair.y.p,latePanel=lp.locator('#incomingWorkoutDialog');
+ const staleCancelPanel=latePair.x.p.locator('#connectedWorkoutDialog');
+ await latePair.x.p.locator('#connectedWorkoutBtn').click();
+ await staleCancelPanel.getByRole('button',{name:'Cancel invitation',exact:true}).waitFor();
  await lp.locator('#incomingWorkoutBtn').click();
  await latePanel.getByRole('button',{name:'Join workout',exact:true}).click();
  await lp.waitForFunction(()=>activeViewId()==='workout'&&!!state.activeWorkout&&!document.getElementById('incomingWorkoutDialog').open);
@@ -876,6 +925,16 @@ try{
  assert.equal(lateState.activeWorkout.exercises[1].sets.filter(s=>s.type==='working').length,2);
  assert.equal(await lp.evaluate(async sid=>bridge.reviewSharedStructure(identity(),await net.session.structureSnapshot(identity(),sid)).status,latePair.sid),'current');
  console.log('CONNECTED_TWO_BROWSER_UI_MIXED_LATE_JOIN_PASS');
+ await staleCancelPanel.getByRole('button',{name:'Cancel invitation',exact:true}).click();
+ await staleCancelPanel.getByText('Invitation could not be cancelled.',{exact:false}).waitFor();
+ assert.equal((await read(latePair.x.p)).activeWorkout.connectedLocalProof.association.sessionId,latePair.sid);
+ assert.equal((await latePair.x.p.evaluate(async()=> (await journal.inspect(identity())).operations[0])).cancelRequested,undefined);
+ assert.equal((await lp.evaluate(sid=>net.session.snapshot(identity(),sid),latePair.sid)).viewer.status,'active');
+ await staleCancelPanel.getByRole('button',{name:'Refresh',exact:true}).click();
+ await staleCancelPanel.getByText('You · Host',{exact:true}).waitFor();
+ assert.equal(await staleCancelPanel.getByRole('button',{name:'Cancel invitation',exact:true}).count(),0);
+ await staleCancelPanel.getByRole('button',{name:'Close',exact:true}).click();
+ console.log('CONNECTED_TWO_BROWSER_UI_CANCEL_JOIN_RACE_PASS');
  // Host-only editor controls use the actual authorized roster revision.
  const hp=latePair.x.p,hostPanel=hp.locator('#connectedWorkoutDialog'),guestPanel=lp.locator('#connectedWorkoutDialog');
  const grant=hostPanel.getByRole('button',{name:'Allow shared workout editing',exact:true});
