@@ -55,11 +55,12 @@ async function open(account,index,generation){
   // Legacy regression scenarios have deliberate stale UI and storage
   // assertions. Enable the watcher explicitly in its dedicated scenario.
   const {createPromotionCancel}=await import('/src/connected/promotion-cancel.mjs');
-  const cancelFlow=createPromotionCancel({getIdentity:proofIdentity,journal,core:bridge,transport:{async cancelPromotion(t,op){
+  const cancelFlow=createPromotionCancel({getIdentity:proofIdentity,journal,core:bridge,transport:{promotionStatus:net.dropin.promotionStatus,async cancelPromotion(t,op){
    const result=await net.dropin.cancelPromotion(t,op);
    if(window.loseCancelResponse){window.loseCancelResponse=false;throw Error('Injected lost cancellation response')}
    return result;
   }}});
+  window.promotionCancelFlow=cancelFlow;
   window.connectedPanel=mountConnectedWorkoutPanel({getIdentity:proofIdentity,core:bridge,transport:net.session,friendsFlow,invitationFlow,dropin:net.dropin,createEditDraft:createSharedEditDraft,editCatalog,createWatch:createSessionWatch,watchIntervalMs:500,autoWatch:false,cancelFlow});
  });
  await p.addScriptTag({url:origin+'/dev/connected/incoming-workout-proof.js'});
@@ -91,6 +92,8 @@ async function open(account,index,generation){
   const closeFlow=createSessionClose({getIdentity:proofIdentity,journal,core:bridge,transport:{...transport,participants:net.session.participants},makeOperationId:()=>crypto.randomUUID()});
   window.finishPanel=mountConnectedFinishPanel({getIdentity:proofIdentity,flow,closeFlow});
  });
+ await p.addScriptTag({url:origin+'/dev/connected/promotion-recovery-panel-proof.js'});
+ await p.evaluate(()=>{window.promotionRecoveryPanel=mountPromotionRecoveryPanel({getIdentity:proofIdentity,flow:promotionCancelFlow})});
  return {ctx,p};
 }
 const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')));
@@ -861,6 +864,7 @@ try{
    return structuredClone(state.activeWorkout);
   });
   await p.locator('#connectedWorkoutBtn').click();
+  await dialog.getByText('Invitation declined · Your workout stays active',{exact:true}).waitFor();
   await dialog.getByRole('button',{name:'Cancel invitation',exact:true}).waitFor();
   await p.evaluate(()=>{window.loseCancelResponse=true});
   await dialog.getByRole('button',{name:'Cancel invitation',exact:true}).click();
@@ -889,6 +893,37 @@ try{
   assert.notEqual(next.activeWorkout.connectedLocalProof.association.sessionId,declinedPair.sid);
   assert.equal((await p.evaluate(async()=> (await journal.inspect(identity())).operations)).length,2);
   console.log('CONNECTED_TWO_BROWSER_UI_CANCEL_REINVITE_PASS');
+  // Finish the original local workout while cancellation confirmation
+  // is uncertain, restart, and recover from home without reopening it.
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  await declinePanel.getByRole('button',{name:'Refresh',exact:true}).click();
+  await declinePanel.getByRole('button',{name:'Decline',exact:true}).click();
+  await declinePanel.getByText('Invitation declined.',{exact:true}).waitFor();
+  await p.locator('#connectedWorkoutBtn').click();
+  await dialog.getByText('Invitation declined · Your workout stays active',{exact:true}).waitFor();
+  await p.evaluate(()=>{window.loseCancelResponse=true});
+  await dialog.getByRole('button',{name:'Cancel invitation',exact:true}).click();
+  await dialog.getByText('Cancellation not confirmed.',{exact:false}).waitFor();
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  await p.evaluate(()=>{finalizeWorkout(false);closeModal()});
+  const finishedBefore=await read(p);
+  const oldOperation=await p.evaluate(async()=> (await journal.inspect(identity())).operations[1]);
+  assert.equal(oldOperation.cancelRequested,true);assert.equal(oldOperation.cancelConfirmed,undefined);
+  assert.equal(finishedBefore.activeWorkout,null);
+  assert.equal(finishedBefore.sessions.filter(x=>x.id===baseline.id).length,1);
+  await declinedPair.x.ctx.close();contexts.delete(declinedPair.x.ctx);
+  const reopenedCancel=await open(accounts[4],4,'cancel-home-reopen');
+  const homeRecovery=reopenedCancel.p.locator('#connectedInvitationRecovery');
+  await homeRecovery.getByRole('button',{name:'Retry invitation cancellation',exact:true}).click();
+  await homeRecovery.getByText('Previous invitation cleared.',{exact:false}).waitFor();
+  const finalDisk=await read(reopenedCancel.p),finalEntry=await reopenedCancel.p.evaluate(async()=> (await journal.inspect(identity())).operations[1]);
+  assert.equal(finalEntry.operationId,oldOperation.operationId);assert.equal(finalEntry.status,'closed');assert.equal(finalEntry.cancelConfirmed,true);
+  assert.equal(finalDisk.activeWorkout,null);
+  assert.equal(finalDisk.sessions.length,finishedBefore.sessions.length);
+  const oldRecord=finishedBefore.sessions.find(x=>x.id===baseline.id),newRecord=finalDisk.sessions.find(x=>x.id===baseline.id);
+  assert.deepEqual(newRecord,{...oldRecord,connectedLocalProof:{...oldRecord.connectedLocalProof,association:null}});
+  console.log('CONNECTED_TWO_BROWSER_UI_CANCEL_HOME_RESTART_PASS');
+
  }
 
  for(const ctx of [...contexts]){await ctx.close();contexts.delete(ctx)}
