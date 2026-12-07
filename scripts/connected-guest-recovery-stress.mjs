@@ -5,6 +5,7 @@ import {indexedDB} from 'fake-indexeddb';
 import {openConnectedJournal} from '../src/connected/durable-journal.mjs';
 import {createGuestRecovery} from '../src/connected/guest-recovery.mjs';
 import {createFinishRecovery} from '../src/connected/finish-recovery.mjs';
+import {createDepartureRecovery} from '../src/connected/departure-recovery.mjs';
 import {encodePlanSlot,validatePlanSlot} from '../src/connected/measurement.mjs';
 const app=fs.readFileSync('www/app.js','utf8'),bridge=fs.readFileSync('dev/connected/core-local-proof.js','utf8');
 const html=fs.readFileSync('www/index.html','utf8').replace('<script src="./app.js"></script>',()=>'<script>'+[app,fs.readFileSync('scripts/test-runtime-fixture.js','utf8'),bridge].join('\n').replace(/<\/script/gi,'<\\/script')+'</script>');
@@ -110,6 +111,46 @@ try{
  assert.deepEqual(read(finishedDom.window).sessions,savedHistory);
  assert.equal(read(finishedDom.window).activeWorkout,null);assert.equal(sends,1);
  console.log('CONNECTED_FINISH_INTERRUPTED_CORE_COMMIT_PASS');
+ // A committed remote join with no local workout must have a safe exit.
+ // Exercise both received and committing, including real storage failure,
+ // without launching a replacement or changing an unrelated solo workout.
+ for(const interruptedCommit of [false,true]){
+  const f=await scenario();
+  const guestFlow=createGuestRecovery({journal:f.j,core:f.w.bridge,getIdentity});
+  if(interruptedCommit){
+   const storage=f.w.SwoleCatRuntime.getService('storage'),write=storage.setItem;
+   storage.setItem=function(k,v){if(k==='overload_v3')throw Error('Synthetic quota failure');return write.call(this,k,v)};
+   try{await assert.rejects(guestFlow.launch(f.t,'op',f.h),/Local save failed/)}finally{storage.setItem=write}
+  }
+  assert.equal(read(f.w).activeWorkout,null);
+  assert.equal((await f.j.inspect(f.t)).operations[0].status,interruptedCommit?'committing':'received');
+  const initial=read(f.w);
+  f.w.startRoutineFresh(initial.routines[0].id,initial.programs[0].id);
+  f.w.updateSet(0,0,'reps','8');f.w.toggleSet(0,0);f.w.stopRestTimer();f.w.eval('save()');
+  const privateBefore=read(f.w),raw=f.w.localStorage.getItem('overload_v3');
+  f.w.eval('window.orphanRefs={w:state.activeWorkout,ex:state.activeWorkout.exercises[0],set:state.activeWorkout.exercises[0].sets[0]}');
+  let attempts=0;
+  const departure=createDepartureRecovery({getIdentity,journal:f.j,core:f.w.bridge,transport:{async leave(t,p){
+   assert.deepEqual(p,{sessionId:f.h.snapshot.sessionId,participantId:f.h.snapshot.viewer.participantId,remoteWorkoutId:f.h.snapshot.viewer.workoutId});
+   if(++attempts===1)throw Error('Lost departure response');
+   return {ownerId:t.ownerId,...p,status:'removed'};
+  }}});
+  assert.deepEqual(await departure.pending(f.t),[{operationId:'op',workoutId:null,status:'unattached'}]);
+  await assert.rejects(departure.leave(f.t,'op'),/Lost departure response/);
+  assert.equal((await f.j.inspect(f.t)).operations[0].departureRequested,true);
+  assert.equal((await guestFlow.recover(f.t,'op')).status,'review-required');
+  assert.equal(f.w.localStorage.getItem('overload_v3'),raw);
+  assert.equal((await departure.leave(f.t,'op')).status,'departed');
+  assert.equal((await f.j.inspect(f.t)).operations[0].status,'closed');
+  assert.deepEqual(await departure.pending(f.t),[]);
+  assert.equal(f.w.localStorage.getItem('overload_v3'),raw);
+  assert.deepEqual(read(f.w),privateBefore);
+  assert(f.w.eval('state.activeWorkout===orphanRefs.w&&state.activeWorkout.exercises[0]===orphanRefs.ex&&state.activeWorkout.exercises[0].sets[0]===orphanRefs.set'));
+  assert.equal(attempts,2);
+  // Journal no longer prevents future invites; no second local launch.
+  await f.j.prepare(f.t,{kind:'join',operationId:'next',lobbyId:'next-session',revision:1});
+ }
+ console.log('CONNECTED_UNATTACHED_MEMBERSHIP_RECOVERY_PASS');
  selected={ownerId:'C',generation:'c1'};
  await assert.rejects(competing.recover(d.t,'op'),/Stale identity/);
  console.log('CONNECTED_RECOVERY_OWNER_PASS');
