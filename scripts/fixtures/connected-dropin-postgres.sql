@@ -10,6 +10,13 @@ create table connected_identity_private.promotion_cancellations(
 );
 alter table connected_identity_private.promotion_cancellations enable row level security;
 revoke all on connected_identity_private.promotion_cancellations from public,anon,authenticated;
+create table connected_identity_private.join_cancellations(
+ owner_id uuid not null references connected_identity_private.profiles(owner_id),
+ lobby_id uuid not null references connected_identity_private.workout_lobbies(lobby_id),
+ operation_id uuid not null, primary key(owner_id,lobby_id,operation_id)
+);
+alter table connected_identity_private.join_cancellations enable row level security;
+revoke all on connected_identity_private.join_cancellations from public,anon,authenticated;
 
 -- Only actually joined members receive session snapshots. Pending drop-in
 -- guests see an invite, not a session or the host's plan.
@@ -83,6 +90,7 @@ declare a uuid:=auth.uid(); l connected_identity_private.workout_lobbies%rowtype
 begin
  perform pg_catalog.pg_advisory_xact_lock(741003,1);
  if a is null or p_operation is null then raise exception 'access denied' using errcode='42501'; end if;
+ if exists(select 1 from connected_identity_private.join_cancellations where owner_id=a and lobby_id=p_lobby and operation_id=p_operation) then raise exception 'access denied' using errcode='42501'; end if;
  select * into l from connected_identity_private.workout_lobbies where lobby_id=p_lobby and guest_id=a and mode='dropin' for update;
  if not found or not connected_identity_private.lobby_access(l) then raise exception 'access denied' using errcode='42501'; end if;
  select * into strict s from connected_fixture_private.sessions where session_id=l.lobby_id::text for update;
@@ -184,6 +192,33 @@ begin
  end if;
  return jsonb_build_object('ownerId',a,'sessionId',p_session,'participantId',m.participant_id,'remoteWorkoutId',m.workout_id,'status',m.status);
 end $$;
+-- Release precisely one saved recipient join operation, including when
+-- the acceptance receipt was lost or the join never reached the server.
+-- The graph fence serializes this with join_dropin and membership changes.
+-- Never cancel the host or a different accepted join operation.
+create function connected_identity_api.cancel_join(p_lobby uuid,p_operation uuid)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare a uuid:=auth.uid(); l connected_identity_private.workout_lobbies%rowtype; m connected_fixture_private.members%rowtype;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(741003,1);
+ if a is null or p_lobby is null or p_operation is null then raise exception 'access denied' using errcode='42501'; end if;
+ select * into l from connected_identity_private.workout_lobbies where lobby_id=p_lobby and guest_id=a and mode='dropin' for update;
+ if not found then raise exception 'access denied' using errcode='42501'; end if;
+ if not exists(select 1 from connected_identity_private.join_cancellations where owner_id=a and lobby_id=p_lobby and operation_id=p_operation) then
+  if l.join_state='joined' and l.join_operation=p_operation then
+   select * into m from connected_fixture_private.members where session_id=l.lobby_id::text and owner_id=a;
+   if not found then raise exception 'access denied' using errcode='42501'; end if;
+   perform connected_identity_api.leave_session(m.session_id,m.participant_id,m.workout_id);
+  elsif l.join_state='joined' then
+   -- Another join won. Never release that membership using this key.
+   raise exception 'access denied' using errcode='42501';
+  end if;
+  insert into connected_identity_private.join_cancellations values(a,p_lobby,p_operation);
+ end if;
+ return jsonb_build_object('ownerId',a,'operationId',p_operation,'sessionId',p_lobby,'terminal',true);
+end $$;
+revoke all on function connected_identity_api.cancel_join(uuid,uuid) from public,anon,authenticated;
+grant execute on function connected_identity_api.cancel_join(uuid,uuid) to authenticated;
 revoke all on function connected_identity_api.leave_session(text,text,text) from public,anon,authenticated;
 grant execute on function connected_identity_api.leave_session(text,text,text) to authenticated;
 revoke all on function connected_identity_api.promote_workout(uuid,uuid,jsonb),connected_identity_api.dropin_invites(),connected_identity_api.join_dropin(uuid,bigint,uuid),connected_identity_api.cancel_promotion(uuid),connected_identity_api.decline_dropin(uuid,bigint) from public,anon,authenticated;
