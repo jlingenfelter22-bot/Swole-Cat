@@ -5,9 +5,9 @@ import {encodePlanSlot} from '../src/connected/measurement.mjs';
 let selected=null,clock=1000000,count=0,held=null,failBefore=false,failAfter=false,wrongOwner=false,active=false;
 const getIdentity=()=>selected&&{...selected};
 const mock=createMockLobbyTransport({getIdentity,now:()=>clock,accounts:[
- {ownerId:'A',publicId:'public-a',handle:'alpha',displayName:'Alpha'},
- {ownerId:'B',publicId:'public-b',handle:'bravo',displayName:'Bravo'},
- {ownerId:'C',publicId:'public-c',handle:'charlie',displayName:'Charlie'}
+ {ownerId:'A',publicId:'public-a',handle:'alpha'},
+ {ownerId:'B',publicId:'public-b',handle:'bravo'},
+ {ownerId:'C',publicId:'public-c',handle:'charlie'}
 ]});
 mock.connect('A','B');
 const operations=[];
