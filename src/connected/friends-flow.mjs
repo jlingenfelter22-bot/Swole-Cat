@@ -1,12 +1,12 @@
 // Isolated Friends controller, Phase 02b. No live auth/network/runtime.
 // Transport is responsible for binding each request to the captured actor.
-import {normalizeHandle,normalizeDisplayName} from './identity-contract.mjs';
+import {normalizeHandle} from './identity-contract.mjs';
 const copy=structuredClone;
 const exact=(o,keys)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(v);
 const bad=()=>{throw Error('Invalid social response');};
 function profile(p){
- if(!exact(p,['publicId','handle','displayName'])||!id(p.publicId)||normalizeHandle(p.handle)!==p.handle||normalizeDisplayName(p.displayName)!==p.displayName)bad();
+ if(!exact(p,['publicId','handle'])||!id(p.publicId)||normalizeHandle(p.handle)!==p.handle)bad();
  return p;
 }
 function rows(raw){
