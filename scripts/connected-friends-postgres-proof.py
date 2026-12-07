@@ -27,9 +27,9 @@ def main():
         execute(admin,f"update {P}.entitlements set enabled=true where owner_id=%s",(A,))
         p=commit_rpc(a,"mine")["profile"]
         p=commit_rpc(a,"set_participation",p["revision"],True)
-        pa=commit_rpc(a,"update_profile",p["revision"],"Jake",True)
+        pa=commit_rpc(a,"update_profile",p["revision"],True)
         pb=commit_rpc(b,"mine")["profile"]
-        pc=commit_rpc(c,"create_profile","third_friend","Third",True,True)
+        pc=commit_rpc(c,"create_profile","third_friend",True,True)
         pd=commit_rpc(d,"mine")["profile"]
         aid,bid,cid,did=[p["publicId"] for p in [pa,pb,pc,pd]]
         assert commit_rpc(a,"friends")==[]
@@ -56,13 +56,13 @@ def main():
         reject(b,lambda:rpc(b,"respond_friend",rid,rev+1,"accept"),"40001")
         accepted=commit_rpc(b,"respond_friend",rid,rev,"accept")
         assert accepted["status"]=="accepted"
-        assert commit_rpc(a,"friends")[0]["profile"]=={"publicId":bid,"handle":pb["handle"],"displayName":pb["displayName"]}
+        assert commit_rpc(a,"friends")[0]["profile"]=={"publicId":bid,"handle":pb["handle"]}
         assert commit_rpc(c,"friends")==[]
         assert set(accepted)=={"requestId","revision","status","direction","profile"}
         print("CONNECTED_FRIEND_REQUEST_CONCURRENCY_PASS",flush=True)
 
         # Privacy changes hide search but do not break existing friendships.
-        pb=commit_rpc(b,"update_profile",pb["revision"],pb["displayName"],False)
+        pb=commit_rpc(b,"update_profile",pb["revision"],False)
         assert commit_rpc(a,"find_handle",pb["handle"]) is None
         assert commit_rpc(a,"friends")[0]["status"]=="accepted"
         assert commit_rpc(a,"request_friend",bid)["status"]=="accepted"
@@ -100,7 +100,7 @@ def main():
         reject(c,lambda:rpc(c,"respond_friend",req["requestId"],req["revision"],"accept"),"42501")
         pc=commit_rpc(c,"set_participation",pc["revision"],True)
         assert commit_rpc(c,"friends")==[]
-        pc=commit_rpc(c,"update_profile",pc["revision"],pc["displayName"],True)
+        pc=commit_rpc(c,"update_profile",pc["revision"],True)
         execute(admin,f"update {P}.friendships set changed_at=now()-interval '2 minutes'")
         req=commit_rpc(a,"request_friend",cid)
         accepted=commit_rpc(c,"respond_friend",req["requestId"],req["revision"],"accept")
