@@ -102,5 +102,15 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
  friendsFlow.subscribe(s=>{if(dialog.open&&approved)renderFriends(epoch,s)});
  function identityChanged(){if(dialog.open&&!same(opened,getIdentity())){epoch++;approved=false;busy=false;clear();dialog.close()}profileFlow.identityChanged();friendsFlow.identityChanged()}
  SwoleCatRuntime.events.addEventListener('state:saved',identityChanged);
- return Object.freeze({open,identityChanged});
+ // Entry checks always refresh; never infer eligibility from a cached
+ // display name or local flag. Recovery surfaces bypass this gate only
+ // for existing operations, whose server endpoints enforce own identity.
+ async function authorize(t){
+  if(!t||!same(t,getIdentity())||dialog.open)return false;
+  const ok=await profileFlow.refresh();
+  if(!ok||!same(t,getIdentity()))return false;
+  const s=profileFlow.getState();
+  return !s.busy&&s.phase==='profile'&&s.eligible===true&&s.profile?.optedIn===true;
+ }
+ return Object.freeze({open,identityChanged,authorize});
 }
