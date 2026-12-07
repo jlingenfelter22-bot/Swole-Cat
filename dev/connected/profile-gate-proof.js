@@ -79,13 +79,30 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
   approved=true;
   if(destination!=='friends'){const next=destination;closeView();next();return}
   status.textContent='Connected as @'+s.profile.handle;
+  if(friendsFlow.getState().busy)await new Promise(resolve=>{
+   let unsub=null,done=false;
+   const observe=s=>{if(!s.busy){done=true;unsub?.();resolve()}};
+   unsub=friendsFlow.subscribe(observe);if(done)unsub();
+  });
+  if(!valid(n)||!approved)return;
   await friendsFlow.refresh();
   if(valid(n)&&approved)renderFriends(n,friendsFlow.getState());
  }
  async function check(n){
   if(!valid(n)||busy)return;
   renderVersion++;approved=false;social.hidden=true;social.replaceChildren();busy=true;form.hidden=true;actions.replaceChildren();status.textContent='Checking your Connected profile…';
-  try{await profileFlow.refresh();if(valid(n))await finish(n)}finally{if(n===epoch)busy=false}
+  try{
+   // A closed dialog may have left a request in flight. Reopening must
+   // not strand a busy view or replay a create. Wait for settlement, then
+   // make a fresh authoritative read for this dialog/identity only.
+   if(profileFlow.getState().busy)await new Promise(resolve=>{
+    let unsub=null,done=false;
+    const observe=s=>{if(!s.busy){done=true;unsub?.();resolve()}};
+    unsub=profileFlow.subscribe(observe);if(done)unsub();
+   });
+   if(!valid(n))return;
+   await profileFlow.refresh();if(valid(n))await finish(n);
+  }finally{if(n===epoch)busy=false}
  }
  async function mutate(n,fn){
   if(!valid(n)||busy)return;
