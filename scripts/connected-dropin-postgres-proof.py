@@ -121,7 +121,7 @@ def main():
         assert execute(admin,f"select count(*) from {S}.members where session_id=%s",(s,))[0][0]==1
         commit(a,"unblock_friend",bid)
         pb=commit(b,"mine")["profile"]
-        commit(b,"update_profile",pb["revision"],pb["displayName"],True)
+        commit(b,"update_profile",pb["revision"],True)
         execute(admin,f"update {P}.friendships set changed_at=now()-interval '2 minutes'")
         req=commit(a,"request_friend",bid);commit(b,"respond_friend",req["requestId"],req["revision"],"accept")
         reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],op()),"42501")
@@ -265,7 +265,7 @@ def main():
         # An expired/declined invite or departed guest must not occupy
         # the recipient; the still-active original host remains occupied.
         pd=commit(d,"mine")["profile"]
-        pd=commit(d,"update_profile",pd["revision"],pd["displayName"],True)
+        pd=commit(d,"update_profile",pd["revision"],True)
         request=commit(b,"request_friend",pd["publicId"])
         commit(d,"respond_friend",request["requestId"],request["revision"],"accept")
         for terminal in ["expired","declined","left","host-finished"]:
