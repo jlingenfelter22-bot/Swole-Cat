@@ -11,7 +11,7 @@ All identifiers UUIDs generated server-side except client operation IDs and dura
 
 | Table | Key and critical invariants |
 | --- | --- |
-| profiles | owner_id PK, normalized lowercase unique ASCII handle (3–24, [a-z0-9_], reserved names), display_name bounded, opt_in, discovery flag, profile revision; only minimal profile projection, never email or auth claims |
+| profiles | owner_id PK, single public username: normalized lowercase unique ASCII handle (3–24, [a-z0-9_], reserved names), opt_in, discovery flag, profile revision; only minimal profile projection, never email or auth claims |
 | entitlements | owner_id + feature PK; status, valid_until, revision, trusted billing/test source; no client writes, test entitlement isolated |
 | friendships | sorted unordered owner pair PK, requester, state pending/accepted/declined/cancelled/removed, revision, updated_at; both owners distinct, one pending/accepted pair, only recipient accepts |
 | blocks | blocker + blocked PK, distinct; symmetric deny check (either direction) even though row private to blocker |
