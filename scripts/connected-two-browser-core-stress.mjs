@@ -1326,6 +1326,10 @@ try{
    save();startRoutineFresh(r.id,fixture.program.id);
    updateSet(0,0,'weight','75');commitFirstExerciseWeightAutofill(0,0);updateSet(0,0,'reps','9');toggleSet(0,0);updateNotes(0,'Keep solo note');save();go('home');
   });
+  // Fixture routines omit archivedAt until ordinary startup normalization.
+  // Establish canonical routine shape before taking a cross-restart baseline;
+  // keep all subsequent comparisons exact, including routine metadata.
+  await lp.evaluate(()=>{for(const r of state.routines)if(!Object.hasOwn(r,'archivedAt'))r.archivedAt=null;if(!save())throw Error('Could not settle routine fixture baseline')});
   const soloBefore=await read(lp);
   await lp.locator('#incomingWorkoutBtn').click();
   assert.equal(await latePanel.getByRole('button',{name:'Retry join',exact:true}).count(),0);
@@ -1350,6 +1354,9 @@ try{
   // access, and recover the exact saved release without joining again.
   await latePair.y.ctx.close();contexts.delete(latePair.y.ctx);
   const reopenedRelease=await open(accounts[7],7,'guest-release-reopen');
+  const afterOrdinaryRestart=await read(reopenedRelease.p);
+  assert.deepEqual(afterOrdinaryRestart.routines,soloBefore.routines);
+  assert.deepEqual(afterOrdinaryRestart.sessions,soloBefore.sessions);
   const releasePeer=await reopenedRelease.p.evaluate(async()=> (await net.profile.mine(identity())).profile.publicId);
   await hp.evaluate(peer=>net.friends.block(identity(),peer),releasePeer);
   const reopenedPanel=reopenedRelease.p.locator('#incomingWorkoutDialog');
@@ -1364,7 +1371,7 @@ try{
   assert.equal(soloAfter.activeWorkout.id,soloBefore.activeWorkout.id);
   assert.deepEqual(soloAfter.activeWorkout.exercises,soloBefore.activeWorkout.exercises);
   assert.deepEqual(soloAfter.sessions,soloBefore.sessions);
-  assert.deepEqual(soloAfter.routines,soloBefore.routines);
+  assert.deepEqual(soloAfter.routines,afterOrdinaryRestart.routines);
   assert.deepEqual((await read(hp)).activeWorkout.exercises,hostReceiptBefore.activeWorkout.exercises);
   console.log('CONNECTED_TWO_BROWSER_UI_JOIN_RELEASE_RESTART_PASS');
  }
