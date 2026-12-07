@@ -19,7 +19,6 @@ create table connected_identity_private.profiles(
  owner_id uuid primary key references auth.users(id),
  public_id uuid not null unique default gen_random_uuid(),
  handle text collate "C" not null unique check(handle ~ '^[a-z0-9_]{3,24}$'),
- display_name text not null check(char_length(display_name) between 1 and 40),
  opted_in boolean not null,
  discoverable boolean not null check(not discoverable or opted_in),
  revision bigint not null default 1 check(revision between 1 and 9007199254740990)
@@ -54,27 +53,9 @@ begin
  ('admin','administrator','support','swolecat','swole_cat','system','moderator','root','official','coach')
  then raise exception 'invalid username' using errcode='22023'; end if;
 end $$;
-create function connected_identity_private.check_name(p text)
-returns void language plpgsql security invoker set search_path='' as $$
-declare n integer; cp integer;
-begin
- if p is null or char_length(p) not between 1 and 40 or btrim(p)<>p
- then raise exception 'invalid display name' using errcode='22023'; end if;
- -- Reject C0/C1 controls and Unicode format/control characters. Canonical
- -- trimming and complete Unicode validation remain a wire-contract gate.
- for n in 1..char_length(p) loop
-  cp:=ascii(substr(p,n,1));
-  if cp between 0 and 31 or cp between 127 and 159 or cp in (173,1564,1757,1807,2274,6158,65279,69821,69837,917505)
-   or cp between 1536 and 1541 or cp between 2192 and 2193 or cp between 8203 and 8207
-   or cp between 8234 and 8238 or cp between 8288 and 8303 or cp between 65529 and 65531
-   or cp between 78896 and 78943 or cp between 113824 and 113827 or cp between 119155 and 119162
-   or cp between 917536 and 917631
-  then raise exception 'invalid display name' using errcode='22023'; end if;
- end loop;
-end $$;
 create function connected_identity_private.self_json(p connected_identity_private.profiles)
 returns jsonb language sql security invoker set search_path='' as $$
- select jsonb_build_object('publicId',p.public_id,'handle',p.handle,'displayName',p.display_name,
+ select jsonb_build_object('publicId',p.public_id,'handle',p.handle,
   'optedIn',p.opted_in,'discoverable',p.discoverable,'revision',p.revision)
 $$;
 
@@ -91,7 +72,7 @@ begin
  return jsonb_build_object('eligible',connected_identity_private.eligible(actor),
   'profile',case when found then connected_identity_private.self_json(p) else null end);
 end $$;
-create function connected_identity_api.create_profile(p_handle text,p_name text,p_opt_in boolean,p_discoverable boolean)
+create function connected_identity_api.create_profile(p_handle text,p_opt_in boolean,p_discoverable boolean)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare actor uuid:=auth.uid(); p connected_identity_private.profiles%rowtype; violated_constraint text;
 begin
@@ -100,12 +81,11 @@ begin
  if not connected_identity_private.eligible(actor) then raise exception 'access denied' using errcode='42501'; end if;
  if p_opt_in is distinct from true or p_discoverable is null then raise exception 'explicit consent required' using errcode='22023'; end if;
  perform connected_identity_private.check_handle(p_handle);
- perform connected_identity_private.check_name(p_name);
  -- Unique indexes arbitrate concurrent claims. No overwrite/upsert and no
  -- owner reassignment. Return a specific safe error, never the owner's identity.
  begin
-  insert into connected_identity_private.profiles(owner_id,handle,display_name,opted_in,discoverable)
-  values(actor,p_handle,p_name,true,p_discoverable) returning * into p;
+  insert into connected_identity_private.profiles(owner_id,handle,opted_in,discoverable)
+  values(actor,p_handle,true,p_discoverable) returning * into p;
  exception when unique_violation then
   get stacked diagnostics violated_constraint = CONSTRAINT_NAME;
   if violated_constraint='profiles_pkey' or exists(select 1 from connected_identity_private.profiles where owner_id=actor) then
@@ -117,7 +97,7 @@ begin
  end;
  return connected_identity_private.self_json(p);
 end $$;
-create function connected_identity_api.update_profile(p_revision bigint,p_name text,p_discoverable boolean)
+create function connected_identity_api.update_profile(p_revision bigint,p_discoverable boolean)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare actor uuid:=auth.uid(); p connected_identity_private.profiles%rowtype;
 begin
@@ -128,8 +108,7 @@ begin
  if not found or not p.opted_in then raise exception 'access denied' using errcode='42501'; end if;
  if p_revision is distinct from p.revision then raise exception 'stale revision' using errcode='40001'; end if;
  if p_discoverable is null then raise exception 'explicit privacy choice required' using errcode='22023'; end if;
- perform connected_identity_private.check_name(p_name);
- update connected_identity_private.profiles set display_name=p_name,discoverable=p_discoverable,revision=revision+1
+ update connected_identity_private.profiles set discoverable=p_discoverable,revision=revision+1
  where owner_id=actor returning * into p;
  return connected_identity_private.self_json(p);
 end $$;
@@ -172,13 +151,13 @@ begin
  and not exists(select 1 from connected_identity_private.blocks b
  where (b.blocker=actor and b.blocked=target.owner_id) or (b.blocker=target.owner_id and b.blocked=actor));
  if not found then return null; end if;
- return jsonb_build_object('publicId',p.public_id,'handle',p.handle,'displayName',p.display_name);
+ return jsonb_build_object('publicId',p.public_id,'handle',p.handle);
 end $$;
 revoke all on all functions in schema connected_identity_private from public,anon,authenticated;
 revoke all on all functions in schema connected_identity_api from public,anon,authenticated;
 grant execute on function connected_identity_api.mine() to authenticated;
-grant execute on function connected_identity_api.create_profile(text,text,boolean,boolean) to authenticated;
-grant execute on function connected_identity_api.update_profile(bigint,text,boolean) to authenticated;
+grant execute on function connected_identity_api.create_profile(text,boolean,boolean) to authenticated;
+grant execute on function connected_identity_api.update_profile(bigint,boolean) to authenticated;
 grant execute on function connected_identity_api.set_participation(bigint,boolean) to authenticated;
 grant execute on function connected_identity_api.find_handle(text) to authenticated;
 commit;
