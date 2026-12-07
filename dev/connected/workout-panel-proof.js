@@ -1,6 +1,6 @@
 // Developer-only Connected header and review surface. Loaded only by
 // isolated browser fixture; never part of the production bundle.
-function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null,invitationFlow=null,dropin=null,createEditDraft=null,editCatalog=[],createWatch=null,watchIntervalMs=5000,autoWatch=true,cancelFlow=null}){
+function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null,invitationFlow=null,dropin=null,createEditDraft=null,editCatalog=[],createWatch=null,watchIntervalMs=5000,autoWatch=true,cancelFlow=null,departureFlow=null}){
  if(typeof transport?.structureSnapshot!=='function')throw Error('Session snapshot adapter required');
  if(document.getElementById('connectedWorkoutBtn'))throw Error('Connected panel already mounted');
  const pause=document.getElementById('resumeWorkoutBtn'),settings=document.querySelector('.settings-header-control');
@@ -54,7 +54,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  const refresh=el('button','btn secondary','Refresh'),accept=el('button','btn','Apply changes'),decline=el('button','btn secondary','Keep my workout');
  for(const b of [refresh,accept,decline])b.type='button';
  actions.append(refresh,accept,decline);dialog.append(head,status,live,permissions,editor,details,actions);document.body.append(dialog);
- let epoch=0,busy=false,review=null,opened=null,inviting=false,changingPermission=false,editing=false,cancelling=false,watchResult=null,watch=null,displayedRevision=null;
+ let epoch=0,busy=false,review=null,opened=null,inviting=false,changingPermission=false,editing=false,cancelling=false,departing=false,watchResult=null,watch=null,displayedRevision=null;
  const association=()=>state.activeWorkout?.connectedLocalProof?.association;
  const ownContext=()=>{const t=getIdentity(),w=state.activeWorkout,a=association();return {ownerId:t.ownerId,generation:t.generation,workoutId:w?.id,sessionId:a&&!a.detached?a.sessionId:null,participantId:a?.participantId,remoteWorkoutId:a?.remoteWorkoutId}};
  const sameWorkout=(a,b)=>a&&b&&a.ownerId===b.ownerId&&a.generation===b.generation&&a.workoutId===b.workoutId;
@@ -76,7 +76,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    (pending?' Shared changes available to review.':'')+
    (dialog.open&&displayedRevision!==null&&watchResult.revision>displayedRevision?' Session changed since this view opened. Refresh before editing.':'');
   live.hidden=!text;if(live.textContent!==text)live.textContent=text;
-  if(dialog.open&&(!state.activeWorkout||!((inviting||cancelling)?sameWorkout(opened,ownContext()):same(opened,ownContext()))))dialog.close();
+  if(dialog.open&&(!state.activeWorkout||!((inviting||cancelling||departing)?sameWorkout(opened,ownContext()):same(opened,ownContext()))))dialog.close();
  }
  function show(message,rows=[],proposal=null){
   displayedRevision=null;status.textContent=message;permissions.replaceChildren();editor.replaceChildren();editor.hidden=true;details.replaceChildren(...rows.map(x=>el('li',null,x)));
@@ -220,6 +220,41 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  }
  // Offer cancellation based on durable own operation, not disappearance
  // from an invitation list. Server decides whether joining has won.
+ async function departureControls(captured,{pendingOnly=false}={}){
+  if(!departureFlow)return false;
+  const t={ownerId:captured.ownerId,generation:captured.generation},seq=epoch;
+  const valid=()=>dialog.open&&seq===epoch&&same(captured,ownContext());
+  const e=(await departureFlow.pending(t)).find(x=>x.workoutId===captured.workoutId);
+  if(!valid()||!e)return false;
+  if(e.status==='departing'){
+   show('Departure needs confirmation. Your personal workout remains available.');
+   peerAction('Saved departure','Retry departure',()=>leaveConnected(captured,e.operationId));
+   return true;
+  }
+  if(!pendingOnly&&captured.sessionId){
+   peerAction('Keep training on your own','Leave Connected',()=>{
+    if(busy||!valid())return;
+    show('Leave Connected? Your personal workout stays active. If you are the host, shared editing will stop.');
+    peerAction('Keep all personal progress','Leave and continue solo',()=>leaveConnected(captured,e.operationId));
+    peerAction('Stay in the shared session','Stay connected',()=>request());
+   });
+  }
+  return false;
+ }
+ async function leaveConnected(captured,op){
+  if(busy||departing||!dialog.open||!same(captured,ownContext())||!departureFlow)return;
+  const t={ownerId:captured.ownerId,generation:captured.generation},seq=++epoch;
+  const valid=()=>dialog.open&&seq===epoch&&sameWorkout(captured,ownContext());
+  busy=departing=true;show('Leaving Connected… Your personal workout remains available.');
+  try{
+   const result=await departureFlow.leave(t,op);if(!valid())return;
+   opened=ownContext();
+   if(result.status==='departed')show('Left Connected. Continue your personal workout.');
+   else throw Error('Departure not confirmed');
+  }catch(e){
+   if(valid()){opened=ownContext();show('Departure not confirmed. Your personal workout remains available.');peerAction('Saved departure','Retry departure',()=>leaveConnected(opened,op))}
+  }finally{departing=false;if(seq===epoch){busy=false;refresh.disabled=false;syncHeader()}}
+ }
  async function cancellationControls(captured,roster=null){
   if(!cancelFlow)return false;
   const t={ownerId:captured.ownerId,generation:captured.generation},seq=epoch;
@@ -273,6 +308,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    if(!valid())return;
    show('Workout connected. You can continue training while your partner responds.',rows);
    await cancellationControls(opened);
+   await departureControls(opened);
   }catch(e){if(valid())show('Invitation could not be confirmed. Your workout remains available. Refresh to recover the original request.')}
   finally{inviting=false;if(seq===epoch){busy=false;refresh.disabled=false;syncHeader()}}
  }
@@ -284,6 +320,8 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   const valid=()=>dialog.open&&seq===epoch&&same(captured,ownContext());
   busy=true;show('Loading your friends…');
   try{
+   if(await departureControls(captured,{pendingOnly:true}))return;
+   if(!valid())return;
    if(invitationFlow){
     const t={ownerId:captured.ownerId,generation:captured.generation},pending=await invitationFlow.inspect(t,captured.workoutId);
     if(!valid())return;
@@ -310,6 +348,8 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   busy=true;show(choice?'Checking the latest plan…':'Refreshing shared workout…',[],null);
   try{
    const t={ownerId:captured.ownerId,generation:captured.generation};
+   if(await departureControls(captured,{pendingOnly:true}))return;
+   if(!valid())return;
    if(cancelFlow){const pending=(await cancelFlow.inspect(t)).find(e=>e.workoutId===captured.workoutId&&e.status==='cancel-pending');if(!valid())return;if(pending){await cancellationControls(captured);return}}
    const full=await transport.structureSnapshot(t,captured.sessionId);
    if(!valid())return;
@@ -318,7 +358,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    const roster=await getRoster(t,captured.sessionId);
    if(!valid())return;
    const observed=core.reviewSharedStructure(t,full);
-   if(!choice||observed.status!=='review-required'||expected?.planRevision!==observed.planRevision){present(full,observed,participation);renderAuthority(captured,full,roster);await cancellationControls(captured,roster);return}
+   if(!choice||observed.status!=='review-required'||expected?.planRevision!==observed.planRevision){present(full,observed,participation);renderAuthority(captured,full,roster);await cancellationControls(captured,roster);await departureControls(captured);return}
    if(choice==='accept'&&(workoutSetEditSession||workoutHoldClock||firstExerciseWeightSeedTimers.size)){
     present(full,observed);status.textContent='Finish your current set edit or hold timer before applying shared changes.';return;
    }
@@ -329,13 +369,13 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    }
    show(result.status==='declined'?'Your personal workout was kept.':'Shared changes applied. Your existing work was preserved.',labels(full.snapshot.slots));
   }catch(e){
-   if(valid()){show(e?.code==='42501'?'Shared workout access is unavailable. Your personal workout is unchanged.':'Could not review the shared plan safely. Your personal workout is unchanged. Refresh to retry.');try{await cancellationControls(captured)}catch{}}
+   if(valid()){show(e?.code==='42501'?'Shared workout access is unavailable. Your personal workout is unchanged.':'Could not review the shared plan safely. Your personal workout is unchanged. Refresh to retry.');try{if(!await cancellationControls(captured))await departureControls(captured)}catch{}}
   }finally{
    if(seq===epoch){busy=false;accept.disabled=decline.disabled=refresh.disabled=false;syncHeader()}
   }
  }
  button.addEventListener('click',()=>{
-  if(button.hidden||dialog.open||inviting||changingPermission||editing||cancelling)return;
+  if(button.hidden||dialog.open||inviting||changingPermission||editing||cancelling||departing)return;
   opened=ownContext();button.setAttribute('aria-expanded','true');dialog.showModal();
   if(opened.sessionId)request();else if(friendsFlow)showFriends();else show('This is a personal workout. Invite controls will be added in the next Connected interface checkpoint.');
  });
@@ -349,7 +389,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
  // No polling writes or renderWorkout calls; it only changes indicators.
  // Avoid background requests and do not replace open dialog fields.
  if(typeof createWatch==='function'&&typeof transport.participants==='function'){
-  watch=createWatch({getContext:ownContext,canRead:()=>document.visibilityState==='visible'&&!busy&&!inviting&&!changingPermission&&!editing&&!cancelling,read:transport.participants,publish:result=>{watchResult=result;syncHeader()},intervalMs:watchIntervalMs,maxIntervalMs:30000});
+  watch=createWatch({getContext:ownContext,canRead:()=>document.visibilityState==='visible'&&!busy&&!inviting&&!changingPermission&&!editing&&!cancelling&&!departing,read:transport.participants,publish:result=>{watchResult=result;syncHeader()},intervalMs:watchIntervalMs,maxIntervalMs:30000});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')watch.wake();else{watchResult=null;syncHeader();watch.wake()}});
   window.addEventListener('pagehide',()=>watch.stop());
   window.addEventListener('pageshow',()=>{if(autoWatch)watch.start()});
