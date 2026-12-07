@@ -4,7 +4,12 @@ const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
 export function createDepartureRecovery({getIdentity,journal,core,transport}){
  let busy=false;
  const guard=t=>{if(!same(t,getIdentity()))throw Error('Stale identity')};
- const eligible=e=>!e.cancelRequested&&['received','committing','attached','finishing'].includes(e.status)&&e.receipt&&(!['attached','finishing'].includes(e.status)||e.localWorkoutId);
+ const complete=e=>e.departureCompleted===true||(e.status==='closed'&&!!e.departureProof&&!e.departureFromClosed);
+ const closedHost=e=>e.status==='closed'&&e.intent.kind==='promote'&&e.sessionClosed!==true&&!!e.localWorkoutId&&!complete(e)&&!e.cancelConfirmed;
+ const eligible=(t,e)=>!e.cancelRequested&&!!e.receipt&&!complete(e)&&(
+  (['received','committing','attached','finishing'].includes(e.status)&&(!['attached','finishing'].includes(e.status)||e.localWorkoutId))||
+  (closedHost(e)&&(e.departureRequested||core.finishedEvidence(t,e)?.localWorkoutId===e.localWorkoutId)));
+
  function localId(t,e){
   if(e.localWorkoutId)return e.localWorkoutId;
   const evidence=e.intent.kind==='promote'?core.hostEvidence(t,e):core.guestEvidence(t,e);
@@ -14,9 +19,9 @@ export function createDepartureRecovery({getIdentity,journal,core,transport}){
  return Object.freeze({
   async pending(t){
    guard(t);const row=await journal.inspect(t);guard(t);
-   return row.operations.filter(eligible).map(e=>{
+   return row.operations.filter(e=>eligible(t,e)).map(e=>{
     const workoutId=localId(t,e);
-    return {operationId:e.operationId,workoutId,status:e.departureRequested?'departing':workoutId?e.status:'unattached'};
+    return {operationId:e.operationId,workoutId,status:e.departureRequested?'departing':closedHost(e)?'finished-host':workoutId?e.status:'unattached'};
    });
   },
   async leave(t,op){
@@ -25,8 +30,8 @@ export function createDepartureRecovery({getIdentity,journal,core,transport}){
     guard(t);const row=await journal.inspect(t);guard(t);
     let e=row.operations.find(x=>x.operationId===op);
     if(!e||!e.receipt)throw Error('Unknown membership');
-    if(e.status==='closed'&&e.departureProof)return {status:'departed'};
-    if(!eligible(e))throw Error('Departure unavailable');
+    if(complete(e))return {status:'departed'};
+    if(!eligible(t,e))throw Error('Departure unavailable');
     // Check both persisted/live evidence before requesting the terminal fence.
     // Absence permits departure, never a new local workout launch.
     localId(t,e);guard(t);
