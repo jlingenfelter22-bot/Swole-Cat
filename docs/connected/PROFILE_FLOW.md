@@ -16,3 +16,6 @@ CONNECTED_PROFILE_FLOW_PASS and preceding database and foundation tests passed. 
 
 ## Next checkpoint
 Phase 02a friendships and invitations: private accepted relationships, recipient-bound requests, unique unordered pair, accept/decline/cancel/remove/block, minimal projections, concurrency and authorization tests. Integrate identity fixture graph/eligibility in isolated environment; preserve existing discovery and privacy behavior. Phase 01 remains incomplete for live rollout: actual existing identity provider adapter, verified request actor binding, real Supabase/API authorization, unified access graph, browser/device testing, durable core integration, legacy sync/measurement cutover and production security still required. No pricing, billing, production account/provider changes, or Testing/Beta promotion.
+
+## Superseding onboarding decision (2026-12-07)
+Create one username, explicit participation consent and optional discovery. No separate display name; profile editing changes privacy only. Friends and invitation surfaces use the same @username. The historical Phase 01 implementation description is retained for provenance; it does not authorize a two-name UI or API. Existing Google authentication is separate; never derive a public username from Google metadata.
