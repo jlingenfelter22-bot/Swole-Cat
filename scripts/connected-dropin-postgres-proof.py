@@ -12,7 +12,7 @@ A,B,C,D=f.A,f.B,f.C,f.D
 P,API,S=f.P,f.API,f.S
 op,slot,snapshot,cmd=f.op,f.slot,f.snapshot,f.cmd
 def rpc(c,name,*args):
-    assert name in ["mine","update_profile","request_friend","respond_friend","block_friend","unblock_friend","promote_workout","dropin_invites","join_dropin","cancel_promotion","decline_dropin","workout_lobbies","promotion_status","leave_session"]
+    assert name in ["mine","update_profile","request_friend","respond_friend","block_friend","unblock_friend","promote_workout","dropin_invites","join_dropin","cancel_promotion","decline_dropin","workout_lobbies","promotion_status","leave_session","cancel_join"]
     return execute(c,f"select {API}.{name}({','.join(['%s']*len(args))})",args)[0][0]
 def commit(c,name,*args):
     r=rpc(c,name,*args);c.commit();return r
@@ -163,13 +163,58 @@ def main():
         cmd(b,s,remaining["revision"],"finish_self",{"workoutId":joined["remoteWorkoutId"]})
         assert snapshot(b,s)["status"]=="closed"
         print("CONNECTED_DEPARTURE_FINISHED_HOST_PASS",flush=True)
+        # Cancelling an unacknowledged join before it reaches the graph
+        # fence cannot create membership later, even on exact retry.
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite();joinop=op()
+        reject(a,lambda:rpc(a,"cancel_join",s,joinop),"42501")
+        reject(d,lambda:rpc(d,"cancel_join",s,joinop),"42501")
+        reject(b,lambda:execute(b,f"select * from {P}.join_cancellations"),"42501")
+        expected={"ownerId":B,"operationId":joinop,"sessionId":s,"terminal":True}
+        assert commit(b,"cancel_join",s,joinop)==expected
+        reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],joinop),"42501")
+        assert execute(admin,f"select count(*) from {S}.members where session_id=%s",(s,))[0][0]==1
+        assert invite()["lobbyId"]==s
+        # A different, deliberate acceptance may still succeed.
+        later=op();joined=commit(b,"join_dropin",s,l["revision"],later)
+        assert commit(b,"cancel_join",s,joinop)==expected
+        assert snapshot(b,s)["viewer"]["status"]=="active"
+        reject(b,lambda:rpc(b,"cancel_join",s,op()),"42501")
+        before=snapshot(a,s)
+        actual={"ownerId":B,"operationId":later,"sessionId":s,"terminal":True}
+        assert commit(b,"cancel_join",s,later)==actual
+        assert commit(b,"cancel_join",s,later)==actual
+        reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],later),"42501")
+        reject(b,lambda:snapshot(b,s),"42501")
+        after=snapshot(a,s)
+        assert after["revision"]==before["revision"]+1 and after["slots"]==before["slots"]
+        assert after["status"]=="active" and after["viewer"]["status"]=="active"
+        cmd(a,s,after["revision"],"finish_self",{"workoutId":proof["remoteWorkoutId"]})
+        cmd(a,s,after["revision"]+1,"close",{})
+        print("CONNECTED_JOIN_CANCEL_EXACT_FENCE_PASS",flush=True)
+        # Race: cancellation holds graph lock before a delayed acceptance.
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite();joinop=op()
+        delayed=client(B)
+        rpc(b,"cancel_join",s,joinop)
+        def delayed_acceptance():
+            try:commit(delayed,"join_dropin",s,l["revision"],joinop)
+            except psycopg2.Error as e:delayed.rollback();return e.pgcode
+            return "unexpected success"
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(delayed_acceptance);wait_blocked(admin,b.get_backend_pid(),delayed.get_backend_pid());b.commit()
+            assert future.result(timeout=15)=="42501"
+        assert execute(admin,f"select count(*) from {S}.members where session_id=%s",(s,))[0][0]==1
+        assert commit(a,"cancel_promotion",key)["terminal"]
+        print("CONNECTED_JOIN_CANCEL_DELAYED_ACCEPTANCE_PASS",flush=True)
         # Revocation denies shared reads, but neither owner is trapped.
         key=op();proof=promote(key);s=proof["sessionId"];l=invite()
         joined=commit(b,"join_dropin",s,l["revision"],op())
         commit(a,"block_friend",bid)
         reject(b,lambda:snapshot(b,s),"42501")
         reject(a,lambda:snapshot(a,s),"42501")
+        saved_join=execute(admin,f"select join_operation from {P}.workout_lobbies where lobby_id=%s",(s,))[0][0]
+        assert commit(b,"cancel_join",s,str(saved_join))["terminal"]
         assert commit(b,"leave_session",s,joined["participantId"],joined["remoteWorkoutId"])["status"]=="removed"
+        print("CONNECTED_JOIN_CANCEL_REVOKED_ACCESS_PASS",flush=True)
         assert commit(a,"leave_session",s,proof["participantId"],proof["remoteWorkoutId"])["status"]=="removed"
         assert execute(admin,f"select status from {S}.sessions where session_id=%s",(s,))[0][0]=="closed"
         print("CONNECTED_DEPARTURE_REVOKED_ACCESS_PASS",flush=True)
