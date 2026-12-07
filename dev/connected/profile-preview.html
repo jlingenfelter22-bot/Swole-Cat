@@ -38,7 +38,6 @@ button.secondary{background:transparent;color:#eef4fa;border-color:#8191a3}butto
 <fieldset id="create-fields"><legend>Create your Swole Cat identity</legend>
 <label for="handle">Username</label><input id="handle" type="text" required maxlength="25" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="handle-help">
 <p id="handle-help" class="small">3–24 letters, numbers or underscores. Usernames cannot be changed in this prototype.</p>
-<label for="name">Display name</label><input id="name" type="text" required maxlength="80" autocomplete="off">
 <label class="check"><input id="discover" type="checkbox">Allow other members to find my profile by exact username.</label>
 <label class="check"><input id="consent" type="checkbox" required>I want to enable Connected. My personal workout history remains private.</label>
 <button type="submit">Create profile</button>
@@ -46,7 +45,6 @@ button.secondary{background:transparent;color:#eef4fa;border-color:#8191a3}butto
 <form id="edit" hidden>
 <fieldset id="edit-fields"><legend>Edit profile</legend>
 <p id="current-handle" class="handle"></p>
-<label for="edit-name">Display name</label><input id="edit-name" type="text" maxlength="80" required>
 <label class="check"><input id="edit-discover" type="checkbox">Allow exact-username discovery.</label>
 <button type="submit">Save changes</button>
 </fieldset></form>
@@ -61,7 +59,7 @@ let selected=null,generation=0,lastKey='',lastRevision=null;
 const getIdentity=()=>selected&&{...selected};
 const transport=createMockIdentityTransport({getIdentity,accounts:['A','B']});
 const flow=createProfileFlow({getIdentity,transport});
-const labels={'signed-out':'Sign in to enable the optional online experience.',idle:'Refresh to check your profile.',create:'Choose a username and display name. Discovery is optional.',profile:'Your profile is active.',disabled:'Connected is disabled. Enable it again to continue.',unavailable:'Online access is unavailable. Your offline tracker remains independent.','refresh-required':'Refresh to confirm your current profile before editing.'};
+const labels={'signed-out':'Sign in to enable the optional online experience.',idle:'Refresh to check your profile.',create:'Choose your unique username. Discovery is optional.',profile:'Your profile is active.',disabled:'Connected is disabled. Enable it again to continue.',unavailable:'Online access is unavailable. Your offline tracker remains independent.','refresh-required':'Refresh to confirm your current profile before editing.'};
 flow.subscribe(s=>{
  const key=selected?.generation??'signed-out';
  if(lastKey!==key){el('create').reset();el('edit').reset();lastRevision=null;lastKey=key;}
@@ -75,8 +73,8 @@ flow.subscribe(s=>{
  const p=s.profile;
  if(p&&lastRevision!==p.revision){
   el('current-handle').textContent='@'+p.handle;
-  el('edit-name').value=p.displayName;el('edit-discover').checked=p.discoverable;lastRevision=p.revision;
- }else if(!p){lastRevision=null;el('current-handle').textContent='';el('edit-name').value='';el('edit-discover').checked=false;}
+  el('edit-discover').checked=p.discoverable;lastRevision=p.revision;
+ }else if(!p){lastRevision=null;el('current-handle').textContent='';el('edit-discover').checked=false;}
  const toggle=el('participation');
  toggle.hidden=!p||!['profile','disabled','unavailable'].includes(s.phase)||(!s.eligible&&!p.optedIn);
  toggle.disabled=s.busy;toggle.textContent=p?.optedIn?'Disable Connected':'Enable Connected (private)';
@@ -91,10 +89,10 @@ el('entitled').addEventListener('change',async()=>{
 });
 el('refresh').addEventListener('click',()=>flow.refresh());
 el('create').addEventListener('submit',async e=>{
- e.preventDefault();await flow.create({handle:el('handle').value,displayName:el('name').value,optIn:el('consent').checked,discoverable:el('discover').checked});
+ e.preventDefault();await flow.create({handle:el('handle').value,optIn:el('consent').checked,discoverable:el('discover').checked});
 });
 el('edit').addEventListener('submit',async e=>{
- e.preventDefault();await flow.update({displayName:el('edit-name').value,discoverable:el('edit-discover').checked});
+ e.preventDefault();await flow.update({discoverable:el('edit-discover').checked});
 });
 el('participation').addEventListener('click',()=>{const p=flow.getState().profile;if(p)flow.setParticipation(!p.optedIn)});
 </script>
