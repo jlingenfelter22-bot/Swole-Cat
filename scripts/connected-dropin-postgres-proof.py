@@ -147,6 +147,22 @@ def main():
         cmd(a,s,remaining["revision"],"finish_self",{"workoutId":proof["remoteWorkoutId"]})
         cmd(a,s,remaining["revision"]+1,"close",{})
         print("CONNECTED_DEPARTURE_GUEST_INDEPENDENCE_PASS",flush=True)
+        # A host whose finish committed before departure stays finished,
+        # but relinquishes access and no longer needs to issue close.
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+        joined=commit(b,"join_dropin",s,l["revision"],op())
+        current=snapshot(a,s)
+        cmd(a,s,current["revision"],"finish_self",{"workoutId":proof["remoteWorkoutId"]})
+        args=(s,proof["participantId"],proof["remoteWorkoutId"])
+        left=commit(a,"leave_session",*args)
+        assert left["status"]=="finished" and commit(a,"leave_session",*args)==left
+        reject(a,lambda:snapshot(a,s),"42501")
+        remaining=snapshot(b,s)
+        assert remaining["status"]=="active" and remaining["viewer"]["status"]=="active"
+        assert len(remaining["roster"])==1
+        cmd(b,s,remaining["revision"],"finish_self",{"workoutId":joined["remoteWorkoutId"]})
+        assert snapshot(b,s)["status"]=="closed"
+        print("CONNECTED_DEPARTURE_FINISHED_HOST_PASS",flush=True)
         # Revocation denies shared reads, but neither owner is trapped.
         key=op();proof=promote(key);s=proof["sessionId"];l=invite()
         joined=commit(b,"join_dropin",s,l["revision"],op())
