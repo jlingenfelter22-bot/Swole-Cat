@@ -141,7 +141,11 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   // local detach. Keep an uncertain finish command for audit, not replay.
   reserveDeparture:(t,op)=>transact(t,row=>{
    const p=operation(row,op);
-   if(p.cancelRequested||!['received','committing','attached','finishing'].includes(p.status)||!p.receipt||(['attached','finishing'].includes(p.status)&&!p.localWorkoutId))fail('Departure unavailable');
+   const closedHost=p.status==='closed'&&p.intent.kind==='promote'&&p.localWorkoutId&&p.sessionClosed!==true&&!p.departureCompleted&&!p.cancelConfirmed;
+   if(p.cancelRequested||(!closedHost&&!['received','committing','attached','finishing'].includes(p.status))||!p.receipt||(['attached','finishing'].includes(p.status)&&!p.localWorkoutId))fail('Departure unavailable');
+   // A confirmed personal completion remains closed while relinquishing
+   // host authority. Do not reopen it or disturb a newer active journal.
+   if(closedHost)p.departureFromClosed=true;
    p.departureRequested=true;return p;
   }),
   confirmDeparture:(t,op,evidence)=>transact(t,row=>{
@@ -153,7 +157,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   completeDeparture:(t,op)=>transact(t,row=>{
    const p=operation(row,op);
    if(!p.departureRequested||!p.departureProof)fail('Confirmed departure required');
-   p.status='closed';return p;
+   p.status='closed';p.departureCompleted=true;return p;
   }),
   // Session-wide closure is independent of the owner's finished journal.
   // Retain the exact command without reopening or overwriting personal history.
@@ -168,12 +172,12 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   },
   rejectStaleClose:(t,op,command)=>transact(t,row=>{
    const p=operation(row,op);
-   if(p.status!=='closed'||p.sessionClosed===true||!p.closeCommand||stable(p.closeCommand)!==stable(command))fail('Close reservation changed');
+   if(p.departureRequested||p.status!=='closed'||p.sessionClosed===true||!p.closeCommand||stable(p.closeCommand)!==stable(command))fail('Close reservation changed');
    delete p.closeCommand;return p;
   }),
   confirmSessionClosed:(t,op,evidence)=>transact(t,row=>{
    const p=operation(row,op);
-   if(p.status!=='closed'||p.intent.kind!=='promote'||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='closed')fail('Invalid session close evidence');
+   if(p.departureRequested||p.status!=='closed'||p.intent.kind!=='promote'||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='closed')fail('Invalid session close evidence');
    p.sessionClosed=true;return p;
   }),
   // Reserve cancellation without marking the association detached. The
