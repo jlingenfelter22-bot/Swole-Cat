@@ -30,8 +30,8 @@ P, API, S = f.P, f.API, f.S
 # Each entry is (function, exact argument names, JSON argument positions).
 ROUTES = {
     "mine": (API + ".mine", (), ()),
-    "create_profile": (API + ".create_profile", ("handle", "name", "optIn", "discoverable"), ()),
-    "update_profile": (API + ".update_profile", ("revision", "name", "discoverable"), ()),
+    "create_profile": (API + ".create_profile", ("handle", "optIn", "discoverable"), ()),
+    "update_profile": (API + ".update_profile", ("revision", "discoverable"), ()),
     "set_participation": (API + ".set_participation", ("revision", "enabled"), ()),
     "find_handle": (API + ".find_handle", ("handle",), ()),
     "own_blocks": (API + ".own_blocks", (), ()),
@@ -152,7 +152,7 @@ def main():
         for i, token in enumerate(tokens):
             assert call(token, "mine") == {"eligible": True, "profile": None}
             profiles.append(call(token, "create_profile", {"handle": "http_fixture_" + str(i),
-                "name": "HTTP Fixture " + str(i), "optIn": True, "discoverable": True}))
+                "optIn": True, "discoverable": True}))
         assert len({p["publicId"] for p in profiles}) == 3
         assert call(b_token, "mine")["profile"] == profiles[1]
         print("CONNECTED_HTTP_IDENTITY_BOUNDARY_PASS", flush=True)
