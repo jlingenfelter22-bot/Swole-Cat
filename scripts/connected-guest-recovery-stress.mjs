@@ -4,6 +4,7 @@ import {JSDOM} from 'jsdom';
 import {indexedDB} from 'fake-indexeddb';
 import {openConnectedJournal} from '../src/connected/durable-journal.mjs';
 import {createGuestRecovery} from '../src/connected/guest-recovery.mjs';
+import {createFinishRecovery} from '../src/connected/finish-recovery.mjs';
 import {encodePlanSlot,validatePlanSlot} from '../src/connected/measurement.mjs';
 const app=fs.readFileSync('www/app.js','utf8'),bridge=fs.readFileSync('dev/connected/core-local-proof.js','utf8');
 const html=fs.readFileSync('www/index.html','utf8').replace('<script src="./app.js"></script>',()=>'<script>'+[app,fs.readFileSync('scripts/test-runtime-fixture.js','utf8'),bridge].join('\n').replace(/<\/script/gi,'<\\/script')+'</script>');
@@ -82,6 +83,33 @@ try{
  // silently launch a fresh personal workout, even for an attached operation.
  d.w.eval('state=parseBackupText(JSON.stringify(createBackupEnvelope(undefined,false)));save()');
  assert.deepEqual(await competing.recover(d.t,'op'),{status:'review-required'});
+ // A different interrupted attachment is finished locally before the
+ // journal is confirmed. Discover/reconcile through the home finish flow.
+ const e=await scenario();
+ const interrupted={...e.j,async confirmLocal(){throw Error('Interrupted after core commit')}};
+ const lostFlow=createGuestRecovery({journal:interrupted,core:e.w.bridge,getIdentity});
+ await assert.rejects(lostFlow.launch(e.t,'op',e.h),/Interrupted/);
+ const savedId=read(e.w).activeWorkout.id;
+ e.w.updateSet(0,0,'reps','11');e.w.toggleSet(0,0);e.w.stopRestTimer();e.w.finalizeWorkout(false);e.w.finalizeWorkout(false);
+ assert.equal(read(e.w).activeWorkout,null);
+ const savedHistory=read(e.w).sessions;
+ assert.equal(savedHistory.filter(s=>s.id===savedId).length,1);
+ assert.equal((await e.j.inspect(e.t)).operations[0].status,'committing');
+ const savedRaw=e.w.localStorage.getItem('overload_v3');e.dom.window.close();e.j.close();
+ selected={ownerId:'B',generation:'b3'};
+ const finishedDom=await open(savedRaw);resources.push(finishedDom);
+ const reopenedJournal=await openJournal(e.name);journals.push(reopenedJournal);
+ await reopenedJournal.bind(getIdentity(),e.t);
+ let remoteFinished=false,sends=0;
+ const snapshot=()=>({sessionId:e.h.snapshot.sessionId,revision:remoteFinished?3:2,status:'active',viewer:{...e.h.snapshot.viewer,status:remoteFinished?'finished':'active'}});
+ const finish=createFinishRecovery({getIdentity,journal:reopenedJournal,core:finishedDom.window.bridge,transport:{async snapshot(){return snapshot()},async command(_t,c){assert.equal(c.type,'finish_self');assert.equal(c.payload.workoutId,e.h.snapshot.viewer.workoutId);sends++;remoteFinished=true}},makeOperationId:()=> 'finish-op'});
+ assert.deepEqual(await finish.pending(getIdentity()),[{operationId:'op',workoutId:savedId,status:'committing'}]);
+ assert.equal((await reopenedJournal.inspect(getIdentity())).operations[0].status,'committing');
+ assert.equal((await finish.reconcile(getIdentity(),'op')).status,'finished');
+ assert.equal((await reopenedJournal.inspect(getIdentity())).operations[0].status,'closed');
+ assert.deepEqual(read(finishedDom.window).sessions,savedHistory);
+ assert.equal(read(finishedDom.window).activeWorkout,null);assert.equal(sends,1);
+ console.log('CONNECTED_FINISH_INTERRUPTED_CORE_COMMIT_PASS');
  selected={ownerId:'C',generation:'c1'};
  await assert.rejects(competing.recover(d.t,'op'),/Stale identity/);
  console.log('CONNECTED_RECOVERY_OWNER_PASS');
