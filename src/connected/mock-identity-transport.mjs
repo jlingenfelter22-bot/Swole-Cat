@@ -14,13 +14,13 @@ export function createMockIdentityTransport({getIdentity,accounts}){
    if(!eligible.get(owner))throw error('42501');
    if(records.has(owner))throw error('P1002');
    if([...records.values()].some(x=>x.handle===p.handle))throw error('P1001');
-   records.set(owner,{publicId:'fixture-'+owner,handle:p.handle,displayName:p.displayName,optedIn:true,discoverable:p.discoverable,revision:1});
+   records.set(owner,{publicId:'fixture-'+owner,handle:p.handle,optedIn:true,discoverable:p.discoverable,revision:1});
   },
   async update(t,raw){
    const owner=ctx(t),p=updateProfileInput(raw),old=records.get(owner);
    if(!eligible.get(owner)||!old?.optedIn)throw error('42501');
    if(old.revision!==p.expectedRevision)throw error('40001');
-   records.set(owner,{...old,displayName:p.displayName,discoverable:p.discoverable,revision:old.revision+1});
+   records.set(owner,{...old,discoverable:p.discoverable,revision:old.revision+1});
   },
   async participation(t,raw){
    const owner=ctx(t),p=participationInput(raw),old=records.get(owner);
