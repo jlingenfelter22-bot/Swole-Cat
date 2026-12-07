@@ -22,7 +22,7 @@ begin
  return l.status='started' and p_actor in(l.host_id,l.guest_id)
  and connected_identity_private.lobby_access(l)
  and (l.mode='prestart' or p_actor=l.host_id or l.join_state='joined')
- and exists(select 1 from connected_fixture_private.members m where m.session_id=p_session and m.owner_id=p_actor and m.status in('active','finished'));
+ and exists(select 1 from connected_fixture_private.members m where m.session_id=p_session and m.owner_id=p_actor and m.status in('active','finished') and not m.departed);
 end $$;
 -- Separate projection for drop-in invitations, so old prestart controller
 -- never misinterprets a pending invitation as an already joined workout.
@@ -74,7 +74,7 @@ begin
  select coalesce(jsonb_agg(connected_identity_private.lobby_json(l,a)||jsonb_build_object('joinState',l.join_state) order by l.expires_at),'[]'::jsonb) into result
  from connected_identity_private.workout_lobbies l join connected_fixture_private.sessions s on s.session_id=l.lobby_id::text
  where a in(l.host_id,l.guest_id) and l.mode='dropin' and connected_identity_private.lobby_access(l) and s.status='active'
- and ((l.join_state='joined' and exists(select 1 from connected_fixture_private.members m where m.session_id=s.session_id and m.owner_id=a and m.status in ('active','finished'))) or (l.join_state='pending' and l.expires_at>clock_timestamp() and exists(select 1 from connected_fixture_private.members h where h.session_id=s.session_id and h.owner_id=l.host_id and h.status='active')));
+ and ((l.join_state='joined' and exists(select 1 from connected_fixture_private.members m where m.session_id=s.session_id and m.owner_id=a and m.status in ('active','finished') and not m.departed)) or (l.join_state='pending' and l.expires_at>clock_timestamp() and exists(select 1 from connected_fixture_private.members h where h.session_id=s.session_id and h.owner_id=l.host_id and h.status='active')));
  return result;
 end $$;
 create function connected_identity_api.join_dropin(p_lobby uuid,p_revision bigint,p_operation uuid)
@@ -167,10 +167,10 @@ begin
  select * into m from connected_fixture_private.members where session_id=p_session and owner_id=a and participant_id=p_participant and workout_id=p_workout;
  if not found or not exists(select 1 from connected_identity_private.workout_lobbies l where l.lobby_id::text=p_session and l.mode='dropin') then raise exception 'access denied' using errcode='42501'; end if;
  select * into strict s from connected_fixture_private.sessions where session_id=p_session for update;
- if m.status='active' then
+ if m.status='active' or (m.status='finished' and not m.departed) then
   next_revision:=s.revision+1;
-  update connected_fixture_private.members set status='removed',authority_revision=next_revision where session_id=p_session and owner_id=a;
-  m.status:='removed';
+  update connected_fixture_private.members set status=case when status='active' then 'removed' else status end,departed=true,authority_revision=next_revision where session_id=p_session and owner_id=a;
+  if m.status='active' then m.status:='removed'; end if;
   insert into connected_fixture_private.events values(p_session,next_revision,a,'leave_self');
   update connected_fixture_private.sessions set revision=next_revision,topic_generation=topic_generation+1,
    status=case when not exists(select 1 from connected_fixture_private.members where session_id=p_session and status='active') then 'closed' else status end
