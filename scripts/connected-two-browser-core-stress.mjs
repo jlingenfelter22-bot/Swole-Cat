@@ -1254,8 +1254,17 @@ try{
   assert.equal(hostAfter.activeWorkout.connectedLocalProof.association,null);
   assert.deepEqual((await read(lp)).activeWorkout.exercises,guestBefore.activeWorkout.exercises);
   assert.equal((await lp.evaluate(s=>net.session.snapshot(identity(),s),latePair.sid)).viewer.status,'active');
+  await lp.evaluate(()=>connectedPanel.startLiveUpdates());
+  await lp.waitForFunction(()=>document.getElementById('connectedWorkoutBtn').dataset.peer==='left');
+  assert.equal(await guestHeader.getAttribute('data-connection'),'confirmed');
   await guestHeader.click();
   await guestPanel.getByText('You · Participant',{exact:true}).waitFor();
+  await guestPanel.getByText('Left shared workout',{exact:false}).waitFor();
+  await guestPanel.locator('#connectedLiveStatus').getByText('Partner left the shared workout.',{exact:false}).waitFor();
+  assert.deepEqual((await read(lp)).activeWorkout.exercises,guestBefore.activeWorkout.exercises);
+  await lp.evaluate(()=>connectedPanel.stopLiveUpdates());
+  assert.equal(await guestHeader.getAttribute('data-peer'),'unknown');
+  console.log('CONNECTED_TWO_BROWSER_UI_PARTNER_LEFT_PASS');
   assert.equal(await guestEditor.isVisible(),false);
   await guestPanel.getByRole('button',{name:'Close',exact:true}).click();
   await lp.evaluate(()=>{finalizeWorkout(false);closeModal()});
@@ -1298,6 +1307,7 @@ try{
   assert.equal((await read(lp)).activeWorkout,null);
   assert.deepEqual((await read(hp)).activeWorkout.exercises,hostPrior.activeWorkout.exercises);
   assert.equal((await hp.evaluate(s=>net.session.snapshot(identity(),s),newSid)).viewer.status,'active');
+  assert.equal((await hp.evaluate(s=>net.session.participation(identity(),s),newSid)).peerStatus,'left');
   console.log('CONNECTED_TWO_BROWSER_UI_UNATTACHED_RELEASE_PASS');
   // Start a new invitation from the same host workout. Acceptance
   // commits remotely, but the guest never receives its receipt.
