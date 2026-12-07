@@ -12,7 +12,7 @@ A,B,C,D=f.A,f.B,f.C,f.D
 P,API,S=f.P,f.API,f.S
 op,slot,snapshot,cmd=f.op,f.slot,f.snapshot,f.cmd
 def rpc(c,name,*args):
-    assert name in ["mine","update_profile","request_friend","respond_friend","block_friend","unblock_friend","promote_workout","dropin_invites","join_dropin","cancel_promotion","decline_dropin","workout_lobbies","promotion_status","leave_session","cancel_join"]
+    assert name in ["mine","update_profile","request_friend","respond_friend","block_friend","unblock_friend","promote_workout","dropin_invites","join_dropin","cancel_promotion","decline_dropin","workout_lobbies","promotion_status","leave_session","cancel_join","participation_snapshot"]
     return execute(c,f"select {API}.{name}({','.join(['%s']*len(args))})",args)[0][0]
 def commit(c,name,*args):
     r=rpc(c,name,*args);c.commit();return r
@@ -44,6 +44,11 @@ def main():
         assert commit(a,"workout_lobbies")==commit(b,"workout_lobbies")==[]
         assert commit(d,"dropin_invites")==[]
         l=invite();assert l["joinState"]=="pending"
+        projection=commit(a,"participation_snapshot",s)
+        assert set(projection)=={"sessionId","revision","planRevision","status","selfParticipantId","roster","peerStatus"}
+        assert projection["peerStatus"]=="pending" and len(projection["roster"])==1
+        reject(b,lambda:rpc(b,"participation_snapshot",s),"42501")
+        reject(d,lambda:rpc(d,"participation_snapshot",s),"42501")
         assert execute(admin,f"select count(*) from {S}.members where session_id=%s",(s,))[0][0]==1
         reject(b,lambda:snapshot(b,s),"42501")
         reject(d,lambda:rpc(d,"join_dropin",s,l["revision"],op()),"42501")
@@ -63,9 +68,11 @@ def main():
         assert sb["slots"][0]["slotId"]=="machine-1" and sb["planRevision"]==1 and sb["revision"]==2
         assert sb["viewer"]["workoutId"]!=sa["viewer"]["workoutId"]
         assert sb["viewer"]["role"]=="participant" and "loadMg" not in str(sb)
+        assert commit(a,"participation_snapshot",s)["peerStatus"]=="active"
         reject(a,lambda:rpc(a,"cancel_promotion",key),"42501")
         cmd(a,s,2,"finish_self",{"workoutId":sa["viewer"]["workoutId"]})
         assert snapshot(b,s)["viewer"]["status"]=="active"
+        assert commit(b,"participation_snapshot",s)["peerStatus"]=="finished"
         cmd(b,s,3,"finish_self",{"workoutId":sb["viewer"]["workoutId"]})
         cmd(a,s,4,"close",{})
         assert commit(b,"dropin_invites")==[]
@@ -85,6 +92,7 @@ def main():
         key=op();proof=promote(key);s=proof["sessionId"];l=invite()
         execute(admin,f"update {P}.workout_lobbies set expires_at=now()-interval '1 minute' where lobby_id=%s",(s,))
         assert commit(a,"promotion_status",key)=={"ownerId":A,"operationId":key,"sessionId":s,"status":"expired"}
+        assert commit(a,"participation_snapshot",s)["peerStatus"]=="expired"
         assert commit(b,"dropin_invites")==[]
         assert execute(admin,f"select status from {S}.sessions where session_id=%s",(s,))[0][0]=="active"
         reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],op()),"42501")
@@ -96,6 +104,7 @@ def main():
         key=op();proof=promote(key);s=proof["sessionId"];l=invite()
         assert commit(b,"decline_dropin",s,l["revision"])
         assert commit(a,"promotion_status",key)["status"]=="declined"
+        assert commit(a,"participation_snapshot",s)["peerStatus"]=="declined"
         assert commit(b,"dropin_invites")==[]
         assert commit(a,"cancel_promotion",key)["terminal"]
         print("CONNECTED_PROMOTION_STATUS_EXPIRY_PASS",flush=True)
@@ -131,6 +140,10 @@ def main():
         remaining=snapshot(b,s)
         assert remaining["revision"]==before["revision"]+1 and remaining["status"]=="active"
         assert remaining["viewer"]["status"]=="active" and remaining["slots"]==before["slots"]
+        projected=commit(b,"participation_snapshot",s)
+        assert projected["peerStatus"]=="left" and len(projected["roster"])==1 and projected["revision"]==remaining["revision"]
+        assert proof["participantId"] not in str(projected) and proof["remoteWorkoutId"] not in str(projected)
+        reject(a,lambda:rpc(a,"participation_snapshot",s),"42501")
         reject(b,lambda:cmd(b,s,remaining["revision"],"change_targets",{"slotId":"bench-1","workingSets":3,"min":9,"max":12}),"42501")
         cmd(b,s,remaining["revision"],"finish_self",{"workoutId":joined["remoteWorkoutId"]})
         assert snapshot(b,s)["status"]=="closed"
@@ -160,6 +173,7 @@ def main():
         remaining=snapshot(b,s)
         assert remaining["status"]=="active" and remaining["viewer"]["status"]=="active"
         assert len(remaining["roster"])==1
+        assert commit(b,"participation_snapshot",s)["peerStatus"]=="left"
         cmd(b,s,remaining["revision"],"finish_self",{"workoutId":joined["remoteWorkoutId"]})
         assert snapshot(b,s)["status"]=="closed"
         print("CONNECTED_DEPARTURE_FINISHED_HOST_PASS",flush=True)
@@ -205,12 +219,55 @@ def main():
         assert execute(admin,f"select count(*) from {S}.members where session_id=%s",(s,))[0][0]==1
         assert commit(a,"cancel_promotion",key)["terminal"]
         print("CONNECTED_JOIN_CANCEL_DELAYED_ACCEPTANCE_PASS",flush=True)
+        # Forced removal is not voluntary departure; no removed member
+        # identifier is exposed to the remaining authorized member.
+        key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+        joined=commit(b,"join_dropin",s,l["revision"],op())
+        current=snapshot(a,s)
+        cmd(a,s,current["revision"],"remove_member",{"participantId":joined["participantId"]})
+        p=commit(a,"participation_snapshot",s)
+        assert p["peerStatus"]=="removed" and len(p["roster"])==1
+        assert joined["participantId"] not in str(p)
+        reject(b,lambda:rpc(b,"participation_snapshot",s),"42501")
+        cmd(a,s,p["revision"],"finish_self",{"workoutId":proof["remoteWorkoutId"]})
+        cmd(a,s,p["revision"]+1,"close",{})
+        print("CONNECTED_PARTNER_STATUS_PROJECTION_PASS",flush=True)
+        # Actual finish/leave overlap, both transaction orderings.
+        # Finish winning preserves finished; leave winning fences finish.
+        for finish_first in [True,False]:
+            key=op();proof=promote(key);s=proof["sessionId"];l=invite()
+            joined=commit(b,"join_dropin",s,l["revision"],op())
+            own=client(A)
+            current=snapshot(a,s);revision=current["revision"];finish_op=op()
+            args=(s,proof["participantId"],proof["remoteWorkoutId"])
+            def finish(c):
+                return execute(c,"select connected_fixture_api.command(%s,%s,%s,%s,%s)",(s,finish_op,revision,"finish_self",Json({"workoutId":proof["remoteWorkoutId"]})))[0][0]
+            def waiting():
+                try:
+                    result=rpc(own,"leave_session",*args) if finish_first else finish(own)
+                    own.commit();return result
+                except psycopg2.Error as e:own.rollback();return e.pgcode
+            if finish_first:finish(a)
+            else:rpc(a,"leave_session",*args)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future=pool.submit(waiting);wait_blocked(admin,a.get_backend_pid(),own.get_backend_pid());a.commit()
+                result=future.result(timeout=15)
+            if finish_first:assert result["status"]=="finished"
+            else:assert result=="42501"
+            assert commit(a,"leave_session",*args)["status"]==("finished" if finish_first else "removed")
+            p=commit(b,"participation_snapshot",s)
+            assert p["peerStatus"]=="left" and p["status"]=="active"
+            cmd(b,s,p["revision"],"finish_self",{"workoutId":joined["remoteWorkoutId"]})
+            assert snapshot(b,s)["status"]=="closed"
+        print("CONNECTED_FINISH_DEPARTURE_TRANSACTION_ORDER_PASS",flush=True)
         # Revocation denies shared reads, but neither owner is trapped.
         key=op();proof=promote(key);s=proof["sessionId"];l=invite()
         joined=commit(b,"join_dropin",s,l["revision"],op())
         commit(a,"block_friend",bid)
         reject(b,lambda:snapshot(b,s),"42501")
         reject(a,lambda:snapshot(a,s),"42501")
+        reject(b,lambda:rpc(b,"participation_snapshot",s),"42501")
+        reject(a,lambda:rpc(a,"participation_snapshot",s),"42501")
         saved_join=execute(admin,f"select join_operation from {P}.workout_lobbies where lobby_id=%s",(s,))[0][0]
         assert commit(b,"cancel_join",s,str(saved_join))["terminal"]
         assert commit(b,"leave_session",s,joined["participantId"],joined["remoteWorkoutId"])["status"]=="removed"
