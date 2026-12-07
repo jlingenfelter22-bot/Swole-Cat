@@ -41,6 +41,7 @@ create table connected_fixture_private.members(
  role text not null check(role in ('host','editor','participant')),
  status text not null check(status in ('active','finished','removed')),
  authority_revision bigint not null default 0,
+ departed boolean not null default false,
  primary key(session_id,owner_id),unique(session_id,participant_id),unique(session_id,workout_id)
 );
 create unique index fixture_one_host on connected_fixture_private.members(session_id) where role='host';
@@ -141,7 +142,7 @@ begin
   'status',s.status,'topicGeneration',s.topic_generation,'slots',s.slots,'retired',s.retired,
   'viewer',jsonb_build_object('participantId',m.participant_id,'role',m.role,'status',m.status,'workoutId',m.workout_id,'authorityRevision',m.authority_revision),
   'roster',(select jsonb_agg(jsonb_build_object('participantId',r.participant_id,'role',r.role,'status',r.status) order by r.participant_id)
-   from connected_fixture_private.members r where r.session_id=p_session and r.status in ('active','finished')));
+   from connected_fixture_private.members r where r.session_id=p_session and r.status in ('active','finished') and not r.departed));
 end
 $$;
 -- Separate snapshot contract so older replacement-only clients fail
@@ -247,7 +248,7 @@ begin
   update connected_fixture_private.members set status='finished',authority_revision=next_revision where session_id=p_session and owner_id=v_actor;
   -- A departed host cannot issue close. The last active member finishing
   -- closes that orphaned session atomically, without touching personal logs.
-  if exists(select 1 from connected_fixture_private.members h where h.session_id=p_session and h.role='host' and h.status='removed')
+  if exists(select 1 from connected_fixture_private.members h where h.session_id=p_session and h.role='host' and (h.status='removed' or h.departed))
    and not exists(select 1 from connected_fixture_private.members where session_id=p_session and status='active') then
    s.status:='closed';s.topic_generation:=s.topic_generation+1;
   end if;
