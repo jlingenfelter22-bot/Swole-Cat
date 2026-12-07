@@ -7,6 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
+import {spawnSync} from 'node:child_process';
 let stdin='';for await(const chunk of process.stdin)stdin+=chunk;
 const {baseUrl,accounts}=JSON.parse(stdin),origin=new URL(baseUrl).origin;
 assert.equal(new URL(baseUrl).hostname,'127.0.0.1');
@@ -992,6 +993,46 @@ try{
   const oldRecord=finishedBefore.sessions.find(x=>x.id===baseline.id),newRecord=finalDisk.sessions.find(x=>x.id===baseline.id);
   assert.deepEqual(newRecord,{...oldRecord,connectedLocalProof:{...oldRecord.connectedLocalProof,association:null}});
   console.log('CONNECTED_TWO_BROWSER_UI_CANCEL_HOME_RESTART_PASS');
+  // Expire a real invitation using a separate disposable DB test driver,
+  // never an application RPC. The host and guest retain their own workouts.
+  const ep=reopenedCancel.p,expiryDialog=ep.locator('#connectedWorkoutDialog');
+  await ep.evaluate(()=>{
+   const r=state.routines[0];startRoutineFresh(r.id,state.programs[0].id);
+   updateSet(0,0,'reps','10');toggleSet(0,0);updateNotes(0,'Private expiry note');save();
+  });
+  await ep.locator('#connectedWorkoutBtn').click();
+  await expiryDialog.getByRole('button',{name:'Invite',exact:true}).click();
+  await expiryDialog.getByText('Workout connected.',{exact:false}).waitFor();
+  const expiryBefore=await read(ep),expirySid=expiryBefore.activeWorkout.connectedLocalProof.association.sessionId;
+  const expire=spawnSync('python',['scripts/connected-expiry-fixture.py'],{input:JSON.stringify({sessionId:expirySid,ownerId:accounts[4].ownerId}),encoding:'utf8',timeout:10000});
+  assert.equal(expire.status,0,expire.stderr||String(expire.error||''));
+  await expiryDialog.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expiryDialog.getByText('Invitation expired · Your workout stays active',{exact:true}).waitFor();
+  assert.deepEqual((await read(ep)).activeWorkout.exercises,expiryBefore.activeWorkout.exercises);
+  await declinePanel.getByRole('button',{name:'Refresh',exact:true}).click();
+  await declinePanel.getByText('No pending workout invitations.',{exact:true}).waitFor();
+  assert.deepEqual((await read(dguest)).activeWorkout.exercises,beforeDeclineWorkout.activeWorkout.exercises);
+  await expiryDialog.getByRole('button',{name:'Close',exact:true}).click();
+  await ep.evaluate(()=>{finalizeWorkout(false);closeModal()});
+  const expiredFinished=await read(ep),expiryEntry=await ep.evaluate(async sid=>(await journal.inspect(identity())).operations.find(x=>x.receipt?.sessionId===sid),expirySid);
+  assert.equal(expiryEntry.status,'attached');assert.equal(expiredFinished.activeWorkout,null);
+  await homeRecovery.getByRole('button',{name:'Check previous invitation',exact:true}).click();
+  await homeRecovery.getByText('Invitation expired.',{exact:false}).waitFor();
+  assert.equal((await ep.evaluate(async op=>(await journal.inspect(identity())).operations.find(x=>x.operationId===op),expiryEntry.operationId)).cancelRequested,undefined);
+  // A detached button from a prior view cannot send a stale cancellation.
+  await ep.evaluate(async()=>{window.oldExpiryAction=[...document.querySelectorAll('#connectedInvitationRecovery button')].find(x=>x.textContent==='Cancel previous invitation');await promotionRecoveryPanel.refresh();window.oldExpiryAction.click()});
+  await homeRecovery.getByRole('button',{name:'Check previous invitation',exact:true}).waitFor();
+  assert.equal((await ep.evaluate(async op=>(await journal.inspect(identity())).operations.find(x=>x.operationId===op),expiryEntry.operationId)).cancelRequested,undefined);
+  await homeRecovery.getByRole('button',{name:'Check previous invitation',exact:true}).click();
+  await homeRecovery.getByText('Invitation expired.',{exact:false}).waitFor();
+  await homeRecovery.getByRole('button',{name:'Cancel previous invitation',exact:true}).click();
+  await homeRecovery.getByText('Previous invitation cleared.',{exact:false}).waitFor();
+  const afterExpiry=await read(ep),closedExpiry=await ep.evaluate(async op=>(await journal.inspect(identity())).operations.find(x=>x.operationId===op),expiryEntry.operationId);
+  assert.equal(closedExpiry.status,'closed');assert.equal(closedExpiry.cancelConfirmed,true);
+  assert.deepEqual(afterExpiry.sessions,expiredFinished.sessions.map(x=>x.id===expiryEntry.localWorkoutId?{...x,connectedLocalProof:{...x.connectedLocalProof,association:null}}:x));
+  assert.deepEqual(afterExpiry.routines,expiredFinished.routines);
+  assert.equal(afterExpiry.activeWorkout,null);
+  console.log('CONNECTED_TWO_BROWSER_UI_EXPIRED_HOME_CHECK_CANCEL_PASS');
 
  }
 
