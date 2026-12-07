@@ -72,7 +72,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    });
   },
   // Mark BEFORE network request. On lost response retry exact intent only.
-  markSending:(t,op)=>transact(t,row=>{const p=operation(row,op);if(!['prepared','sending'].includes(p.status))fail('Operation not sendable');p.status='sending';return p.intent}),
+  markSending:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.cancelRequested||p.departureRequested||!['prepared','sending'].includes(p.status))fail('Operation not sendable');p.status='sending';return p.intent}),
   async recordReceipt(t,op,raw){
    const receipt=clone(raw);
    if(!exact(receipt,['ownerId','operationId','sessionId','participantId','remoteWorkoutId'])||receipt.ownerId!==t.ownerId||receipt.operationId!==op||!['sessionId','participantId','remoteWorkoutId'].every(k=>id(receipt[k])))fail('Invalid receipt');
@@ -87,7 +87,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   // Reserve exactly one local commit attempt. If interrupted, recovery must
   // inspect durable core evidence; never automatically launch a second time.
   beginLocalCommit:(t,op)=>transact(t,row=>{
-   const p=operation(row,op);if(p.status!=='received'||!p.receipt)fail('Local commit not available');
+   const p=operation(row,op);if(p.cancelRequested||p.departureRequested||p.status!=='received'||!p.receipt)fail('Local commit not available');
    p.status='committing';return p;
   }),
   // This records confirmation of a separately committed core association.
@@ -97,7 +97,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    if(!exact(e,['ownerId','operationId','sessionId','remoteWorkoutId','localWorkoutId'])||e.ownerId!==t.ownerId||e.operationId!==op||!id(e.localWorkoutId))fail('Invalid local evidence');
    return transact(t,row=>{
     const p=operation(row,op);
-    if(!['received','committing','attached'].includes(p.status)||!p.receipt||e.sessionId!==p.receipt.sessionId||e.remoteWorkoutId!==p.receipt.remoteWorkoutId||(p.intent.kind==='promote'&&e.localWorkoutId!==p.intent.workoutId)||(p.localWorkoutId&&p.localWorkoutId!==e.localWorkoutId))fail('Local association mismatch');
+    if(p.cancelRequested||p.departureRequested||!['received','committing','attached'].includes(p.status)||!p.receipt||e.sessionId!==p.receipt.sessionId||e.remoteWorkoutId!==p.receipt.remoteWorkoutId||(p.intent.kind==='promote'&&e.localWorkoutId!==p.intent.workoutId)||(p.localWorkoutId&&p.localWorkoutId!==e.localWorkoutId))fail('Local association mismatch');
     p.localWorkoutId=e.localWorkoutId;p.status='attached';return p;
    });
   },
@@ -115,7 +115,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   // Only a definitive stale-revision rejection of the exact command
   // permits a future explicit attempt at a new revision.
   rejectStaleFinish:(t,op,command)=>transact(t,row=>{
-   const p=operation(row,op);if(p.status!=='finishing'||stable(p.finishCommand)!==stable(command))fail('Finish reservation changed');
+   const p=operation(row,op);if(p.departureRequested||p.cancelRequested||p.status!=='finishing'||stable(p.finishCommand)!==stable(command))fail('Finish reservation changed');
    delete p.finishCommand;p.status='attached';return p;
   }),
   confirmFinished:(t,op,evidence)=>transact(t,row=>{
@@ -185,7 +185,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    if(p.intent.kind!=='promote'||p.cancelRequested!==true||p.cancelConfirmed!==true)fail('Confirmed cancellation required');
    p.status='closed';return p;
   }),
-  cancel:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.status==='closed')return p;p.status='cleanup';return p}),
+  cancel:(t,op)=>transact(t,row=>{const p=operation(row,op);if(p.status==='closed')return p;if(p.cancelRequested||p.departureRequested||p.status==='finishing')fail('Resolve pending lifecycle operation first');p.status='cleanup';return p}),
   // Terminal evidence must come from trusted authenticated transport and
   // prevent delayed create/join. Missing snapshot is not terminal evidence.
   async confirmTerminal(t,op,evidence){
