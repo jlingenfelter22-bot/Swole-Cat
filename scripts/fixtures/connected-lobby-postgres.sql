@@ -30,7 +30,7 @@ create function connected_identity_private.lobby_json(l connected_identity_priva
 returns jsonb language sql stable security invoker set search_path='' as $$
  select jsonb_build_object('lobbyId',l.lobby_id,'revision',l.revision,'status',l.status,
  'direction',case when a=l.host_id then 'outgoing' else 'incoming' end,
- 'expiresAt',l.expires_at,'peer',jsonb_build_object('publicId',p.public_id,'handle',p.handle,'displayName',p.display_name))
+ 'expiresAt',l.expires_at,'peer',jsonb_build_object('publicId',p.public_id,'handle',p.handle))
  from connected_identity_private.profiles p where p.owner_id=case when a=l.host_id then l.guest_id else l.host_id end
 $$;
 -- A friendship loss or opt-out permanently invalidates its existing lobbies.
