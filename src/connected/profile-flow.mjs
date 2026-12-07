@@ -1,6 +1,6 @@
 // Phase 01b: isolated profile flow. No provider, network, billing or core
 // runtime integration. Transport must bind requests to captured identity.
-import {createProfileInput,updateProfileInput,participationInput,normalizeHandle,normalizeDisplayName} from './identity-contract.mjs';
+import {createProfileInput,updateProfileInput,participationInput,normalizeHandle} from './identity-contract.mjs';
 const copy=structuredClone;
 const blank=()=>({phase:'signed-out',eligible:false,profile:null,busy:false,error:null});
 const exact=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -8,9 +8,9 @@ function decodeMine(raw){
  if(!exact(raw,['eligible','profile'])||typeof raw.eligible!=='boolean')throw Error('Invalid identity response');
  const p=raw.profile;
  if(p!==null){
-  if(!exact(p,['publicId','handle','displayName','optedIn','discoverable','revision'])||
+  if(!exact(p,['publicId','handle','optedIn','discoverable','revision'])||
    typeof p.publicId!=='string'||!p.publicId||p.publicId.length>180||
-   normalizeHandle(p.handle)!==p.handle||normalizeDisplayName(p.displayName)!==p.displayName||
+   normalizeHandle(p.handle)!==p.handle||
    typeof p.optedIn!=='boolean'||typeof p.discoverable!=='boolean'||(!p.optedIn&&p.discoverable)||
    !Number.isSafeInteger(p.revision)||p.revision<1)throw Error('Invalid profile response');
  }
@@ -100,7 +100,7 @@ export function createProfileFlow({getIdentity,transport}){
   },
   update(raw){
    if(!available(['profile']))return Promise.resolve(false);
-   try{if(!exact(raw,['displayName','discoverable']))throw Error('Unexpected profile fields');return run('update',updateProfileInput({...raw,expectedRevision:state.profile.revision}));}catch(e){return invalid(e);}
+   try{if(!exact(raw,['discoverable']))throw Error('Unexpected profile fields');return run('update',updateProfileInput({...raw,expectedRevision:state.profile.revision}));}catch(e){return invalid(e);}
   },
   setParticipation(enabled){
    if(!available(['profile','disabled','unavailable'])||!state.profile||(!state.eligible&&enabled))return Promise.resolve(false);
