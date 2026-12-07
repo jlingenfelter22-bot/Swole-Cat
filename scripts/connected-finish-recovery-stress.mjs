@@ -3,13 +3,13 @@ import {indexedDB} from 'fake-indexeddb';
 import {openConnectedJournal} from '../src/connected/durable-journal.mjs';
 import {createFinishRecovery} from '../src/connected/finish-recovery.mjs';
 let serial=0;
-async function fixture(){
+async function fixture({committing=false}={}){
  let t={ownerId:'owner-a',generation:'g1'},saved=false,revision=3,status='active',lose=false,stale=false,next=0;
  const getIdentity=()=>structuredClone(t),name='finish-proof-'+(++serial),open=()=>openConnectedJournal({indexedDB,name,getIdentity});
  let journal=await open();await journal.bind(t);
  const op='join-op',receipt={ownerId:t.ownerId,operationId:op,sessionId:'session-a',participantId:'member-a',remoteWorkoutId:'remote-a'},evidence={ownerId:t.ownerId,operationId:op,sessionId:receipt.sessionId,remoteWorkoutId:receipt.remoteWorkoutId,localWorkoutId:'local-a'};
  await journal.prepare(t,{kind:'join',operationId:op,lobbyId:receipt.sessionId,revision:1});
- await journal.markSending(t,op);await journal.recordReceipt(t,op,receipt);await journal.beginLocalCommit(t,op);await journal.confirmLocal(t,op,evidence);
+ await journal.markSending(t,op);await journal.recordReceipt(t,op,receipt);await journal.beginLocalCommit(t,op);if(!committing)await journal.confirmLocal(t,op,evidence);
  const attempts=[],accepted=new Map();
  const transport={
   async snapshot(){return {sessionId:receipt.sessionId,revision,status:'active',viewer:{ownerId:t.ownerId,participantId:receipt.participantId,workoutId:receipt.remoteWorkoutId,status}}},
@@ -53,3 +53,21 @@ try{
  assert.equal(b.accepted.size,1);
  console.log('CONNECTED_FINISH_STALE_REJECTION_PASS');
 }finally{b.close()}
+
+const c=await fixture({committing:true});
+try{
+ let flow=c.flow();
+ assert.deepEqual(await flow.pending(c.getIdentity()),[]);
+ await assert.rejects(flow.reconcile(c.getIdentity(),c.op),/not saved/);
+ assert.equal(c.attempts.length,0);
+ assert.equal((await c.inspect()).operations[0].status,'committing');
+ c.save();
+ await c.reopen();flow=c.flow();
+ assert.deepEqual(await flow.pending(c.getIdentity()),[{operationId:c.op,workoutId:'local-a',status:'committing'}]);
+ assert.equal((await c.inspect()).operations[0].status,'committing'); // discovery is read-only
+ assert.equal((await flow.reconcile(c.getIdentity(),c.op)).status,'finished');
+ const closed=(await c.inspect()).operations[0];
+ assert.equal(closed.localWorkoutId,'local-a');assert.equal(closed.status,'closed');
+ assert.equal(c.accepted.size,1);assert.equal(c.attempts.length,1);
+ console.log('CONNECTED_FINISH_INTERRUPTED_ATTACHMENT_PASS');
+}finally{c.close()}
