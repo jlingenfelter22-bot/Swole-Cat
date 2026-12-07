@@ -102,6 +102,18 @@ try{
  await assert.rejects(e.flow.attach(e.t,'op',e.proof),/Confirmed promotion receipt/);
  e.w.toggleSet(0,1);
  assert.equal(read(e.w).activeWorkout.id,e.p.workoutId);
+ // A cancellation reservation made after the journal reserves a local
+ // commit must prevent an attachment from appearing after cancellation.
+ const f=await scenario();
+ const during={...f.j,async beginLocalCommit(t,op){const result=await f.j.beginLocalCommit(t,op);await f.j.reservePromotionCancel(t,op);return result}};
+ const fenced=createHostRecovery({journal:during,core:f.w.bridge,getIdentity});
+ const beforeCancel=read(f.w).activeWorkout;
+ await assert.rejects(fenced.attach(f.t,'op',f.proof),/Local reservation changed/);
+ assert.deepEqual(read(f.w).activeWorkout,beforeCancel);
+ assert.equal((await f.j.inspect(f.t)).operations[0].cancelRequested,true);
+ assert.equal((await fenced.recover(f.t,'op')).status,'review-required');
+ await assert.rejects(f.j.confirmLocal(f.t,'op',{ownerId:f.t.ownerId,operationId:'op',sessionId:f.receipt.sessionId,remoteWorkoutId:f.receipt.remoteWorkoutId,localWorkoutId:f.p.workoutId}),/Local association mismatch/);
+ console.log('CONNECTED_ATTACH_CANCEL_RESERVATION_FENCE_PASS');
  selected={ownerId:'B',generation:'b1'};
  await assert.rejects(e.flow.recover(e.t,'op'),/Stale identity/);
  console.log('CONNECTED_HOST_RECOVERY_DETACH_PASS');
