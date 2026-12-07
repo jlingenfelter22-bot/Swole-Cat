@@ -232,7 +232,13 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    peerAction('Saved cancellation','Retry cancellation',()=>cancelInvitation(captured,e.operationId));return true;
   }
   if(roster?.roster.some(x=>x.participantId!==roster.selfParticipantId))return false;
-  peerAction('End this invitation without ending your workout','Cancel invitation',()=>cancelInvitation(captured,e.operationId));
+  let stateLabel='Invitation status unconfirmed';
+  try{
+   const remote=await cancelFlow.status(t,e.operationId);if(!valid())return false;
+   if(remote==='joined')return false;
+   stateLabel=({pending:'Invitation pending',declined:'Invitation declined',expired:'Invitation expired',ended:'Invitation ended',cancelled:'Invitation cancelled remotely',unavailable:'Invitation unavailable',unknown:'Invitation not yet confirmed'})[remote]||stateLabel;
+  }catch{if(!valid())return false}
+  peerAction(stateLabel+' · Your workout stays active','Cancel invitation',()=>cancelInvitation(captured,e.operationId));
   return false;
  }
  async function cancelInvitation(captured,op){
