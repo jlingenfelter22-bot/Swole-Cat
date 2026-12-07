@@ -130,6 +130,29 @@ begin
  update connected_identity_private.workout_lobbies set join_state='declined',revision=revision+1 where lobby_id=p_lobby;
  return true;
 end $$;
+-- Own operation status only. No peer identity, plan or private data.
+-- Unknown is not cancellation proof and cannot unblock a local journal.
+create function connected_identity_api.promotion_status(p_operation uuid)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare a uuid:=auth.uid(); l connected_identity_private.workout_lobbies%rowtype; found_lobby boolean; st text;
+begin
+ perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
+ if a is null or p_operation is null or not exists(select 1 from connected_identity_private.profiles where owner_id=a) then raise exception 'access denied' using errcode='42501'; end if;
+ select * into l from connected_identity_private.workout_lobbies where host_id=a and operation_id=p_operation and mode='dropin';
+ found_lobby:=found;
+ if exists(select 1 from connected_identity_private.promotion_cancellations where owner_id=a and operation_id=p_operation) then st:='cancelled';
+ elsif not found_lobby then st:='unknown';
+ elsif l.join_state='joined' then st:='joined';
+ elsif l.status='revoked' or not connected_identity_private.lobby_access(l) then st:='unavailable';
+ elsif l.join_state='declined' then st:='declined';
+ elsif l.expires_at<=clock_timestamp() then st:='expired';
+ elsif not exists(select 1 from connected_fixture_private.sessions s join connected_fixture_private.members m on m.session_id=s.session_id and m.owner_id=a where s.session_id=l.lobby_id::text and s.status='active' and m.status='active') then st:='ended';
+ else st:='pending';
+ end if;
+ return jsonb_build_object('ownerId',a,'operationId',p_operation,'sessionId',case when found_lobby then l.lobby_id else null end,'status',st);
+end $$;
+revoke all on function connected_identity_api.promotion_status(uuid) from public,anon,authenticated;
+grant execute on function connected_identity_api.promotion_status(uuid) to authenticated;
 revoke all on function connected_identity_api.promote_workout(uuid,uuid,jsonb),connected_identity_api.dropin_invites(),connected_identity_api.join_dropin(uuid,bigint,uuid),connected_identity_api.cancel_promotion(uuid),connected_identity_api.decline_dropin(uuid,bigint) from public,anon,authenticated;
 grant execute on function connected_identity_api.promote_workout(uuid,uuid,jsonb),connected_identity_api.dropin_invites(),connected_identity_api.join_dropin(uuid,bigint,uuid),connected_identity_api.cancel_promotion(uuid),connected_identity_api.decline_dropin(uuid,bigint) to authenticated;
 commit;
