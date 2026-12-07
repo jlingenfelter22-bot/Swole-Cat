@@ -50,6 +50,7 @@ ROUTES = {
     "decline_dropin": (API + ".decline_dropin", ("lobbyId", "revision"), ()),
     "cancel_promotion": (API + ".cancel_promotion", ("operationId",), ()),
     "promotion_status": (API + ".promotion_status", ("operationId",), ()),
+    "leave_session": (API + ".leave_session", ("sessionId", "participantId", "remoteWorkoutId"), ()),
     "snapshot": ("connected_fixture_api.snapshot", ("sessionId",), ()),
     "structure_snapshot": ("connected_fixture_api.structure_snapshot", ("sessionId",), ()),
     "command": ("connected_fixture_api.command", ("sessionId", "operationId", "revision", "type", "payload"), (4,)),
