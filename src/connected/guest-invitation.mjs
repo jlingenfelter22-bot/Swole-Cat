@@ -10,7 +10,7 @@ export function createGuestInvitation({getIdentity,hasActiveWorkout,journal,gues
  async function pending(t){guard(t);const j=await journal.inspect(t);guard(t);const rows=j.operations.filter(e=>e.status!=='closed');if(rows.length>1)throw Error('Ambiguous journal');return rows[0]||null}
  async function perform(t,e){
   guard(t);if(e.intent.kind!=='join')throw Error('Reconcile existing operation first');
-  if(e.departureRequested)throw Error('Recover pending departure first');
+  if(e.departureRequested||e.joinCancelRequested)throw Error('Recover pending departure or join release first');
   const op=e.operationId;
   if(['committing','attached'].includes(e.status))return guest.recover(t,op);
   free(t);
@@ -30,7 +30,7 @@ export function createGuestInvitation({getIdentity,hasActiveWorkout,journal,gues
  }
  async function exclusive(fn){if(busy)throw Error('Invitation already in progress');busy=true;try{return await fn()}finally{busy=false}}
  return Object.freeze({
-  async inspect(t){const e=await pending(t);return !e?{status:'ready'}:e.intent.kind==='join'?{status:e.departureRequested?'departing':e.status,operationId:e.operationId,lobbyId:e.intent.lobbyId}:{status:'review-required'}},
+  async inspect(t){const e=await pending(t);return !e?{status:'ready'}:e.intent.kind==='join'?{status:e.joinCancelRequested?'join-release-pending':e.departureRequested?'departing':e.status,operationId:e.operationId,lobbyId:e.intent.lobbyId}:{status:'review-required'}},
   async list(t){guard(t);const rows=await transport.list(t);guard(t);if(!Array.isArray(rows)||rows.length>100)throw Error('Invalid invitations');return rows.filter(r=>r.direction==='incoming'&&r.joinState==='pending').map(r=>{if(!id(r.lobbyId)||!rev(r.revision)||typeof r.peer?.displayName!=='string')throw Error('Invalid invitation');return structuredClone(r)})},
   join(t,lobbyId,revision){return exclusive(async()=>{
    free(t);if(!id(lobbyId)||!rev(revision))throw Error('Invalid invitation');
@@ -38,6 +38,18 @@ export function createGuestInvitation({getIdentity,hasActiveWorkout,journal,gues
    const entry=await journal.prepare(t,{kind:'join',operationId:makeOperationId(),lobbyId,revision});free(t);return perform(t,entry);
   })},
   retry(t,op){return exclusive(async()=>{const e=await pending(t);if(!e||e.operationId!==op)throw Error('No matching invitation');return perform(t,e)})},
+  // A user can abandon a join whose receipt was never saved, even while
+  // another personal workout is active. Never call guest.launch here.
+  release(t,op){return exclusive(async()=>{
+   guard(t);const row=await journal.inspect(t);guard(t);
+   const e=row.operations.find(x=>x.operationId===op);
+   if(!e||e.intent.kind!=='join')throw Error('Unknown join operation');
+   if(e.status==='closed'&&e.joinCancelProof)return {status:'released'};
+   const reserved=await journal.reserveJoinCancel(t,op);guard(t);
+   const proof=await transport.cancelJoin(t,{lobbyId:reserved.intent.lobbyId,operationId:op});guard(t);
+   await journal.confirmJoinCancelled(t,op,proof);guard(t);
+   return {status:'released'};
+  })},
   decline(t,lobbyId,revision){return exclusive(async()=>{
    guard(t);if(!id(lobbyId)||!rev(revision))throw Error('Invalid invitation');
    if(await pending(t))throw Error('Reconcile existing operation first');
