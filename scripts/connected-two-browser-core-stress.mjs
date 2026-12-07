@@ -80,7 +80,7 @@ async function open(account,index,generation){
    return receipt;
   }};
   const flow=createGuestInvitation({getIdentity:proofIdentity,hasActiveWorkout:()=>!!state.activeWorkout,journal,guest,transport,makeOperationId:()=>crypto.randomUUID()});
-  window.incomingPanel=mountIncomingWorkoutPanel({getIdentity:proofIdentity,flow});
+  window.incomingPanel=mountIncomingWorkoutPanel({getIdentity:proofIdentity,flow,onSettled:()=>{void window.departureRecoveryPanel?.refresh()}});
  });
  await p.addScriptTag({url:origin+'/dev/connected/finish-panel-proof.js'});
  await p.evaluate(async()=>{
@@ -1260,6 +1260,40 @@ try{
   assert.equal((await lp.evaluate(s=>net.session.snapshot(identity(),s),latePair.sid)).status,'closed');
   assert.equal((await read(hp)).activeWorkout.id,hostBefore.id);
   console.log('CONNECTED_TWO_BROWSER_UI_HOST_DEPARTURE_PASS');
+  // Actual remote join succeeds, but local launch fails. Home recovery
+  // must appear without a local save or restart and release only the guest.
+  await hostPanel.getByRole('button',{name:'Refresh',exact:true}).click();
+  await hostPanel.getByRole('button',{name:'Invite',exact:true}).click();
+  await hostPanel.getByText('Workout connected.',{exact:false}).waitFor();
+  const newSid=await hp.evaluate(()=>state.activeWorkout.connectedLocalProof.association.sessionId);
+  assert.notEqual(newSid,latePair.sid);
+  await hostPanel.getByRole('button',{name:'Close',exact:true}).click();
+  const prior=await read(lp),hostPrior=await read(hp);
+  await lp.evaluate(()=>{
+   const storage=SwoleCatRuntime.getService('storage'),original=storage.setItem;
+   window.restoreFailedJoinStorage=()=>{storage.setItem=original};
+   storage.setItem=function(k,v){if(k==='overload_v3')throw Error('Synthetic local launch failure');return original.call(this,k,v)};
+  });
+  await lp.locator('#incomingWorkoutBtn').click();
+  await latePanel.getByRole('button',{name:'Join workout',exact:true}).click();
+  await latePanel.getByText('Request could not be confirmed.',{exact:false}).waitFor();
+  await lp.evaluate(()=>window.restoreFailedJoinStorage());
+  assert.equal((await read(lp)).activeWorkout,null);
+  assert.equal((await lp.evaluate(s=>net.session.snapshot(identity(),s),newSid)).viewer.status,'active');
+  const incomplete=await lp.evaluate(async()=> (await journal.inspect(identity())).operations.find(x=>x.status==='committing'));
+  assert(incomplete?.receipt);assert.equal(incomplete.localWorkoutId,null);
+  await latePanel.getByRole('button',{name:'Close',exact:true}).click();
+  const homeRecovery=lp.locator('#connectedDepartureRecovery');
+  await homeRecovery.getByRole('button',{name:'Release incomplete Connected session',exact:true}).click();
+  await homeRecovery.getByRole('button',{name:'Confirm departure',exact:true}).click();
+  await homeRecovery.getByText('Previous Connected session left.',{exact:false}).waitFor();
+  const cleared=await lp.evaluate(async op=> (await journal.inspect(identity())).operations.find(x=>x.operationId===op),incomplete.operationId);
+  assert.equal(cleared.status,'closed');assert.equal(cleared.departureProof.status,'removed');
+  assert.deepEqual((await read(lp)).sessions,prior.sessions);
+  assert.equal((await read(lp)).activeWorkout,null);
+  assert.deepEqual((await read(hp)).activeWorkout.exercises,hostPrior.activeWorkout.exercises);
+  assert.equal((await hp.evaluate(s=>net.session.snapshot(identity(),s),newSid)).viewer.status,'active');
+  console.log('CONNECTED_TWO_BROWSER_UI_UNATTACHED_RELEASE_PASS');
  }
 
 
