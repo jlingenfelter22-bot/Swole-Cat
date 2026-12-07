@@ -25,4 +25,14 @@ await fire(500);readable=false;requests[8].resolve(snapshot(1));await settle();a
 readable=true;await fire(500);watcher.stop();requests[9].resolve(snapshot(1));await settle();assert.equal(published.length,count);assert.equal(timers.size,0);
 watcher.start();await fire(0);requests[10].resolve(snapshot(1));await settle();assert.equal(published.length,count+1);
 watcher.stop();assert.equal(timers.size,0);
+watcher.start();await fire(0);
+const noPeer=(revision,peerStatus)=>({...snapshot(revision,1),roster:[{participantId:context.participantId,role:'host',status:'active'}],peerStatus});
+requests.at(-1).resolve(noPeer(2,'pending'));await settle();assert.equal(published.at(-1).peerStatus,'pending');
+await fire(500);requests.at(-1).resolve(noPeer(2,'expired'));await settle();assert.equal(published.at(-1).peerStatus,'expired'); // wall-clock transition without revision bump
+await fire(500);requests.at(-1).resolve(noPeer(3,'left'));await settle();assert.equal(published.at(-1).peerStatus,'left');
+await fire(500);requests.at(-1).reject(Error('offline'));await settle();assert.equal(published.at(-1).status,'unconfirmed');assert.equal(published.at(-1).peerStatus,undefined);
+await fire(1000);requests.at(-1).resolve({...snapshot(99,1),peerStatus:'left'});await settle();assert.equal(published.at(-1).status,'unconfirmed');
+await fire(2000);requests.at(-1).resolve(noPeer(4,'removed'));await settle();assert.equal(published.at(-1).peerStatus,'removed'); // invalid high revision did not poison baseline
+watcher.stop();assert.equal(timers.size,0);
+console.log('CONNECTED_SESSION_WATCH_PEER_STATUS_PASS');
 console.log('CONNECTED_SESSION_WATCH_PASS');
