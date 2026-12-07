@@ -9,6 +9,14 @@ export function createPromotionCancel({getIdentity,journal,core,transport}){
    guard(t);const row=await journal.inspect(t);guard(t);
    return row.operations.filter(e=>e.intent.kind==='promote'&&['prepared','sending','received','committing','attached'].includes(e.status)).map(e=>({operationId:e.operationId,workoutId:e.intent.workoutId,status:e.cancelRequested?'cancel-pending':e.status}));
   },
+  async status(t,op){
+   guard(t);const row=await journal.inspect(t);guard(t);
+   const e=row.operations.find(x=>x.operationId===op);
+   if(!e||e.intent.kind!=='promote'||!['prepared','sending','received','committing','attached'].includes(e.status))throw Error('Unknown promotion');
+   const p=await transport.promotionStatus(t,op);guard(t);
+   if(p.ownerId!==t.ownerId||p.operationId!==op||(e.receipt&&p.sessionId!==e.receipt.sessionId))throw Error('Invitation status mismatch');
+   return p.status;
+  },
   async cancel(t,op){
    if(busy)throw Error('Cancellation in progress');busy=true;
    try{
