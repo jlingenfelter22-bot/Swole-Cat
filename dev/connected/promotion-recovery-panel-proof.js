@@ -23,29 +23,29 @@ function mountPromotionRecoveryPanel({getIdentity,flow}){
    if(!rows.length){panel.hidden=true;actions.replaceChildren();return}
    show('A previous invitation needs attention. Your personal workouts remain saved.');
    for(const e of rows){
-    if(e.status==='cancel-pending')action('Retry invitation cancellation',()=>run(t,e,'cancel'));
-    else action('Check previous invitation',()=>run(t,e,'status'));
+    if(e.status==='cancel-pending')action('Retry invitation cancellation',()=>run(t,e,'cancel',n));
+    else action('Check previous invitation',()=>run(t,e,'status',n));
    }
   }catch(e){if(valid(t,n)){show('Could not check previous invitations. Your personal history is unchanged.');action('Refresh recovery',refresh)}}
  }
- async function run(t,e,kind){
-  if(busy||!valid(t,epoch,e))return;
+ async function run(t,e,kind,expectedEpoch){
+  if(busy||!valid(t,expectedEpoch,e))return;
   const n=++epoch;busy=true;dirty=false;
   show(kind==='status'?'Checking previous invitation…':'Recovering invitation cancellation…');
   try{
    if(kind==='status'){
     const remote=await flow.status(t,e.operationId);if(!valid(t,n,e))return;
-    if(remote==='joined'){show('Your partner joined this session. Invitation cancellation is unavailable. Use Connected completion recovery if your workout is saved.');action('Check again',()=>run(t,e,'status'));return}
+    if(remote==='joined'){show('Your partner joined this session. Invitation cancellation is unavailable. Use Connected completion recovery if your workout is saved.');action('Check again',()=>run(t,e,'status',n));return}
     const label=({pending:'Invitation pending',declined:'Invitation declined',expired:'Invitation expired',ended:'Invitation ended',cancelled:'Invitation cancelled remotely',unavailable:'Invitation unavailable',unknown:'Invitation not yet confirmed'})[remote]||'Invitation status unconfirmed';
     show(label+'. You can cancel the original invitation without changing personal workout history.');
-    action('Cancel previous invitation',()=>run(t,e,'cancel'));
+    action('Cancel previous invitation',()=>run(t,e,'cancel',n));
    }else{
     const result=await flow.cancel(t,e.operationId);if(!valid(t,n,e))return;
     if(result.status==='cancelled')show('Previous invitation cleared. Your personal workout history is unchanged.');
-    else{show('Invitation could not be cancelled. Your partner may have joined.');action('Check again',()=>run(t,e,'status'))}
+    else{show('Invitation could not be cancelled. Your partner may have joined.');action('Check again',()=>run(t,e,'status',n))}
    }
   }catch(err){
-   if(valid(t,n,e)){show('Invitation recovery not confirmed. Your personal history is unchanged.');action(kind==='cancel'?'Retry invitation cancellation':'Check again',()=>run(t,e,kind))}
+   if(valid(t,n,e)){show('Invitation recovery not confirmed. Your personal history is unchanged.');action(kind==='cancel'?'Retry invitation cancellation':'Check again',()=>run(t,e,kind,n))}
   }finally{
    busy=false;
    if(!valid(t,n,e)){panel.hidden=true;actions.replaceChildren();void refresh()}
