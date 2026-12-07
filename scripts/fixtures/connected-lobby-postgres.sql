@@ -69,6 +69,15 @@ end $$;
 create trigger revoke_workout_lobbies_entitlement after update on connected_identity_private.entitlements
 for each row execute function connected_identity_private.revoke_lobbies_entitlement();
 
+-- Occupancy is distinct from read authorization. Legacy prestart lobbies
+-- retain their original one-outstanding/live rule until drop-in is installed.
+create function connected_identity_private.lobby_occupies(l connected_identity_private.workout_lobbies,a uuid)
+returns boolean language sql volatile security invoker set search_path='' as $$
+ select a in(l.host_id,l.guest_id) and connected_identity_private.lobby_access(l)
+ and (l.status<>'started' or exists(select 1 from connected_fixture_private.sessions s where s.session_id=l.lobby_id::text and s.status='active'))
+$$;
+revoke all on function connected_identity_private.lobby_occupies(connected_identity_private.workout_lobbies,uuid) from public,anon,authenticated;
+
 create function connected_identity_api.invite_workout(p_peer uuid,p_operation uuid,p_slots jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare a uuid:=auth.uid(); b uuid; f uuid; l connected_identity_private.workout_lobbies%rowtype; slot jsonb;
@@ -96,9 +105,7 @@ begin
  end if;
  -- Initial slice: one outstanding/live co-op per account, no parallel lobby.
  if exists(select 1 from connected_identity_private.workout_lobbies q
- where (a in(q.host_id,q.guest_id) or b in(q.host_id,q.guest_id))
- and connected_identity_private.lobby_access(q)
- and (q.status<>'started' or exists(select 1 from connected_fixture_private.sessions s where s.session_id=q.lobby_id::text and s.status='active')))
+ where connected_identity_private.lobby_occupies(q,a) or connected_identity_private.lobby_occupies(q,b))
  then raise exception 'workout already pending or active' using errcode='55000'; end if;
  insert into connected_identity_private.workout_lobbies(host_id,guest_id,friendship_id,operation_id,slots)
  values(a,b,f,p_operation,p_slots) returning * into l;
