@@ -104,6 +104,14 @@ export function createIsolatedHttpTransport({baseUrl,getIdentity,getCredential,f
    const own=snapshot(raw,sessionId,t.ownerId);
    return {sessionId,revision:own.revision,planRevision:own.planRevision,status:own.status,selfParticipantId:own.viewer.participantId,roster:structuredClone(raw.roster)};
   },
+  async participation(context,sessionId){
+   if(!id(sessionId))throw Error('Invalid session ID');
+   const t=structuredClone(context),r=await rpc(t,'participation_snapshot',{sessionId});assertCurrent(t);
+   if(!exact(r,['sessionId','revision','planRevision','status','selfParticipantId','roster','peerStatus'])||r.sessionId!==sessionId||!int(r.revision)||!int(r.planRevision)||r.planRevision>r.revision||!['active','closed'].includes(r.status)||!id(r.selfParticipantId)||!Array.isArray(r.roster)||r.roster.length<1||r.roster.length>2||r.roster.some(m=>!exact(m,['participantId','role','status'])||!id(m.participantId)||!['host','participant','editor'].includes(m.role)||!['active','finished'].includes(m.status))||new Set(r.roster.map(m=>m.participantId)).size!==r.roster.length||!r.roster.some(m=>m.participantId===r.selfParticipantId)||!['active','finished','left','removed','pending','declined','expired','ended'].includes(r.peerStatus))throw fail('UNCONFIRMED','Invalid participation projection');
+   const peers=r.roster.filter(m=>m.participantId!==r.selfParticipantId);
+   if(['active','finished'].includes(r.peerStatus)?peers.length!==1||peers[0].status!==r.peerStatus:peers.length!==0)throw fail('UNCONFIRMED','Inconsistent peer projection');
+   return r;
+  },
   async structureSnapshot(context,sessionId){
    if(!id(sessionId))throw Error('Invalid session ID');
    const t=structuredClone(context),raw=await rpc(t,'structure_snapshot',{sessionId});assertCurrent(t);
