@@ -11,7 +11,7 @@ import {createMockLobbyTransport} from '../../src/connected/mock-lobby-transport
 import {encodePlanSlot} from '../../src/connected/measurement.mjs';
 const el=id=>document.getElementById(id);let selected=null,generation=0,op=0;const getIdentity=()=>selected&&{...selected};
 const active=new Map();
-const mock=createMockLobbyTransport({getIdentity,accounts:[{ownerId:'A',publicId:'public-a',handle:'alpha',displayName:'Alpha'},{ownerId:'B',publicId:'public-b',handle:'bravo',displayName:'Bravo'}]});
+const mock=createMockLobbyTransport({getIdentity,accounts:[{ownerId:'A',publicId:'public-a',handle:'alpha'},{ownerId:'B',publicId:'public-b',handle:'bravo'}]});
 mock.connect('A','B');
 const flow=createLobbyFlow({getIdentity,transport:mock,makeOperationId:()=> 'op-'+(++op),hasActiveWorkout:t=>active.get(t.ownerId)===true});
 const plan=[encodePlanSlot({slotId:'bench-1',exerciseId:'bench',loadType:'external',measurement:'reps',workingSets:3,min:8,max:12,valueUnit:'reps'})];
@@ -22,9 +22,9 @@ function render(s){
  const c=el('actions'),h=el('handoff');c.replaceChildren();h.replaceChildren();
  if(s.phase!=='ready')return;
  const free=!active.get(selected?.ownerId);
- if(!s.lobbies.length&&!s.canRetryInvite)for(const p of s.friends)button(c,'Invite '+p.displayName,()=>flow.invite(p.publicId,plan,s.view),s.busy||!free);
+ if(!s.lobbies.length&&!s.canRetryInvite)for(const p of s.friends)button(c,'Invite @'+p.handle,()=>flow.invite(p.publicId,plan,s.view),s.busy||!free);
  if(s.canRetryInvite)button(c,'Retry same invitation',()=>flow.retryInvite(s.view),s.busy||!free);
- for(const l of s.lobbies){line(c,l.peer.displayName+' / '+l.direction+' / '+l.status);
+ for(const l of s.lobbies){line(c,'@'+l.peer.handle+' / '+l.direction+' / '+l.status);
  if(l.direction==='incoming'&&l.status==='pending')button(c,'Accept',()=>flow.respond(l.lobbyId,'accept',s.view),s.busy||!free);
  if(l.status==='pending'||l.status==='accepted')button(c,l.direction==='incoming'?'Decline':'Cancel',()=>flow.respond(l.lobbyId,l.direction==='incoming'?'decline':'cancel',s.view),s.busy);
  if(l.status==='accepted'&&l.direction==='outgoing')button(c,'Start',()=>flow.start(l.lobbyId,s.view),s.busy||!free);
