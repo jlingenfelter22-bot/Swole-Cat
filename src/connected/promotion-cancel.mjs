@@ -7,7 +7,7 @@ export function createPromotionCancel({getIdentity,journal,core,transport}){
  return Object.freeze({
   async inspect(t){
    guard(t);const row=await journal.inspect(t);guard(t);
-   return row.operations.filter(e=>e.intent.kind==='promote'&&['prepared','sending','received','committing','attached'].includes(e.status)).map(e=>({operationId:e.operationId,workoutId:e.intent.workoutId,status:e.cancelRequested?'cancel-pending':e.status}));
+   return row.operations.filter(e=>!e.departureRequested&&e.intent.kind==='promote'&&['prepared','sending','received','committing','attached'].includes(e.status)).map(e=>({operationId:e.operationId,workoutId:e.intent.workoutId,status:e.cancelRequested?'cancel-pending':e.status}));
   },
   async status(t,op){
    guard(t);const row=await journal.inspect(t);guard(t);
