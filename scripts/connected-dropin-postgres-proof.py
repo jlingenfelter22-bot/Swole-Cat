@@ -12,7 +12,7 @@ A,B,C,D=f.A,f.B,f.C,f.D
 P,API,S=f.P,f.API,f.S
 op,slot,snapshot,cmd=f.op,f.slot,f.snapshot,f.cmd
 def rpc(c,name,*args):
-    assert name in ["mine","update_profile","request_friend","respond_friend","block_friend","unblock_friend","promote_workout","dropin_invites","join_dropin","cancel_promotion","decline_dropin","workout_lobbies"]
+    assert name in ["mine","update_profile","request_friend","respond_friend","block_friend","unblock_friend","promote_workout","dropin_invites","join_dropin","cancel_promotion","decline_dropin","workout_lobbies","promotion_status"]
     return execute(c,f"select {API}.{name}({','.join(['%s']*len(args))})",args)[0][0]
 def commit(c,name,*args):
     r=rpc(c,name,*args);c.commit();return r
@@ -33,10 +33,14 @@ def main():
         # Tombstone before delayed creation, scoped to actor.
         cancelled=op()
         assert commit(a,"cancel_promotion",cancelled)=={"ownerId":A,"operationId":cancelled,"terminal":True}
+        assert commit(a,"promotion_status",cancelled)=={"ownerId":A,"operationId":cancelled,"sessionId":None,"status":"cancelled"}
         reject(a,lambda:rpc(a,"promote_workout",bid,cancelled,Json(plan)),"42501")
         key=op();proof=promote(key);s=proof["sessionId"]
         assert proof["ownerId"]==A and proof["role"]=="host" and proof["slots"]==plan
         assert promote(key)==proof
+        assert commit(a,"promotion_status",key)=={"ownerId":A,"operationId":key,"sessionId":s,"status":"pending"}
+        for other,owner in [(b,B),(d,D)]:
+            assert commit(other,"promotion_status",key)=={"ownerId":owner,"operationId":key,"sessionId":None,"status":"unknown"}
         assert commit(a,"workout_lobbies")==commit(b,"workout_lobbies")==[]
         assert commit(d,"dropin_invites")==[]
         l=invite();assert l["joinState"]=="pending"
@@ -53,6 +57,7 @@ def main():
         assert execute(admin,f"select count(*) from {S}.members where session_id=%s",(s,))[0][0]==1
         joined=commit(b,"join_dropin",s,l["revision"],joinop)
         assert commit(b,"join_dropin",s,l["revision"],joinop)==joined
+        assert commit(a,"promotion_status",key)["status"]=="joined"
         reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],op()),"42501")
         sb=snapshot(b,s);sa=snapshot(a,s)
         assert sb["slots"][0]["slotId"]=="machine-1" and sb["planRevision"]==1 and sb["revision"]==2
@@ -79,15 +84,21 @@ def main():
         cmd(a,s,1,"close",{})
         key=op();proof=promote(key);s=proof["sessionId"];l=invite()
         execute(admin,f"update {P}.workout_lobbies set expires_at=now()-interval '1 minute' where lobby_id=%s",(s,))
+        assert commit(a,"promotion_status",key)=={"ownerId":A,"operationId":key,"sessionId":s,"status":"expired"}
+        assert commit(b,"dropin_invites")==[]
+        assert execute(admin,f"select status from {S}.sessions where session_id=%s",(s,))[0][0]=="active"
         reject(b,lambda:rpc(b,"join_dropin",s,l["revision"],op()),"42501")
         reject(a,lambda:rpc(a,"promote_workout",bid,key,Json(plan)),"42501")
         assert commit(a,"cancel_promotion",key)["terminal"]
+        assert commit(a,"promotion_status",key)["status"]=="cancelled"
         assert commit(a,"cancel_promotion",key)["terminal"]
         reject(a,lambda:rpc(a,"promote_workout",bid,key,Json(plan)),"42501")
         key=op();proof=promote(key);s=proof["sessionId"];l=invite()
         assert commit(b,"decline_dropin",s,l["revision"])
+        assert commit(a,"promotion_status",key)["status"]=="declined"
         assert commit(b,"dropin_invites")==[]
         assert commit(a,"cancel_promotion",key)["terminal"]
+        print("CONNECTED_PROMOTION_STATUS_EXPIRY_PASS",flush=True)
         print("CONNECTED_DROPIN_FINISH_CANCEL_PASS",flush=True)
         # Graph revoke wins against waiting join; no resurrection on restore.
         key=op();proof=promote(key);s=proof["sessionId"];l=invite()
