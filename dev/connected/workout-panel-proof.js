@@ -206,7 +206,6 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
    // A successful receipt is not a current role projection. Re-read.
    const fresh=await getRoster(t,captured.sessionId);
    if(!valid())return;
-   if(cancelFlow){const pending=(await cancelFlow.inspect(t)).find(e=>e.workoutId===captured.workoutId&&e.status==='cancel-pending');if(!valid())return;if(pending){await cancellationControls(captured);return}}
    const full=await transport.structureSnapshot(t,captured.sessionId);
    if(!valid())return;
    const participation=await participantRows(t,captured.sessionId);
@@ -305,6 +304,7 @@ function mountConnectedWorkoutPanel({getIdentity,core,transport,friendsFlow=null
   busy=true;show(choice?'Checking the latest plan…':'Refreshing shared workout…',[],null);
   try{
    const t={ownerId:captured.ownerId,generation:captured.generation};
+   if(cancelFlow){const pending=(await cancelFlow.inspect(t)).find(e=>e.workoutId===captured.workoutId&&e.status==='cancel-pending');if(!valid())return;if(pending){await cancellationControls(captured);return}}
    const full=await transport.structureSnapshot(t,captured.sessionId);
    if(!valid())return;
    const participation=await participantRows(t,captured.sessionId);
