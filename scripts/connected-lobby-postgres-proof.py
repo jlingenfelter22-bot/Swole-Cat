@@ -34,7 +34,7 @@ def main():
         a,b,c,d=[client(x) for x in [A,B,C,D]]
         pa,pb,pd=[commit(x,"mine")["profile"] for x in [a,b,d]]
         aid,bid,did=[p["publicId"] for p in [pa,pb,pd]]
-        pb=commit(b,"update_profile",pb["revision"],pb["displayName"],True)
+        pb=commit(b,"update_profile",pb["revision"],True)
         execute(admin,f"update {P}.friendships set changed_at=now()-interval '2 minutes'")
         plan=[slot("bench-1","bench"),slot("row-1","row")]
         def invite(actor=a,peer=bid,operation=None,slots=plan):
@@ -50,7 +50,7 @@ def main():
         reject(a,lambda:rpc(a,"invite_workout",bid,op(),Json(plan)),"42501")
         commit(b,"respond_friend",req["requestId"],req["revision"],"accept")
         # Existing private friend remains inviteable without public discovery.
-        pb=commit(b,"update_profile",pb["revision"],pb["displayName"],False)
+        pb=commit(b,"update_profile",pb["revision"],False)
         reject(a,lambda:rpc(a,"invite_workout",did,op(),Json(plan)),"42501")
         reject(a,lambda:rpc(a,"invite_workout",bid,op(),Json([plan[0],plan[0]])),"22023")
         reject(a,lambda:rpc(a,"invite_workout",bid,op(),Json([{**plan[0],"loadMg":12}])),"22023")
@@ -110,7 +110,7 @@ def main():
         reject(a,lambda:rpc(a,"start_workout",l["lobbyId"],accepted["revision"]),"42501")
         assert commit(b,"workout_lobbies")==[]
         commit(a,"unblock_friend",bid)
-        pb=commit(b,"update_profile",pb["revision"],pb["displayName"],True)
+        pb=commit(b,"update_profile",pb["revision"],True)
         connect_friends()
         reject(a,lambda:rpc(a,"start_workout",l["lobbyId"],accepted["revision"]),"42501")
         l=invite();accepted=accept(l);s=start(accepted)["sessionId"]
