@@ -43,7 +43,7 @@ def main():
         execute(anon,"set role anon");anon.commit()
         assert commit_rpc(a,"mine")=={"eligible":True,"profile":None}
         assert commit_rpc(e,"mine")=={"eligible":False,"profile":None}
-        reject(e,lambda:rpc(e,"create_profile","expired","Expired",True,False),"42501")
+        reject(e,lambda:rpc(e,"create_profile","expired",True,False),"42501")
         reject(anon,lambda:rpc(anon,"mine"),"42501")
         for sql in [
           f"select * from {P}.profiles",
@@ -51,14 +51,14 @@ def main():
           f"delete from {P}.profiles",
           f"insert into {P}.blocks values('{A}','{B}')"
         ]:reject(b,lambda sql=sql:execute(b,sql),"42501")
-        reject(a,lambda:rpc(a,"create_profile","admin","Name",True,False),"22023")
-        reject(a,lambda:rpc(a,"create_profile","MixedCase","Name",True,False),"22023")
-        reject(a,lambda:rpc(a,"create_profile","example","Name",False,False),"22023")
-        reject(a,lambda:rpc(a,"create_profile","example","bad\u202e",True,False),"22023")
-        reject(a,lambda:rpc(a,"create_profile","example"," ",True,False),"22023")
-        first=rpc(a,"create_profile","jakeswole","Jake L",True,False)
+        reject(a,lambda:rpc(a,"create_profile","admin",True,False),"22023")
+        reject(a,lambda:rpc(a,"create_profile","MixedCase",True,False),"22023")
+        reject(a,lambda:rpc(a,"create_profile","example",False,False),"22023")
+        reject(a,lambda:rpc(a,"create_profile","bad\u202e",True,False),"22023")
+        reject(a,lambda:rpc(a,"create_profile"," ",True,False),"22023")
+        first=rpc(a,"create_profile","jakeswole",True,False)
         def competing_claim():
-            try:commit_rpc(b,"create_profile","jakeswole","Partner",True,True)
+            try:commit_rpc(b,"create_profile","jakeswole",True,True)
             except psycopg2.Error as ex:
                 b.rollback();return ex.pgcode
             return "unexpected success"
@@ -69,11 +69,11 @@ def main():
             assert future.result(timeout=15)=="P1001"
         assert commit_rpc(a,"mine")["profile"]==first
         assert commit_rpc(b,"mine")["profile"] is None
-        reject(a,lambda:rpc(a,"create_profile","anothername","Other",True,True),"P1002")
-        reject(b,lambda:rpc(b,"create_profile","jakeswole","Other",True,False),"P1001")
-        second=commit_rpc(b,"create_profile","trainingpartner","Zoë 猫",True,True)
+        reject(a,lambda:rpc(a,"create_profile","anothername",True,True),"P1002")
+        reject(b,lambda:rpc(b,"create_profile","jakeswole",True,False),"P1001")
+        second=commit_rpc(b,"create_profile","trainingpartner",True,True)
         assert first["publicId"]!=second["publicId"]
-        assert set(first)=={"publicId","handle","displayName","optedIn","discoverable","revision"}
+        assert set(first)=={"publicId","handle","optedIn","discoverable","revision"}
         print("CONNECTED_IDENTITY_UNIQUE_OWNER_PASS",flush=True)
 
         # Exact lookup returns only minimal public data. No enumeration,
@@ -82,13 +82,13 @@ def main():
         assert commit_rpc(b,"find_handle","not_present") is None
         reject(c,lambda:rpc(c,"find_handle","trainingpartner"),"42501")
         assert commit_rpc(a,"find_handle","trainingpartner")=={
-          "publicId":second["publicId"],"handle":"trainingpartner","displayName":"Zoë 猫"}
+          "publicId":second["publicId"],"handle":"trainingpartner"}
         assert commit_rpc(a,"find_handle","training") is None
-        revised=commit_rpc(a,"update_profile",1,"Jake",True)
+        revised=commit_rpc(a,"update_profile",1,True)
         assert revised["revision"]==2 and revised["publicId"]==first["publicId"]
-        reject(a,lambda:rpc(a,"update_profile",1,"Stale",False),"40001")
+        reject(a,lambda:rpc(a,"update_profile",1,False),"40001")
         found=commit_rpc(b,"find_handle","jakeswole")
-        assert found=={"publicId":first["publicId"],"handle":"jakeswole","displayName":"Jake"}
+        assert found=={"publicId":first["publicId"] ,"handle":"jakeswole"}
         assert commit_rpc(b,"mine")["profile"]==second
         print("CONNECTED_IDENTITY_DISCOVERY_PASS",flush=True)
 
@@ -107,17 +107,17 @@ def main():
         execute(graph,f"delete from {P}.blocks where blocker=%s and blocked=%s",(A,B));graph.commit()
         off=commit_rpc(a,"set_participation",2,False)
         assert off["revision"]==3 and not off["optedIn"] and not off["discoverable"]
-        reject(c,lambda:rpc(c,"create_profile","jakeswole","Other",True,False),"P1001")
+        reject(c,lambda:rpc(c,"create_profile","jakeswole",True,False),"P1001")
         assert commit_rpc(b,"find_handle","jakeswole") is None
         reject(a,lambda:rpc(a,"find_handle","trainingpartner"),"42501")
         resumed=commit_rpc(a,"set_participation",3,True)
         assert resumed["revision"]==4 and resumed["optedIn"] and not resumed["discoverable"]
         assert commit_rpc(b,"find_handle","jakeswole") is None
-        commit_rpc(a,"update_profile",4,"Jake",True)
+        commit_rpc(a,"update_profile",4,True)
         execute(graph,"select pg_catalog.pg_advisory_xact_lock(741003,1)")
         execute(graph,f"update {P}.entitlements set enabled=false where owner_id=%s",(A,));graph.commit()
         assert commit_rpc(b,"find_handle","jakeswole") is None
-        reject(a,lambda:rpc(a,"update_profile",5,"Denied",True),"42501")
+        reject(a,lambda:rpc(a,"update_profile",5,True),"42501")
         assert commit_rpc(a,"mine")["eligible"] is False
         assert commit_rpc(a,"set_participation",5,False)["optedIn"] is False
         reject(a,lambda:rpc(a,"set_participation",6,True),"42501")
@@ -125,7 +125,7 @@ def main():
 
         # Lookup budget: separate committed requests. At most 40 successful
         # calls even if this rapid burst spans one fixed-minute boundary.
-        commit_rpc(d,"create_profile","lookup_tester","Tester",True,False)
+        commit_rpc(d,"create_profile","lookup_tester",True,False)
         denied=0
         for _ in range(45):
             try:commit_rpc(d,"find_handle","not_present")
