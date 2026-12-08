@@ -1,0 +1,72 @@
+name: Connected local Supabase authentication proof
+
+on:
+  pull_request:
+    branches: [stabilization-v0.95-updater-audit]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connected-local-supabase-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  real-auth-profile:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LOCAL_STACK: ${{ runner.temp }}/connected-local-stack
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check psycopg2-binary==2.9.10
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Initialize disposable stack outside repository
+        run: |
+          mkdir -p "$LOCAL_STACK"
+          cd "$LOCAL_STACK"
+          supabase --version
+          supabase init --help
+          supabase init
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('supabase/config.toml')
+          s=p.read_text()
+          old='schemas = ["public", "graphql_public"]'
+          assert old in s
+          s=s.replace(old,'schemas = ["public", "graphql_public", "connected_identity_api"]',1)
+          p.write_text(s)
+          import tomllib
+          c=tomllib.loads(s)
+          assert 'connected_identity_private' not in c['api']['schemas']
+          assert c['auth']['email']['enable_confirmations'] is False
+          PY
+      - name: Start actual local Auth and Data API
+        working-directory: ${{ env.LOCAL_STACK }}
+        run: |
+          supabase start --help
+          supabase start > stack-start.log 2>&1 || { echo "Local stack startup failed"; exit 1; }
+          supabase status --help
+          supabase status -o json > stack-status.json
+          chmod 600 stack-status.json
+      - name: Prove authenticated profile authorization
+        run: python scripts/connected-supabase-profile-proof.py "$LOCAL_STACK/stack-status.json"
+      - name: Stop disposable stack
+        if: always()
+        run: |
+          if test -f "$LOCAL_STACK/supabase/config.toml"; then
+            cd "$LOCAL_STACK"
+            supabase stop --help
+            supabase stop --no-backup > /dev/null 2>&1 || true
+          fi
+          rm -rf "$LOCAL_STACK"
