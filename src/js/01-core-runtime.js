@@ -369,6 +369,7 @@ function restorePreImportSnapshot(){
      const restored=normalizeState(JSON.parse(box.raw));
      syncAssertWorkspaceUnit(restored.profile.unit);
      const current=state;
+     SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:invalidated'));
      state=restored;storageWriteBlocked=false;
      if(!save()){state=current;throw new Error(lastStorageError||'Local storage write failed.')}
      closeModal();renderHome();showToast('Pre-import snapshot restored');
