@@ -150,6 +150,24 @@ function syncEnsureOwner(ownerId){
   }
   return local;
 }
+// Connected may inspect these facts but must never treat syncEnsureOwner's
+// metadata assignment as independent evidence of workspace provenance.
+// Read raw metadata strictly, including a malformed pending-exit record.
+function syncConnectedWorkspaceFacts(){
+  try{
+    const raw=swoleCatStorage.getItem(SWOLE_CAT_SYNC_LOCAL_KEY);
+    const local=raw===null?null:JSON.parse(raw);
+    const pending=swoleCatStorage.getItem(SWOLE_CAT_SWITCH_PENDING_KEY);
+    return {
+      ownerId:typeof local?.ownerId==='string'?local.ownerId:null,
+      deviceId:typeof local?.deviceId==='string'?local.deviceId:null,
+      storageHealthy:!storageWriteBlocked&&!recoveredFromSnapshot&&!lastStorageError&&swoleCatStorage.getItem(LSKEY)!==null,
+      transitioning:swoleCatSyncAccountExitInProgress||pending!==null,
+      pausedAfterErase:local?.pausedAfterErase===true,
+      lastSyncAt:typeof local?.lastSyncAt==='string'?local.lastSyncAt:null
+    };
+  }catch{return null}
+}
 function syncPublicSnapshot(){
   const local=syncLoadLocal();
   return {
@@ -718,6 +736,7 @@ function syncCancelAccountExit(){
     swoleCatStorage.removeItem(SWOLE_CAT_SWITCH_PENDING_KEY);
   }
   swoleCatSyncAccountExitInProgress=false;
+  SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:changed'));
 }
 async function syncPrepareAccountExit(ownerId){
   if(swoleCatSyncAccountExitInProgress)throw new Error('An account switch is already in progress.');
@@ -728,6 +747,7 @@ async function syncPrepareAccountExit(ownerId){
   const pending=syncReadAccountExitPending();
   if(pending)throw new Error('An earlier account switch needs recovery before you can sign out again.');
   swoleCatSyncAccountExitInProgress=true;
+  SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:changed'));
   if(swoleCatSyncAutoTimer){clearTimeout(swoleCatSyncAutoTimer);swoleCatSyncAutoTimer=null;}
   if(swoleCatSyncCaptureTimer){clearTimeout(swoleCatSyncCaptureTimer);swoleCatSyncCaptureTimer=null;}
   try{
@@ -803,6 +823,7 @@ function syncCompleteAccountExit(){
       throw new Error('Could not isolate legacy device recovery records.');
     swoleCatStorage.removeItem(SWOLE_CAT_SWITCH_PENDING_KEY);
     swoleCatSyncAccountExitInProgress=false;
+    SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:invalidated'));
     renderHome();populateMuscles();updateActiveWorkoutChrome();
     return {ok:true,snapshotAt:safety.savedAt};
   }catch(error){
@@ -831,6 +852,7 @@ function syncReconcilePendingAccountExit(signedInOwnerId){
   return false;
 }
 function cloudSyncResetLocalMetadata(){
+  SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:invalidated'));
   const local=syncLoadLocal();
   const next=syncSaveLocal({
     ...syncDefaultLocal(),
@@ -962,6 +984,7 @@ async function cloudSyncResolveConflictFromUi(key,choice){
 
 const swoleCatCloudSyncService=SwoleCatRuntime.registerService('cloudSync',{
   snapshot:syncPublicSnapshot,
+  connectedWorkspaceFacts:syncConnectedWorkspaceFacts,
   registerProvider:registerCloudSyncProvider,
   canUse:syncCanUse,
   captureLocalChanges:syncCaptureLocalChanges,
