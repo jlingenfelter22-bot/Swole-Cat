@@ -245,8 +245,11 @@ try{
  await setup.getByRole('button',{name:'Find',exact:true}).waitFor();
  assert.equal(await p.evaluate(()=>gateTest.calls.create),1);
  // Detached Friends search form must be inert after refresh.
- await p.evaluate(()=>{window.oldSearch=document.getElementById('connectedFriendSearch').form;oldSearch.querySelector('input').value='bravo'});
+ const beforeRefresh=await p.evaluate(()=>{window.oldSearch=document.getElementById('connectedFriendSearch').form;oldSearch.querySelector('input').value='bravo';return gateTest.calls.mine});
  await setup.getByRole('button',{name:'Refresh profile'}).click();
+ // Require a genuinely new read and rendered form, not a pre-existing
+ // Find button that was never removed because the refresh was inert.
+ await p.waitForFunction(n=>gateTest.calls.mine>n&&!oldSearch.isConnected&&!!document.getElementById('connectedFriendSearch'),beforeRefresh);
  await setup.getByRole('button',{name:'Find',exact:true}).waitFor();
  await p.evaluate(()=>oldSearch.dispatchEvent(new Event('submit',{cancelable:true})));
  assert.equal(await p.evaluate(()=>gateTest.calls.find),0);
