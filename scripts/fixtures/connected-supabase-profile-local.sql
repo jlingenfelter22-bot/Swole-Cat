@@ -2,7 +2,8 @@
 -- No synthetic auth schema, no auth.uid override, no production data.
 begin;
 create schema connected_identity_private;
-create schema connected_identity_api;
+-- The local CLI bootstraps this empty namespace before PostgREST starts.
+create schema if not exists connected_identity_api;
 revoke all on schema connected_identity_private from public,anon,authenticated;
 revoke all on schema connected_identity_api from public,anon,authenticated;
 grant usage on schema connected_identity_api, connected_identity_private to authenticated;

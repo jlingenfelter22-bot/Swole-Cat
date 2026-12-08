@@ -38,6 +38,14 @@ jobs:
           supabase --version
           supabase init --help
           supabase init
+          # PostgREST requires every configured schema to exist at startup.
+          # Create only an empty, ungranted namespace before service startup.
+          supabase migration new --help
+          supabase migration new connected_local_api_bootstrap
+          shopt -s nullglob
+          bootstrap=(supabase/migrations/*_connected_local_api_bootstrap.sql)
+          test "${#bootstrap[@]}" -eq 1
+          printf '%s\n' 'create schema connected_identity_api;' 'revoke all on schema connected_identity_api from public,anon,authenticated;' > "${bootstrap[0]}"
           python - <<'PY'
           from pathlib import Path
           p=Path('supabase/config.toml')
