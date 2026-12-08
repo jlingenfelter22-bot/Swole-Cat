@@ -153,5 +153,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Test real Chromium storage, writer lease and recovery
         run: node scripts/connected-browser-storage-stress.mjs
+      - name: Test shared preboot writer gate on actual core
+        run: node scripts/connected-core-writer-browser-proof.mjs
       - name: Test credential-bound HTTP and two-browser core integration
         run: python scripts/connected-http-transport-proof.py
