@@ -194,7 +194,16 @@ with psycopg2.connect(db) as conn:
     with conn.cursor() as q:
         q.execute("select current_database(), inet_server_port()")
         require(q.fetchone()[0]=="postgres","disposable DB expected")
-        q.execute(Path("scripts/fixtures/connected-profile-migration-candidate.sql").read_text())
+        migration_dir=Path(os.environ["LOCAL_STACK"])/"migration-output"
+        candidates=list(migration_dir.glob("*_connected_identity_foundation.sql"))
+        require(len(candidates)==1,"CLI-generated migration required")
+        migration=candidates[0].read_text()
+        q.execute(migration)
+        q.execute("select enabled,expected_issuer from connected_identity_private.rollout_control where singleton")
+        require(q.fetchone()==(False,None),"migration defaults closed")
+        q.execute("select (select count(*) from connected_identity_private.entitlements),(select count(*) from connected_identity_private.profiles),(select count(*) from connected_identity_private.tester_allowlist)")
+        require(q.fetchone()==(0,0,0),"migration contains no seeded accounts")
+        print("CONNECTED_GENERATED_MIGRATION_INSTALL_PASS",flush=True)
         q.execute("insert into connected_identity_private.entitlements values (%s,true,clock_timestamp()+interval '1 hour'),(%s,true,clock_timestamp()+interval '1 hour')",(a,b))
         q.execute("select has_table_privilege('authenticated','connected_identity_private.profiles','SELECT'),has_table_privilege('authenticated','connected_identity_private.profiles','INSERT'),has_function_privilege('anon','connected_identity_api.mine()','EXECUTE')")
         require(q.fetchone()==(False,False,False),"least privilege")

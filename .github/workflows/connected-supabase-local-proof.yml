@@ -111,10 +111,22 @@ jobs:
               time.sleep(1)
           else: raise SystemExit("Local plan-share readiness failed")
           PY
+      - name: Generate isolated additive migration candidate
+        if: matrix.proof == 'scripts/connected-profile-migration-candidate-proof.py'
+        run: |
+          python scripts/connected-generate-migration.py "$LOCAL_STACK"
       - name: Prove authenticated profile authorization and coexistence
         env:
           PROOF_SCRIPT: ${{ matrix.proof }}
         run: python "$PROOF_SCRIPT" "$LOCAL_STACK/stack-status.json"
+      - name: Upload verified migration candidate
+        if: success() && matrix.proof == 'scripts/connected-profile-migration-candidate-proof.py'
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-identity-reviewed-candidate
+          path: ${{ env.LOCAL_STACK }}/migration-output/
+          if-no-files-found: error
+          retention-days: 14
       - name: Stop disposable stack
         if: always()
         run: |
