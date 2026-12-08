@@ -186,7 +186,9 @@ with psycopg2.connect(db) as conn:
     with conn.cursor() as q:
         q.execute("""insert into public.plan_shares(owner_id,code_hash,share_kind,share_name,format_version,payload_json,payload_bytes,expires_at)
           values(%s,%s,'routine','fixture',1,'{"fixture":true}'::jsonb,16,now()+interval '1 day')""",(b,"b"*64))
+from connected_legacy_services_proof import prove_legacy_services
 legacy_round("before",a,ta,tb,foreign_device)
+prove_legacy_services("before",a,ta,tb,base,db,key,http,request,require)
 original_legacy=legacy_snapshot()
 with psycopg2.connect(db) as conn:
     with conn.cursor() as q:
@@ -317,6 +319,8 @@ print("CONNECTED_ROLLOUT_REVOKE_PASS",flush=True)
 require(legacy_snapshot()==original_legacy,"Connected profile and entitlement operations leave legacy rows, grants and policies unchanged")
 legacy_round("after",a,ta,tb,foreign_device)
 legacy_round("unentitled",c,tc,tb,foreign_device)
+prove_legacy_services("after",a,ta,tb,base,db,key,http,request,require)
+prove_legacy_services("unentitled",c,tc,tb,base,db,key,http,request,require)
 print("CONNECTED_LEGACY_COEXISTENCE_PASS",flush=True)
 with psycopg2.connect(db) as conn:
     with conn.cursor() as q:

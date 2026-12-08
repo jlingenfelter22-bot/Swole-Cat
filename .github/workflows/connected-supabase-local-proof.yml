@@ -44,6 +44,10 @@ jobs:
           supabase --version
           supabase init --help
           supabase init
+          mkdir -p supabase/functions/plan-share
+          cp "$GITHUB_WORKSPACE/supabase/functions/plan-share/index.ts" supabase/functions/plan-share/index.ts
+          # Mirror hosted plan-share verify_jwt=false; function enforces creation auth.
+          printf '\n[functions.plan-share]\nverify_jwt = false\n' >> supabase/config.toml
           # PostgREST requires every configured schema to exist at startup.
           # Create only an empty, ungranted namespace before service startup.
           supabase migration new --help
@@ -70,7 +74,7 @@ jobs:
         run: |
           supabase start --help
           # This proof needs Postgres, Auth, PostgREST, and Kong, not the full UI stack.
-          if ! supabase start --exclude studio,imgproxy,edge-runtime,logflare,vector,realtime,supavisor > stack-start.log 2>&1; then
+          if ! supabase start --exclude studio,imgproxy,logflare,vector,realtime,supavisor > stack-start.log 2>&1; then
             echo "Local stack startup failed; sanitized diagnostic lines:"
             python - <<'PY'
           import re
@@ -92,6 +96,19 @@ jobs:
           supabase status --help
           supabase status -o json > stack-status.json
           chmod 600 stack-status.json
+      - name: Check actual local plan-share endpoint readiness
+        run: |
+          python - <<'PY'
+          import time, urllib.request, urllib.error
+          for _ in range(30):
+              try:
+                  req=urllib.request.Request("http://127.0.0.1:54321/functions/v1/plan-share",method="OPTIONS")
+                  with urllib.request.urlopen(req,timeout=5) as r:
+                      if r.status==204: break
+              except (OSError,urllib.error.URLError): pass
+              time.sleep(1)
+          else: raise SystemExit("Local plan-share readiness failed")
+          PY
       - name: Prove authenticated profile authorization and coexistence
         env:
           PROOF_SCRIPT: ${{ matrix.proof }}
