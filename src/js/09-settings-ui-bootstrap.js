@@ -191,6 +191,7 @@ function importBackup(file,input=null){
      return;
    }
    const oldState=state,oldBlocked=storageWriteBlocked;
+   SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:invalidated'));
    try{
      state=candidate;
      storageWriteBlocked=false;
