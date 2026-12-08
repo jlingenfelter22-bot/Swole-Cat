@@ -21,3 +21,5 @@ Local proof candidate extends Phase 06e real-provider script with initial closed
 - Rollback disable/revoke with forward correction, never drop existing data.
 
 No hosted mutations, user row reads, new hosted project, release or billing changes.
+
+D124 follow-up: candidate inherits empty local API bootstrap support and non-retryable PT409 stale profile/participation conflict handling. Provider exact-head startup and initial legacy round passed; stale conflict was the first failure. Candidate still unexecuted; integrate with current foundation only after exact-head provider pass. No production migration generated.
