@@ -76,7 +76,7 @@ $$;
 -- requests to the explicitly configured issuer, audience and expiry.
 -- Null issuer denies all requests even if an operator flips the switch.
 create function connected_identity_private.token_context_allowed()
-returns boolean language sql volatile security invoker set search_path='' as $
+returns boolean language sql volatile security invoker set search_path='' as $connected_token$
  select coalesce(
    exists(select 1 from connected_identity_private.rollout_control r
       where r.singleton and r.enabled and r.expected_issuer=auth.jwt()->>'iss')
@@ -88,7 +88,7 @@ returns boolean language sql volatile security invoker set search_path='' as $
        then (auth.jwt()->>'exp')::numeric > extract(epoch from clock_timestamp())
        else false end,
  false)
-$;
+$connected_token$;
 
 create function connected_identity_private.eligible(p_owner uuid)
 returns boolean language sql volatile security invoker set search_path='' as $$

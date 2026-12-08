@@ -31,3 +31,16 @@ Phase 06d/e exact a3d4c75c passed both real provider run 48013055758 (all six PA
 D126: 8a85c2a rollout and baseline provider proofs plus cumulative regression all passed. Expanded actual storage and plan-share Edge Function validation in both isolated jobs; pending. Hosted plan-share metadata verify_jwt=false confirmed; no source parity claim or hosted mutation. Remaining release gates unchanged.
 
 D127: full cloud coexistence passed; deployed plan-share source exact match. Hosted advisor only existing leaked-password warning. Candidate token context binds issuer/role/audience/expiry and fails closed if issuer unset; local signed controls and catalog grants assertions added. Pending CI; no production migration yet. Backup availability must be verified separately.
+
+## D128 preflight and recovery gate
+
+Exact ec67960 candidate failed before JWT assertions, due to an invalid single-dollar function body delimiter. Baseline and cumulative passed. Named quote correction plus source preflight committed. No security bypass, no hosted write, no deployment. Rerun exact-head candidate before creating the migration.
+
+### Recovery verification (owner dashboard)
+
+1. Open https://supabase.com/dashboard/project/tpdmcuhsvmffpycgwhqb/database/backups/scheduled and record whether scheduled backups exist, latest successful recovery point (UTC), retention and restoration options. If PITR is configured, record earliest/latest recoverable time and status. Do not restore or enable paid services just to inspect.
+2. Database backups do not include Storage object bytes. Existing app backups are not a substitute for database recovery. Record the separate Storage recovery/export procedure and whether it has been verified. Do not copy live user data into development or chat.
+3. Record recovery evidence and expected data-loss window before any hosted DDL. If no viable recovery exists, stop hosted rollout and agree on a safe backup strategy first.
+4. Reconcile legacy migration ledger in a separately reviewed plan using verified SQL matches and live sync drift. Avoid blindly replaying existing DDL. Prepare a fresh disposable replay of the additive migration, catalog/advisor review, fail-closed controls and post-migration legacy compatibility. Keep hosted rollout off until approved.
+
+No backup existence, restoration or paid plan is assumed.
