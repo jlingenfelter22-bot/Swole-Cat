@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {webcrypto,createHash} from 'node:crypto';
 import {TextEncoder} from 'node:util';
 import {JSDOM} from 'jsdom';
+import {createConnectedRuntimeIdentityBridge} from '../src/connected/runtime-identity-bridge.mjs';
+import {createWorkspaceAttestation} from '../src/connected/workspace-attestation.mjs';
 
 const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));
 const syncSource=fs.readFileSync('src/js/10f-cloud-sync.js','utf8');
@@ -511,17 +513,57 @@ backend.seq=0;
 const accountState=baseState('Account A training');
 accountState.sessions=[{id:'private-session-a',date:'2026-10-10T10:00:00.000Z',routineName:'Private A',exercises:[]}];
 const accountApp=await makeApp(accountState);
+// Fixture provenance is supplied independently of sync metadata: the
+// known seeded A record and separately seeded B remote record below.
+const {w:accountWindow}=accountApp;
+const reviewedOwners=new Map([['sync-user-1','private-session-a'],['sync-user-2','private-session-b']]);
+let allowReview=false,holdReview=null,reviewArrived=false;
+const attestation=createWorkspaceAttestation({
+ runtime:accountWindow.SwoleCatRuntime,environmentId:'fixture-cloud',makeEvent:name=>new accountWindow.Event(name),
+ verifyBinding:async request=>{
+  const expected=reviewedOwners.get(request.ownerId);
+  const sessions=JSON.parse(accountWindow.localStorage.getItem('overload_v3')).sessions;
+  const verified=allowReview&&sessions.length===1&&sessions[0].id===expected&&backend.records.has(recordKey(request.ownerId,'session',expected));
+  if(holdReview){reviewArrived=true;await holdReview}
+  return {...request,verified};
+ }
+});
+const bridge=createConnectedRuntimeIdentityBridge({
+ runtime:accountWindow.SwoleCatRuntime,environmentId:'fixture-cloud',
+ expectedProviderUrl:'https://example.supabase.co',expectedPublishableKey:'sb_publishable_test',
+ readVerifiedWorkspace:attestation.read
+});
+assert.equal(bridge.getIdentity(),null);
+await assert.rejects(attestation.attest(),/not ready/); // freshly assigned owner metadata not enough
 await accountApp.sync.registerProvider(backendProvider());
 await accountApp.sync.syncNow();
 assert(backend.records.has(recordKey('sync-user-1','session','private-session-a')),
   'initial cloud owner receives its own completed workout');
 
 const rawA=accountApp.w.localStorage.getItem('overload_v3');
+assert.equal(bridge.getIdentity(),null);
+await assert.rejects(attestation.attest(),/not confirmed/);
+allowReview=true;
+await attestation.attest();
+const initialConnected=bridge.getIdentity();
+assert.equal(initialConnected.ownerId,'sync-user-1');
+assert.equal(accountWindow.localStorage.getItem('overload_v3'),rawA);
+// A malformed durable transition record must fail closed, not be
+// interpreted as no pending exit by the permissive legacy parser.
+accountWindow.localStorage.setItem('swolecat-account-exit-pending-v1','{');
+assert.equal(bridge.getIdentity(),null);
+accountWindow.localStorage.removeItem('swolecat-account-exit-pending-v1');
+assert.notEqual(bridge.getIdentity().generation,initialConnected.generation);
+const beforeRefusedExit=bridge.getIdentity();
 
 // Refuse to switch when cloud is unavailable, or when the current workout is
 // unfinished. Both refusals preserve the signed-in identity and local state.
 backend.fail=true;
-await assert.rejects(()=>accountApp.identity.signOut(),/offline/);
+const rejectedExit=accountApp.identity.signOut();
+assert.equal(bridge.getIdentity(),null,'exit must block before the first network await');
+await assert.rejects(rejectedExit,/offline/);
+assert.equal(bridge.getIdentity().ownerId,'sync-user-1');
+assert.notEqual(bridge.getIdentity().generation,beforeRefusedExit.generation);
 assert.equal(accountApp.identity.snapshot().user.id,'sync-user-1');
 assert.equal(accountApp.w.localStorage.getItem('overload_v3'),rawA);
 backend.fail=false;
@@ -556,7 +598,10 @@ accountApp.w.localStorage.setItem('overload_v3_recovery_v1',JSON.stringify({raw:
 accountApp.w.localStorage.setItem('overload_v3_pre_import_v1',JSON.stringify({raw:'old A import undo'}));
 const beforeExit=accountApp.w.localStorage.getItem('overload_v3');
 const syncBeforeExit=[...backend.records.values()].filter(row=>row.owner_id==='sync-user-1').length;
-await accountApp.identity.signOut();
+const exitingA=accountApp.identity.signOut();
+assert.equal(bridge.getIdentity(),null);
+await exitingA;
+assert.equal(bridge.getIdentity(),null);
 assert.equal(accountApp.identity.snapshot().signedIn,false,'sign-out should complete only after owner A sync');
 assert.equal(JSON.parse(accountApp.w.localStorage.getItem('overload_v3')).sessions.length,0,'signed-out workspace has no A workouts');
 const snapshotA=JSON.parse(accountApp.w.localStorage.getItem('swolecat-account-exit-snapshot-v1:sync-user-1'));
@@ -579,6 +624,7 @@ const secondIdentityProvider={
 };
 await accountApp.identity.registerProvider(secondIdentityProvider);
 assert.equal(accountApp.identity.snapshot().user.id,'sync-user-2');
+assert.equal(bridge.getIdentity(),null,'new identity alone must not authorize Connected');
 await accountApp.sync.syncNow();
 const stateB=JSON.parse(accountApp.w.localStorage.getItem('overload_v3'));
 assert.deepEqual(stateB.sessions.map(s=>s.id),['private-session-b'],
@@ -586,6 +632,11 @@ assert.deepEqual(stateB.sessions.map(s=>s.id),['private-session-b'],
 assert(!backend.records.has(recordKey('sync-user-2','session','private-session-a')),
  'switching to B cannot upload A workout');
 assert(accountApp.sync.canUse(),'fresh B workspace must sync without legacy account-mismatch errors');
+assert.equal(bridge.getIdentity(),null,'sync success is not independent ownership proof');
+await attestation.attest();
+const connectedB=bridge.getIdentity();
+assert.equal(connectedB.ownerId,'sync-user-2');
+assert.throws(()=>bridge.assertCurrent(initialConnected),{code:'STALE_IDENTITY'});
 
 // Switching back to A should first sync B, then create its own safety snapshot,
 // and restore A only from A's cloud, with no B history crossing back.
@@ -601,10 +652,27 @@ await accountApp.sync.syncNow();
 const roundTrip=JSON.parse(accountApp.w.localStorage.getItem('overload_v3'));
 assert.deepEqual(roundTrip.sessions.map(s=>s.id),['private-session-a'],'A cloud restores only A');
 assert(!backend.records.has(recordKey('sync-user-1','session','private-session-b')),'B workout cannot leak into A');
+assert.equal(bridge.getIdentity(),null);
+await attestation.attest();
+const returnedA=bridge.getIdentity();
+assert.equal(returnedA.ownerId,'sync-user-1');
+assert.notEqual(returnedA.generation,initialConnected.generation);
+assert.throws(()=>bridge.assertCurrent(connectedB),{code:'STALE_IDENTITY'});
+// A real workspace replacement signal during an in-flight review
+// invalidates that review, even if the metadata later looks identical.
+let releaseReview;holdReview=new Promise(r=>{releaseReview=r});
+const pendingReview=attestation.attest();
+assert.equal(reviewArrived,true);
+accountWindow.SwoleCatRuntime.events.dispatchEvent(new accountWindow.Event('connectedWorkspace:invalidated'));
+releaseReview();await assert.rejects(pendingReview,/changed or was not confirmed/);holdReview=null;
+assert.equal(bridge.getIdentity(),null);
+await attestation.attest();assert.equal(bridge.getIdentity().ownerId,'sync-user-1');
+console.log('CONNECTED_ACTUAL_CORE_ACCOUNT_TRANSITION_PASS');
 
 // Existing v0.87.9 erase protection still pauses automatic rehydration until
 // a user deliberately selects Sync Now.
 accountApp.sync.resetLocalMetadata();
+assert.equal(bridge.getIdentity(),null,'erase invalidates prior review before replacing data');
 accountApp.w.eval('state=freshState();save()');
 let isolated=JSON.parse(accountApp.w.localStorage.getItem('swolecat-sync-local-v1'));
 assert.equal(isolated.ownerId,'sync-user-1');
@@ -615,6 +683,9 @@ assert.equal(JSON.parse(accountApp.w.localStorage.getItem('overload_v3')).sessio
 await accountApp.sync.syncNow();
 isolated=JSON.parse(accountApp.w.localStorage.getItem('swolecat-sync-local-v1'));
 assert.equal(isolated.pausedAfterErase,false);
+assert.equal(bridge.getIdentity(),null,'explicit private re-sync must not silently re-attest');
+bridge.close();attestation.close();
+console.log('CONNECTED_ACTUAL_CORE_ERASE_FENCE_PASS');
 
 // Assisted/bodyweight movements legitimately have no external-load Coach
 // signal. They still need to render the complete Progress dashboard.
