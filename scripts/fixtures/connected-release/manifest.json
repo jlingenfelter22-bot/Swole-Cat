@@ -1,0 +1,11 @@
+{
+  "filename": "20261208210755_connected_identity_foundation.sql",
+  "sha256": "034b595c8ba26b4dda7f309faca8c62bbf55e951cf61524c763302098895fff2",
+  "source_sha256": "0bc0659ae86666d18d4562d3c3dd50ef30341b9e6cd435e3bd5f2476452f1c73",
+  "source_commit": "47446b129df86540747fe0cc519d64480b50603a",
+  "artifact_id": 16217256112,
+  "archive_sha256": "85c1e2f7d710a5116f603b8202f33338bdfb1d813e8b2cc231dfb5c45564f5bf",
+  "provider_run": 48161168171,
+  "regression_run": 48161168159,
+  "status": "pinned reviewed candidate; hosted deployment gated"
+}
