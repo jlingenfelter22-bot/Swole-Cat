@@ -168,6 +168,59 @@ function syncConnectedWorkspaceFacts(){
     };
   }catch{return null}
 }
+// Read-only legacy review inputs. No save, sync upload, owner assignment,
+// account initialization, or transfer of raw workout data to Connected.
+function syncConnectedDigestSerialized(serialized){
+  if(typeof serialized!=='string')throw new Error('Expected serialized workspace');
+  return syncSha256HexText(serialized);
+}
+function syncReadConnectedReviewCandidate(){
+  const facts=syncConnectedWorkspaceFacts();
+  const actor=syncIdentityUser()?.id;
+  if(!facts?.storageHealthy||facts.transitioning||facts.pausedAfterErase||!actor||
+     facts.ownerId!==actor||!facts.deviceId||!facts.lastSyncAt||!Number.isFinite(Date.parse(facts.lastSyncAt))||
+     pendingStateSave||swoleCatSyncInFlight||swoleCatSyncApplyingRemote)return null;
+  const raw=swoleCatStorage.getItem(LSKEY);
+  const local=JSON.parse(swoleCatStorage.getItem(SWOLE_CAT_SYNC_LOCAL_KEY)||'null');
+  if(!local||!Array.isArray(local.queue)||local.queue.length||!local.conflicts||Object.keys(local.conflicts).length)return null;
+  const persisted=JSON.parse(raw);
+  // First-use proof cannot establish ownership of an unsynced local draft.
+  if(persisted.activeWorkout||state.activeWorkout||syncCanonical(persisted)!==syncCanonical(state))return null;
+  for(const name of ['customExercises','routines','programs','sessions']){
+    const items=persisted[name];
+    if(!Array.isArray(items)||items.some(x=>typeof x?.id!=='string'||!x.id)||new Set(items.map(x=>x.id)).size!==items.length)return null;
+  }
+  const rows=[...syncProjectState(persisted).values()].map(r=>({type:r.type,id:r.id,hash:syncHashPayload(r.payload)}));
+  return {ownerId:actor,deviceId:facts.deviceId,snapshotDigest:syncConnectedDigestSerialized(raw),records:rows};
+}
+// Existing provider's owner-scoped read path only. Require current cached
+// Google session and exact provider binding before and after each page.
+// Return fingerprints, not private payloads, to the Connected reviewer.
+async function syncReadConnectedReviewPage({ownerId,providerUrl,publishableKey,afterSeq,limit}){
+  if(typeof ownerId!=='string'||!ownerId||!Number.isSafeInteger(afterSeq)||afterSeq<0||!Number.isSafeInteger(limit)||limit<1||limit>500)throw new Error('Invalid workspace review request');
+  const loader=SwoleCatRuntime.getService('identityProviderLoader');
+  const provider=swoleCatSyncProvider;
+  if(loader?.provider!=='supabase'||typeof loader.readConnectedSession!=='function'||!provider?.pullChanges)throw new Error('Workspace review unavailable');
+  function guard(){
+    const facts=syncConnectedWorkspaceFacts();
+    if(!facts?.storageHealthy||facts.transitioning||facts.pausedAfterErase||facts.ownerId!==ownerId||
+       syncIdentityUser()?.id!==ownerId||provider!==swoleCatSyncProvider||swoleCatSyncInFlight)throw new Error('Workspace review changed');
+  }
+  guard();
+  const before=await loader.readConnectedSession({ownerId,providerUrl,publishableKey});
+  guard();
+  if(before?.user?.id!==ownerId||typeof before.access_token!=='string')throw new Error('Workspace review unavailable');
+  const rows=await provider.pullChanges({ownerId,afterSeq,limit});
+  guard();
+  const after=await loader.readConnectedSession({ownerId,providerUrl,publishableKey});
+  guard();
+  if(after?.user?.id!==ownerId||typeof after.access_token!=='string'||!Array.isArray(rows)||rows.length>limit)throw new Error('Workspace review unavailable');
+  return rows.map(raw=>{
+    const r=syncNormalizeRemoteRow(raw);
+    if(!r||r.ownerId!==ownerId||!Number.isSafeInteger(r.changeSeq)||r.changeSeq<=afterSeq||!r.type||!r.id||(!r.deletedAt&&r.payload==null))throw new Error('Invalid workspace review row');
+    return {ownerId:r.ownerId,type:r.type,id:r.id,seq:r.changeSeq,deleted:!!r.deletedAt,hash:r.deletedAt?null:syncHashPayload(r.payload)};
+  });
+}
 function syncPublicSnapshot(){
   const local=syncLoadLocal();
   return {
@@ -287,21 +340,21 @@ function syncSha256HexText(text){
 function syncHashPayload(payload){
   return syncSha256HexText(syncCanonical(payload));
 }
-function syncProjectState(){
+function syncProjectState(source=state){
   const records=new Map();
   const put=(type,id,payload)=>records.set(syncKey(type,id),{type,id:String(id),payload:privateTrainingProjection(payload)});
 
-  put('profile','singleton',state.profile||{});
-  put('settings','singleton',state.settings||{});
-  put('favorites','singleton',{ids:[...(state.favorites||[])]});
-  put('exercise_preferences','singleton',{value:{...(state.exercisePreferences||{})}});
-  put('bodyweight','singleton',{entries:syncClone(state.bodyweight||[])});
-  put('app_state','singleton',{activeProgramId:state.activeProgramId||null});
+  put('profile','singleton',source.profile||{});
+  put('settings','singleton',source.settings||{});
+  put('favorites','singleton',{ids:[...(source.favorites||[])]});
+  put('exercise_preferences','singleton',{value:{...(source.exercisePreferences||{})}});
+  put('bodyweight','singleton',{entries:syncClone(source.bodyweight||[])});
+  put('app_state','singleton',{activeProgramId:source.activeProgramId||null});
 
-  (state.customExercises||[]).forEach(item=>item?.id&&put('custom_exercise',item.id,item));
-  (state.routines||[]).forEach(item=>item?.id&&put('routine',item.id,item));
-  (state.programs||[]).forEach(item=>item?.id&&put('program',item.id,item));
-  (state.sessions||[]).forEach(item=>item?.id&&put('session',item.id,item));
+  (source.customExercises||[]).forEach(item=>item?.id&&put('custom_exercise',item.id,item));
+  (source.routines||[]).forEach(item=>item?.id&&put('routine',item.id,item));
+  (source.programs||[]).forEach(item=>item?.id&&put('program',item.id,item));
+  (source.sessions||[]).forEach(item=>item?.id&&put('session',item.id,item));
 
   return records;
 }
@@ -989,6 +1042,9 @@ async function cloudSyncResolveConflictFromUi(key,choice){
 const swoleCatCloudSyncService=SwoleCatRuntime.registerService('cloudSync',{
   snapshot:syncPublicSnapshot,
   connectedWorkspaceFacts:syncConnectedWorkspaceFacts,
+  connectedDigestSerialized:syncConnectedDigestSerialized,
+  readConnectedReviewCandidate:syncReadConnectedReviewCandidate,
+  readConnectedReviewPage:syncReadConnectedReviewPage,
   registerProvider:registerCloudSyncProvider,
   canUse:syncCanUse,
   captureLocalChanges:syncCaptureLocalChanges,
