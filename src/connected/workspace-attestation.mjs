@@ -11,11 +11,12 @@ export function createWorkspaceAttestation({runtime,environmentId,verifyBinding,
  function eligible(f){return !!f&&id(f.ownerId)&&id(f.deviceId)&&f.storageHealthy===true&&f.transitioning===false&&f.pausedAfterErase===false&&typeof f.lastSyncAt==='string'&&Number.isFinite(Date.parse(f.lastSyncAt))}
  function signal(){runtime.events.dispatchEvent(new Event('connectedWorkspace:changed'))}
  function invalidate(){serial++;binding=null;signal()}
+ let previousActor=actor();
  function identityChanged(){
-  // A restore/sign-out/switch invalidates attestation even if the
-  // same owner eventually returns. Do not silently revive old proof.
-  if(binding&&actor()!==binding.ownerId)invalidate();
-  else if(!actor())serial++;
+  // Fence an in-flight verifier too, not only a published binding.
+  // A/B/A must not resurrect evidence from a prior selected account.
+  const next=actor();
+  if(next!==previousActor){previousActor=next;invalidate()}
  }
  function read(){
   if(closed||!binding)return null;
