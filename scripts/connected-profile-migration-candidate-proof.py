@@ -197,8 +197,13 @@ with psycopg2.connect(db) as conn:
         migration_dir=Path(os.environ["LOCAL_STACK"])/"migration-output"
         candidates=list(migration_dir.glob("*_connected_identity_foundation.sql"))
         require(len(candidates)==1,"CLI-generated migration required")
-        migration=candidates[0].read_text()
-        q.execute(migration)
+        # CLI replay on the already reproduced legacy database. The CLI
+        # records the migration in its local ledger rather than raw SQL only.
+        from connected_migration_replay import replay
+        replay(candidates[0],Path(os.environ["LOCAL_STACK"]),db)
+        q.execute("select count(*) from supabase_migrations.schema_migrations where version=%s",(candidates[0].name.split("_",1)[0],))
+        require(q.fetchone()[0]==1,"generated migration recorded exactly once")
+        print("CONNECTED_CLI_MIGRATION_LEDGER_PASS",flush=True)
         q.execute("select enabled,expected_issuer from connected_identity_private.rollout_control where singleton")
         require(q.fetchone()==(False,None),"migration defaults closed")
         q.execute("select (select count(*) from connected_identity_private.entitlements),(select count(*) from connected_identity_private.profiles),(select count(*) from connected_identity_private.tester_allowlist)")

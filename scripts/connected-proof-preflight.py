@@ -11,6 +11,9 @@ for name in (
     "connected-profile-migration-candidate-proof.py",
     "connected_legacy_services_proof.py",
     "connected_local_jwt_proof.py",
+    "connected-generate-migration.py",
+    "connected_migration_replay.py",
+    "connected-hosted-preflight-compare.py",
 ):
     py_compile.compile(str(root / name), doraise=True)
 

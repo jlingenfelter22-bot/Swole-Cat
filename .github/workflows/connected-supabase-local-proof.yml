@@ -76,7 +76,7 @@ jobs:
         run: |
           supabase start --help
           # This proof needs Postgres, Auth, PostgREST, and Kong, not the full UI stack.
-          if ! supabase start --exclude studio,imgproxy,logflare,vector,realtime,supavisor > stack-start.log 2>&1; then
+          if ! supabase start --exclude studio,imgproxy,logflare,vector,realtime,supavisor,mailpit > stack-start.log 2>&1; then
             echo "Local stack startup failed; sanitized diagnostic lines:"
             python - <<'PY'
           import re

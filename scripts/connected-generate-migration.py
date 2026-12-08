@@ -42,5 +42,5 @@ files[0].unlink()
 # Header only: retain all tested SQL, including transaction and notification.
 sql=sql.replace("-- Phase 07 REVIEW CANDIDATE, disposable validation only. NOT a production migration.","-- Connected identity foundation: REVIEW CANDIDATE. Do not deploy before release gates.",1)
 (output/name).write_text(sql)
-(output/"manifest.json").write_text(json.dumps({"filename":name,"sha256":hashlib.sha256(sql.encode()).hexdigest(),"source_sha256":hashlib.sha256(source.read_bytes()).hexdigest(),"source_commit":os.environ.get("GITHUB_SHA"),"status":"review candidate; upload only after real-provider proof passes"},indent=2)+"\n")
+(output/"manifest.json").write_text(json.dumps({"filename":name,"sha256":hashlib.sha256(sql.encode()).hexdigest(),"source_sha256":hashlib.sha256(source.read_bytes()).hexdigest(),"source_commit":subprocess.check_output(["git","rev-parse","HEAD"],cwd=source.parent,text=True).strip(),"status":"review candidate; upload only after real-provider proof passes"},indent=2)+"\n")
 print("CONNECTED_MIGRATION_CANDIDATE_GENERATED",name)
