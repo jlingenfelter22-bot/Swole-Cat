@@ -1,0 +1,23 @@
+# Phase 07 migration preparation (2026-12-08)
+
+REVIEW CANDIDATE ONLY. Separate Git branch from fcfaac78 to avoid cancelling Phase 06e CI, not a second Supabase project. Do not deploy or merge yet.
+
+## Read-only reconciliation evidence
+
+All three hosted migration ledger SQL texts match repository files after removing line comments, normalizing whitespace and ignoring final semicolon. Backup version matches 20261004150339. Sharing hosted 20261006155045 vs repo 20261006153500 and deny hosted 20261006155143 vs repo 20261006155300 are timestamp differences in this comparison. Sync 20261005 is absent from ledger; actual live differences recorded in D121/D122 remain authoritative. Never replay old migrations on production. No ledger changes.
+
+## Candidate
+
+Private global rollout switch defaults false, separate UUID tester allowlist defaults disabled with expiry. Five existing Auth/session-bound profile RPCs check gate after acquiring advisory fence; discovery target must also pass gate and entitlement. Statement-level gate write triggers share existing lock. RLS and explicit privilege revocation; no ordinary client access to controls. No new account, billing integration or changes to legacy tables. Disable gate to roll back while retaining profiles. Client gate and future Friends/session gates still required.
+
+Local proof candidate extends Phase 06e real-provider script with initial closed state, excluded user, allowlist without entitlement, expiry, kill switch and retained profile. Run only in disposable stack with loopback guard. Not executed yet. This file is not a generated migration. 
+
+## Release gates
+
+- Exact Phase 06d/e CI green; resolve local startup before advancing. Do not cancel active compatibility validation.
+- Reconcile ledger and observed live sync schema in reviewed non-destructive plan. No blind db push. Verify database recovery point and separate storage recovery; current connector does not expose backup inventory.
+- Execute candidate proof with actual provider, add concurrent revocation tests, expired/wrong issuer token tests, security advisors, storage bytes and plan-share endpoint tests. Verify version parity. Generate permanent migration through pinned CLI only after validation. Current CI pins 2.75.0; CLI v3 behavior/config differs (https://supabase.com/changelog.md).
+- Deploy additive reviewed schema only to existing hosted project, initially closed and with no seeded accounts or entitlements. Explicit schema exposure review, client gate, old-client compatibility and restricted real-device testing required.
+- Rollback disable/revoke with forward correction, never drop existing data.
+
+No hosted mutations, user row reads, new hosted project, release or billing changes.
