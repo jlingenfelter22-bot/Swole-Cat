@@ -27,14 +27,14 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
  dialog.append(title,status,error,form,actions,social,el('p','Your existing account, workouts and private history stay unchanged.'),close);
  document.body.append(dialog);
  const style=el('style');style.textContent='#connectedProfileGate [hidden]{display:none!important}#connectedProfileGate label{display:block;margin:8px 0}#connectedProfileGate button{min-height:44px;margin:4px 4px 4px 0}#connectedProfileGate p{overflow-wrap:anywhere}';document.head.append(style);
- let epoch=0,renderVersion=0,opened=null,destination=null,busy=false,approved=false;
+ let epoch=0,profileVersion=0,friendsVersion=0,opened=null,destination=null,busy=false,approved=false;
  const same=(a,b)=>a===null?b===null:!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
  const valid=n=>dialog.open&&n===epoch&&same(opened,getIdentity());
  const action=(parent,label,fn)=>{const b=el('button',label,'btn secondary');b.type='button';b.addEventListener('click',fn);parent.append(b);return b};
- function clear(){renderVersion++;form.reset();form.hidden=true;actions.replaceChildren();social.replaceChildren();social.hidden=true;error.textContent=''}
+ function clear(){profileVersion++;friendsVersion++;form.reset();form.hidden=true;actions.replaceChildren();social.replaceChildren();social.hidden=true;error.textContent=''}
  function renderFriends(n,s){
   if(!valid(n)||!approved)return;
-  const view=++renderVersion,allowed=()=>valid(n)&&approved&&view===renderVersion;
+  const view=++friendsVersion,allowed=()=>valid(n)&&approved&&view===friendsVersion;
   social.replaceChildren();social.hidden=false;
   social.append(el('h3','Friends'));
   if(s.busy){social.append(el('p','Checking connections…'));return}
@@ -60,13 +60,13 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
  }
  const render=(n,s)=>{
   if(!valid(n))return;
-  renderVersion++;
+  profileVersion++;
   actions.replaceChildren();form.hidden=s.phase!=='create'||s.busy;fields.disabled=s.busy;error.textContent=s.error||'';
   if(s.phase!=='profile'||s.busy){approved=false;social.hidden=true;social.replaceChildren()}
   title.textContent=s.phase==='create'?'Welcome to Connected':'Connected';
   status.textContent=s.busy?'Checking your Connected profile…':({create:'Choose your unique username. This is the name your friends will see. No additional sign-in is required.',disabled:'Connected is disabled for this account.',unavailable:'Connected access is unavailable. You can continue tracking workouts offline.','refresh-required':'Your profile is not confirmed. Refresh before continuing.','signed-out':'Sign in to your cloud account to use Connected.',idle:'Checking your profile.',profile:'Your Connected profile is ready.'})[s.phase]||'Check your profile.';
   if(!s.busy){
-   const view=renderVersion,allowed=()=>valid(n)&&view===renderVersion&&!busy;
+   const view=profileVersion,allowed=()=>valid(n)&&view===profileVersion&&!busy;
    if(s.phase==='disabled')action(actions,'Enable Connected (private)',()=>{if(allowed())void mutate(n,()=>profileFlow.setParticipation(true))});
    if(s.phase==='signed-out'&&onSignIn)action(actions,'Sign in',()=>{if(allowed()){closeView();onSignIn()}});
    if(s.phase!=='signed-out')action(actions,'Refresh profile',()=>{if(allowed())void check(n)});
@@ -90,7 +90,7 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
  }
  async function check(n){
   if(!valid(n)||busy)return;
-  renderVersion++;approved=false;social.hidden=true;social.replaceChildren();busy=true;form.hidden=true;actions.replaceChildren();status.textContent='Checking your Connected profile…';
+  profileVersion++;friendsVersion++;approved=false;social.hidden=true;social.replaceChildren();busy=true;form.hidden=true;actions.replaceChildren();status.textContent='Checking your Connected profile…';
   try{
    // A closed dialog may have left a request in flight. Reopening must
    // not strand a busy view or replay a create. Wait for settlement, then
@@ -106,7 +106,7 @@ function mountConnectedProfileGate({getIdentity,profileFlow,friendsFlow,onSignIn
  }
  async function mutate(n,fn){
   if(!valid(n)||busy)return;
-  renderVersion++;busy=true;fields.disabled=true;actions.replaceChildren();error.textContent='';
+  profileVersion++;friendsVersion++;approved=false;social.hidden=true;social.replaceChildren();busy=true;fields.disabled=true;actions.replaceChildren();error.textContent='';
   try{await fn();if(valid(n))await finish(n)}finally{if(n===epoch){busy=false;fields.disabled=false}}
  }
  function open(next='friends'){
