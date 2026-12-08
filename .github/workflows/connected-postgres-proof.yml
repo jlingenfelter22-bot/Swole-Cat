@@ -67,6 +67,8 @@ jobs:
         run: python scripts/connected-session-postgres-proof.py
       - name: Test Connected identity contract
         run: node scripts/connected-identity-contract-stress.mjs
+      - name: Test Connected runtime identity and workspace transition bridge
+        run: node scripts/connected-identity-bridge-stress.mjs
       - name: Test database-backed Connected profile and discovery
         run: python scripts/connected-identity-postgres-proof.py
       - name: Test Connected profile onboarding and owner-bound transport flow
