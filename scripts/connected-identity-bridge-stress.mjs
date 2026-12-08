@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createConnectedIdentityBridge} from '../src/connected/identity-bridge.mjs';
+import {createConnectedRuntimeIdentityBridge} from '../src/connected/runtime-identity-bridge.mjs';
 const events=new EventTarget();
 const env='connected-test';
 const signed=owner=>({status:'signed_in',signedIn:true,configured:true,providerReady:true,user:{id:owner,email:'private@example.test',displayName:'Not the username'},environmentId:env});
@@ -66,3 +67,33 @@ assert(changes.some(x=>x.reason==='transition'));assert(changes.some(x=>x.reason
 bridge.close();auth=signed('A');notify();assert.equal(bridge.getIdentity(),null);
 assert.throws(()=>bridge.assertCurrent(final),{code:'STALE_IDENTITY'});
 console.log('CONNECTED_IDENTITY_BRIDGE_WORKSPACE_FENCE_PASS');
+
+// Existing runtime contract: config and identity services are read-only;
+// unknown workspace ownership cannot be filled in from a signed-in account.
+const runtimeEvents=new EventTarget();
+const expectedProviderUrl='https://isolated.example.test';
+const expectedPublishableKey='sb_publishable_fixture';
+let config={provider:'supabase',configured:true,supabaseUrl:expectedProviderUrl,supabasePublishableKey:expectedPublishableKey};
+let snapshot=signed('A'),verified=null;
+const runtime={events:runtimeEvents,getService(name){
+ if(name==='cloudConfig')return {read:()=>config};
+ if(name==='identity')return {snapshot:()=>snapshot};
+ throw Error('Unexpected service: '+name);
+}};
+const options={runtime,environmentId:env,expectedProviderUrl,expectedPublishableKey,readVerifiedWorkspace:()=>verified,makeGeneration:()=> 'runtime-fixture'};
+assert.throws(()=>createConnectedRuntimeIdentityBridge({...options,expectedPublishableKey:'service_role'}));
+assert.throws(()=>createConnectedRuntimeIdentityBridge({...options,expectedProviderUrl:'https://isolated.example.test/path'}));
+const adapter=createConnectedRuntimeIdentityBridge(options);
+assert.equal(adapter.getIdentity(),null);
+verified=workspace('A','verified-a');runtimeEvents.dispatchEvent(new Event('connectedWorkspace:changed'));
+const owner=adapter.getIdentity();assert.equal(owner.ownerId,'A');
+config={...config,supabaseUrl:'https://wrong.example.test'};
+assert.equal(adapter.getIdentity(),null);
+config={...config,supabaseUrl:expectedProviderUrl,supabasePublishableKey:'sb_publishable_wrong'};
+assert.equal(adapter.getIdentity(),null);
+config={...config,supabasePublishableKey:expectedPublishableKey};
+assert.notEqual(adapter.getIdentity().generation,owner.generation);
+snapshot={...snapshot,status:'deleting_account'};
+assert.equal(adapter.getIdentity(),null);
+adapter.close();
+console.log('CONNECTED_RUNTIME_IDENTITY_BRIDGE_PASS');
