@@ -300,6 +300,7 @@ function cloudApplyPreparedRestore(){
   syncAssertWorkspaceUnit(swoleCatCloudRestoreCandidate.state.profile.unit);
   if(!createPreImportSnapshot())throw new Error('Restore canceled because Swole Cat could not create the required local safety snapshot.');
   const oldState=state,oldBlocked=storageWriteBlocked;
+  SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:invalidated'));
   try{
     state=cloneData(swoleCatCloudRestoreCandidate.state);
     storageWriteBlocked=false;
