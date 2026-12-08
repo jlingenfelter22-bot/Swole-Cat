@@ -13,3 +13,7 @@ Integrated staged provenance boundary after exact 9914957 provider and cumulativ
 ## D142 core boundary
 
 D141 full CI passed. Actual core save now delegates to an optional lifecycle service when present, with exactly-once private callback and distinction between committed write and optional bookkeeping error. Destructive replacements use synchronous beforeReplacement confirmation, not event-only invalidation. No default service registration; no live activation. VM boundary tests pending. The future trusted service must implement synchronous suspend that closes in-memory access and attempts persistent invalidation, plus shared writer coordination, digest and lineage sourcing, independent restart/legacy adoption review. Incoming cloud changes conservatively invalidate rather than silently extend ownership. No claim of comprehensive real-device verification; further audit of every writer and startup recovery required.
+
+## D143 lifecycle composition
+
+Provider suite green; cumulative failure at legacy test expecting implicit return of Connected authority after refused sign-out. Explicit invalidation requires independent fresh review, private state unchanged. Updated regression accordingly. Added optional lifecycle service composing provenance with exact synchronous digest and writer assertion, explicit review/resume only, no automatic adoption. Test uses actual core gateway extracted into VM and real module with simulated storage/evidence. No default registration. Production verifier, writer lease and legacy adoption remain incomplete. CI pending.

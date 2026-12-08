@@ -562,6 +562,12 @@ backend.fail=true;
 const rejectedExit=accountApp.identity.signOut();
 assert.equal(bridge.getIdentity(),null,'exit must block before the first network await');
 await assert.rejects(rejectedExit,/offline/);
+// Beginning an account exit now durably invalidates prior workspace review.
+// A refused exit preserves private state but cannot restore old authority.
+assert.equal(bridge.getIdentity(),null);
+assert.equal(accountApp.identity.snapshot().user.id,'sync-user-1');
+assert.equal(accountApp.w.localStorage.getItem('overload_v3'),rawA);
+await attestation.attest();
 assert.equal(bridge.getIdentity().ownerId,'sync-user-1');
 assert.notEqual(bridge.getIdentity().generation,beforeRefusedExit.generation);
 assert.equal(accountApp.identity.snapshot().user.id,'sync-user-1');

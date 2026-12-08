@@ -83,6 +83,8 @@ jobs:
         run: node scripts/connected-durable-workspace-provenance-stress.mjs
       - name: Test optional core storage lifecycle boundary
         run: node scripts/connected-core-storage-lifecycle-stress.mjs
+      - name: Test composed workspace lifecycle against actual save gateway
+        run: node scripts/connected-workspace-lifecycle-stress.mjs
       - name: Test Connected friendship requests and privacy graph
         run: python scripts/connected-friends-postgres-proof.py
       - name: Test Connected Friends controller and accepted partner picker
