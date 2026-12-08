@@ -104,7 +104,7 @@ begin
  if not connected_identity_private.eligible(actor) then raise exception 'access denied' using errcode='42501'; end if;
  select * into p from connected_identity_private.profiles where owner_id=actor for update;
  if not found or not p.opted_in then raise exception 'access denied' using errcode='42501'; end if;
- if p_revision is distinct from p.revision then raise exception 'stale revision' using errcode='40001'; end if;
+ if p_revision is distinct from p.revision then raise exception 'stale revision' using errcode='PT409'; end if;
  if p_discoverable is null then raise exception 'explicit privacy choice required' using errcode='22023'; end if;
  update connected_identity_private.profiles set discoverable=p_discoverable,revision=revision+1
  where owner_id=actor returning * into p;
@@ -120,7 +120,7 @@ begin
  if p_enabled and not connected_identity_private.eligible(actor) then raise exception 'access denied' using errcode='42501'; end if;
  select * into p from connected_identity_private.profiles where owner_id=actor for update;
  if not found then raise exception 'access denied' using errcode='42501'; end if;
- if p_revision is distinct from p.revision then raise exception 'stale revision' using errcode='40001'; end if;
+ if p_revision is distinct from p.revision then raise exception 'stale revision' using errcode='PT409'; end if;
  if p.opted_in=p_enabled then return connected_identity_private.self_json(p); end if;
  -- Re-enable never silently restores discovery or sharing consent.
  update connected_identity_private.profiles set opted_in=p_enabled,discoverable=false,revision=revision+1
