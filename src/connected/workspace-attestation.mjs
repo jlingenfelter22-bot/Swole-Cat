@@ -3,13 +3,13 @@
 // writes private storage, adopts legacy data or automatically attests a
 // workspace merely because private sync assigned an owner.
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
-export function createWorkspaceAttestation({runtime,environmentId,verifyBinding,makeBinding=()=>globalThis.crypto.randomUUID()}){
+export function createWorkspaceAttestation({runtime,environmentId,verifyBinding,makeBinding=()=>globalThis.crypto.randomUUID(),makeEvent=name=>new Event(name)}){
  if(!id(environmentId)||typeof runtime?.getService!=='function'||!runtime.events?.addEventListener||typeof verifyBinding!=='function')throw Error('Trusted workspace verifier required');
  let binding=null,serial=0,closed=false;
  function facts(){try{return runtime.getService('cloudSync')?.connectedWorkspaceFacts?.()??null}catch{return null}}
  function actor(){try{const a=runtime.getService('identity')?.snapshot?.();return a?.signedIn&&a.status==='signed_in'?a.user?.id:null}catch{return null}}
  function eligible(f){return !!f&&id(f.ownerId)&&id(f.deviceId)&&f.storageHealthy===true&&f.transitioning===false&&f.pausedAfterErase===false&&typeof f.lastSyncAt==='string'&&Number.isFinite(Date.parse(f.lastSyncAt))}
- function signal(){runtime.events.dispatchEvent(new Event('connectedWorkspace:changed'))}
+ function signal(){runtime.events.dispatchEvent(makeEvent('connectedWorkspace:changed'))}
  function invalidate(){serial++;binding=null;signal()}
  let previousActor=actor();
  function identityChanged(){
