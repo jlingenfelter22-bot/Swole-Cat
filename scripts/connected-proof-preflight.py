@@ -10,6 +10,7 @@ for name in (
     "connected-supabase-profile-proof.py",
     "connected-profile-migration-candidate-proof.py",
     "connected_legacy_services_proof.py",
+    "connected_local_jwt_proof.py",
 ):
     py_compile.compile(str(root / name), doraise=True)
 

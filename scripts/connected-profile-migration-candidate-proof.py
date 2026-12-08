@@ -237,18 +237,9 @@ require(ok("mine",tc)=={"eligible":False,"profile":None},"allowlisted without en
 code,_=request("/rest/v1/tester_allowlist?select=*",token=ta,schema="connected_identity_private")
 require(code>=400,"no public tester allowlist access")
 print("CONNECTED_ROLLOUT_DEFAULT_DENY_PASS",flush=True)
-# Local-only signed negative tokens: prove signature matches actual Auth token
-# before using its disposable signing secret. Never print tokens or secret.
-require(header.get("alg")=="HS256","pinned local provider signing algorithm")
-secret=status.get("JWT_SECRET")
-require(isinstance(secret,str) and len(secret)>=32,"disposable local JWT secret")
-def sign_input(value):
-    return base64.urlsafe_b64encode(hmac.new(secret.encode(),value.encode(),hashlib.sha256).digest()).rstrip(b"=").decode()
-signed,signature=ta.rsplit(".",1)
-require(hmac.compare_digest(sign_input(signed),signature),"local signing control matches provider")
-def signed_variant(**changes):
-    unsigned=ta.split(".")[0]+"."+encode_part(dict(claims,**changes))
-    return unsigned+"."+sign_input(unsigned)
+# Use the actual disposable Auth container signing key. Never print it.
+from connected_local_jwt_proof import local_signer
+signed_variant=local_signer(ta,claims,base,db,Path(sys.argv[1]))
 require(ok("mine",signed_variant())=={"eligible":True,"profile":None},"re-signed positive control")
 for changes in ({"iss":"https://wrong-issuer.invalid/auth/v1"},{"exp":int(time.time())-300},{"aud":"other"},{"is_anonymous":True}):
     denied("mine",signed_variant(**changes))

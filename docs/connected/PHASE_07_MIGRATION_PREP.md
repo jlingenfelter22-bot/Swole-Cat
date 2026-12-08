@@ -46,3 +46,5 @@ Exact ec67960 candidate failed before JWT assertions, due to an invalid single-d
 No backup existence, restoration or paid plan is assumed.
 
 D129: restored valid provider workflow from ec67960, with standalone source preflight. d3e1e39 provider run failed before scheduling any jobs; cumulative passed. Candidate SQL named delimiters inspected and paired; actual authorization test remains pending. No production changes.
+
+D130: baseline and preflight green, candidate reached default denial then failed HS256 harness assumption. Algorithm-aware disposable signer added; pending CI, no production changes.
