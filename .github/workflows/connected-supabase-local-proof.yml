@@ -17,6 +17,12 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        proof:
+          - scripts/connected-supabase-profile-proof.py
+          - scripts/connected-profile-migration-candidate-proof.py
     steps:
       - name: Set disposable stack path
         run: echo "LOCAL_STACK=$RUNNER_TEMP/connected-local-stack" >> "$GITHUB_ENV"
@@ -86,8 +92,10 @@ jobs:
           supabase status --help
           supabase status -o json > stack-status.json
           chmod 600 stack-status.json
-      - name: Prove authenticated profile authorization
-        run: python scripts/connected-supabase-profile-proof.py "$LOCAL_STACK/stack-status.json"
+      - name: Prove authenticated profile authorization and coexistence
+        env:
+          PROOF_SCRIPT: ${{ matrix.proof }}
+        run: python "$PROOF_SCRIPT" "$LOCAL_STACK/stack-status.json"
       - name: Stop disposable stack
         if: always()
         run: |
