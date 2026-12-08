@@ -1,0 +1,29 @@
+"""Local-only source preflight: compile Python and check SQL dollar delimiters.
+This is not a SQL parser or a replacement for execution against Postgres.
+"""
+from pathlib import Path
+import re
+import py_compile
+
+root = Path(__file__).resolve().parent
+for name in (
+    "connected-supabase-profile-proof.py",
+    "connected-profile-migration-candidate-proof.py",
+    "connected_legacy_services_proof.py",
+):
+    py_compile.compile(str(root / name), doraise=True)
+
+dollar = re.escape(chr(36))
+for name in (
+    "connected-supabase-profile-local.sql",
+    "connected-profile-migration-candidate.sql",
+):
+    source = (root / "fixtures" / name).read_text()
+    bare = r"(?im)\bas[ \t]+" + dollar + r"[ \t]*$|^\s*" + dollar + ";"
+    if re.search(bare, source):
+        raise SystemExit(name + ": bare SQL dollar delimiter")
+    tags = re.findall(dollar + r"(?:[A-Za-z_][A-Za-z_0-9]*)?" + dollar, source)
+    if not tags or any(tags.count(tag) % 2 for tag in set(tags)):
+        raise SystemExit(name + ": unmatched SQL dollar delimiter")
+    print(name + ": delimiter preflight passed")
+print("CONNECTED_SOURCE_PREFLIGHT_PASS")

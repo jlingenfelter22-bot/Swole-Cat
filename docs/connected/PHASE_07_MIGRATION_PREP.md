@@ -44,3 +44,5 @@ Exact ec67960 candidate failed before JWT assertions, due to an invalid single-d
 4. Reconcile legacy migration ledger in a separately reviewed plan using verified SQL matches and live sync drift. Avoid blindly replaying existing DDL. Prepare a fresh disposable replay of the additive migration, catalog/advisor review, fail-closed controls and post-migration legacy compatibility. Keep hosted rollout off until approved.
 
 No backup existence, restoration or paid plan is assumed.
+
+D129: restored valid provider workflow from ec67960, with standalone source preflight. d3e1e39 provider run failed before scheduling any jobs; cumulative passed. Candidate SQL named delimiters inspected and paired; actual authorization test remains pending. No production changes.
