@@ -597,6 +597,7 @@ async function syncPullRemote(ownerId,local){
     }
 
     if(changedState){
+      connectedWorkspaceBeforeReplacement('cloud-pull');
       state=normalizeState(state);
       if(!save())throw new Error(lastStorageError||'Could not save synchronized data locally.');
     }else state=previousState;
@@ -746,6 +747,7 @@ async function syncPrepareAccountExit(ownerId){
   if(syncForeignAccountBlocked(ownerId))throw new Error('Local data does not belong to this cloud account. Export it before attempting an account switch.');
   const pending=syncReadAccountExitPending();
   if(pending)throw new Error('An earlier account switch needs recovery before you can sign out again.');
+  connectedWorkspaceBeforeReplacement('account-exit');
   swoleCatSyncAccountExitInProgress=true;
   SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:changed'));
   if(swoleCatSyncAutoTimer){clearTimeout(swoleCatSyncAutoTimer);swoleCatSyncAutoTimer=null;}
@@ -808,6 +810,7 @@ function syncCompleteAccountExit(){
   }
   const originalState=state,originalSync=syncLoadLocal();
   try{
+    connectedWorkspaceBeforeReplacement('account-exit-cleanup');
     state=freshState();
     if(!save({syncRelevant:false}))throw new Error(lastStorageError||'Could not save the empty signed-out workspace.');
     const next=syncSaveLocal({...syncDefaultLocal(),pausedAfterErase:false});
@@ -886,6 +889,7 @@ async function cloudSyncResolveConflict(key,choice){
     delete local.conflicts[key];
     swoleCatSyncApplyingRemote=true;
     try{
+      connectedWorkspaceBeforeReplacement('cloud-conflict-resolution');
       state=normalizeState(state);
       if(!save())throw new Error(lastStorageError||'Could not save the cloud version locally.');
     }catch(error){state=previousState;throw error;}

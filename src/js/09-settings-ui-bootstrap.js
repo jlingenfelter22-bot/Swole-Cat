@@ -191,8 +191,8 @@ function importBackup(file,input=null){
      return;
    }
    const oldState=state,oldBlocked=storageWriteBlocked;
-   SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:invalidated'));
    try{
+     connectedWorkspaceBeforeReplacement('local-import');
      state=candidate;
      storageWriteBlocked=false;
      recoverySnapshotWritten=false;
@@ -210,6 +210,7 @@ function importBackup(file,input=null){
  r.readAsText(file);
 }
 function resetAll(){closeModal();confirmAction('Erase all local data?','This permanently removes every workout, routine, custom exercise, favorite, bodyweight entry, setting, recovery snapshot, and pre-import snapshot stored by Swole Cat on this device.',()=>{
+ try{connectedWorkspaceBeforeReplacement('erase-local')}catch(error){alert(error?.message||String(error));return}
  try{swoleCatStorage.removeItem(LSKEY);swoleCatStorage.removeItem(RECOVERYKEY);swoleCatStorage.removeItem(IMPORTSNAPSHOTKEY)}catch(e){}
  SwoleCatRuntime.getService('cloudSync')?.resetLocalMetadata?.();
  storageWriteBlocked=false;recoveredFromSnapshot=false;startupStorageNotice='';lastStorageError='';recoverySnapshotWritten=false;

@@ -283,6 +283,38 @@ function renderNavigationView(id){
  navigationRenderRevision[id]=stateRevision;
 }
 
+// Optional Connected lifecycle boundary. Ordinary builds register no service.
+function connectedWorkspaceBeforeReplacement(reason){
+ const service=SwoleCatRuntime.getService('connectedWorkspaceLifecycle');
+ if(service){
+   if(typeof service.beforeReplacement!=='function'||service.beforeReplacement(reason)!==true)
+     throw new Error('Could not safely invalidate Connected workspace verification. No data was replaced.');
+ }
+ SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:invalidated'));
+}
+function writeCorePrimaryState(serialized){
+ const service=SwoleCatRuntime.getService('connectedWorkspaceLifecycle');
+ if(!service){swoleCatStorage.setItem(LSKEY,serialized);return}
+ let attempted=false,committed=false,open=true,writeError=null;
+ function commit(){
+   if(!open||attempted)throw new Error('Core save callback already closed or used');
+   attempted=true;
+   try{swoleCatStorage.setItem(LSKEY,serialized);committed=true;return true}
+   catch(error){writeError=error;throw error}
+ }
+ try{
+   if(typeof service.writeOrdinary!=='function'||service.writeOrdinary(serialized,commit)!==true||!committed)
+     throw new Error('Connected save continuity unavailable');
+ }catch(error){
+   // Suspend optional Connected access, never report a committed private
+   // write as failed or replay a write with an uncertain acknowledgement.
+   try{service.suspend?.()}catch(ignore){}
+   if(attempted){if(!committed)throw writeError||error;return}
+   // No private write was attempted. Ordinary offline training must remain
+   // available; a suspended verifier cannot claim the resulting snapshot.
+   commit();
+ }finally{open=false}
+}
 function save(options={}){
  if(storageWriteBlocked)return false;
  let rollbackConnectedProof=null;
@@ -300,7 +332,7 @@ function save(options={}){
    state.meta.lastSavedAt=new Date().toISOString();
    if(connectedLocalProofHooks)rollbackConnectedProof=connectedLocalProofHooks.beforeSave(state);
    const serialized=JSON.stringify(state);
-   swoleCatStorage.setItem(LSKEY,serialized);
+   writeCorePrimaryState(serialized);
    rollbackConnectedProof=null;
    stateRevision++;
    lastStorageError='';
@@ -369,7 +401,7 @@ function restorePreImportSnapshot(){
      const restored=normalizeState(JSON.parse(box.raw));
      syncAssertWorkspaceUnit(restored.profile.unit);
      const current=state;
-     SwoleCatRuntime.events.dispatchEvent(new CustomEvent('connectedWorkspace:invalidated'));
+     connectedWorkspaceBeforeReplacement('pre-import-restore');
      state=restored;storageWriteBlocked=false;
      if(!save()){state=current;throw new Error(lastStorageError||'Local storage write failed.')}
      closeModal();renderHome();showToast('Pre-import snapshot restored');
@@ -383,6 +415,7 @@ function storageHealthText(){
 }
 function clearUnreadableLocalData(){
  confirmAction('Erase unreadable local data?','Only use this if you do not have a backup you want to restore. The unreadable local Swole Cat record will be permanently replaced with a fresh empty state.',()=>{
+   try{connectedWorkspaceBeforeReplacement('erase-unreadable')}catch(error){alert(error?.message||String(error));return}
    try{
      swoleCatStorage.removeItem(LSKEY);
      swoleCatStorage.removeItem(RECOVERYKEY);
