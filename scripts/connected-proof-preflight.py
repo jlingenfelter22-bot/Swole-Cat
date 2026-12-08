@@ -14,6 +14,7 @@ for name in (
     "connected-generate-migration.py",
     "connected_migration_replay.py",
     "connected-hosted-preflight-compare.py",
+    "connected-legacy-history-replay.py",
 ):
     py_compile.compile(str(root / name), doraise=True)
 

@@ -23,6 +23,7 @@ jobs:
         proof:
           - scripts/connected-supabase-profile-proof.py
           - scripts/connected-profile-migration-candidate-proof.py
+          - scripts/connected-legacy-history-replay.py
     steps:
       - name: Set disposable stack path
         run: echo "LOCAL_STACK=$RUNNER_TEMP/connected-local-stack" >> "$GITHUB_ENV"
@@ -40,6 +41,8 @@ jobs:
         with:
           version: 2.75.0
       - name: Initialize disposable stack outside repository
+        env:
+          PROOF_SCRIPT: ${{ matrix.proof }}
         run: |
           mkdir -p "$LOCAL_STACK"
           cd "$LOCAL_STACK"
@@ -50,6 +53,10 @@ jobs:
           cp "$GITHUB_WORKSPACE/supabase/functions/plan-share/index.ts" supabase/functions/plan-share/index.ts
           # Mirror hosted plan-share verify_jwt=false; function enforces creation auth.
           printf '\n[functions.plan-share]\nverify_jwt = false\n' >> supabase/config.toml
+          # Historical replay begins with only the provider's default schemas.
+          if test "$PROOF_SCRIPT" = scripts/connected-legacy-history-replay.py; then
+            mkdir -p supabase/migrations
+          else
           # PostgREST requires every configured schema to exist at startup.
           # Create only an empty, ungranted namespace before service startup.
           supabase migration new --help
@@ -71,6 +78,7 @@ jobs:
           assert 'connected_identity_private' not in c['api']['schemas']
           assert c['auth']['email']['enable_confirmations'] is False
           PY
+          fi
       - name: Start actual local Auth and Data API
         working-directory: ${{ env.LOCAL_STACK }}
         run: |
@@ -99,6 +107,7 @@ jobs:
           supabase status -o json > stack-status.json
           chmod 600 stack-status.json
       - name: Check actual local plan-share endpoint readiness
+        if: matrix.proof != 'scripts/connected-legacy-history-replay.py'
         run: |
           python - <<'PY'
           import time, urllib.request, urllib.error
@@ -126,6 +135,14 @@ jobs:
           name: connected-identity-reviewed-candidate
           path: ${{ env.LOCAL_STACK }}/migration-output/
           if-no-files-found: error
+          retention-days: 14
+      - name: Upload historical reconciliation report
+        if: always() && matrix.proof == 'scripts/connected-legacy-history-replay.py'
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-legacy-reconciliation-report
+          path: ${{ env.LOCAL_STACK }}/legacy-reconciliation-report/
+          if-no-files-found: warn
           retention-days: 14
       - name: Stop disposable stack
         if: always()

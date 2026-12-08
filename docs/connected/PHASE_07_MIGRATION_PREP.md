@@ -52,3 +52,5 @@ D130: baseline and preflight green, candidate reached default denial then failed
 D132: enhanced security PASS at 855f1c6; D131 preflight re-run matches hosted baseline exactly. Disposable CLI-generated migration candidate workflow added, full provider proof targets generated file, only successful proof uploads SQL and hashes. Pending execution; no permanent deployment or migration ledger change. Separate fresh CLI replay and advisors, history alignment and recovery required.
 
 D133: baseline and regression passed; candidate container startup failed binding mail port 54324. Exclude unused mailpit using CLI help-supported name. Generated candidate now replayed with local CLI and exact ledger check plus repeat up, rather than raw SQL only. No live changes, no verified artifact yet.
+
+D135: generated migration and local CLI replay fully validated at 87e8181, artifact 16214819471. Integrated separate historical replay matrix, pending results. See PHASE_07F_HISTORY_RECONCILIATION.md. No hosted mutation.
