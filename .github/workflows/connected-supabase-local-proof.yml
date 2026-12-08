@@ -55,7 +55,26 @@ jobs:
         working-directory: ${{ env.LOCAL_STACK }}
         run: |
           supabase start --help
-          supabase start > stack-start.log 2>&1 || { echo "Local stack startup failed"; exit 1; }
+          # This proof needs Postgres, Auth, PostgREST, and Kong, not the full UI stack.
+          if ! supabase start --exclude studio,imgproxy,edge-runtime,logflare,vector,realtime,supavisor > stack-start.log 2>&1; then
+            echo "Local stack startup failed; sanitized diagnostic lines:"
+            python - <<'PY'
+          import re
+          from pathlib import Path
+          lines = Path("stack-start.log").read_text(errors="replace").splitlines()
+          for line in lines:
+              if not re.search(r"error|fail|unhealthy|denied|timeout|no space|not found|rate limit|unable|conflict|refused", line, re.I):
+                  continue
+              if re.search(r"password|secret|token|authorization|api[_ -]?key|jwt|postgres(?:ql)?://", line, re.I):
+                  print("[credential-related diagnostic redacted]")
+                  continue
+              line = re.sub(r"https?://\S+", "[URL redacted]", line)
+              print(line[:400])
+          PY
+            docker ps -a --format '{{.Names}} {{.Status}}'
+            docker system df
+            exit 1
+          fi
           supabase status --help
           supabase status -o json > stack-status.json
           chmod 600 stack-status.json
