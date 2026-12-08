@@ -6,7 +6,7 @@ create schema connected_identity_api;
 revoke all on schema connected_identity_private from public,anon,authenticated;
 revoke all on schema connected_identity_api from public,anon,authenticated;
 grant usage on schema connected_identity_api, connected_identity_private to authenticated;
-alter default privileges revoke execute on functions from public;
+-- Explicit per-schema/per-function revokes below; never change global defaults.
 
 create table connected_identity_private.entitlements(
  owner_id uuid primary key references auth.users(id) on delete cascade,
