@@ -219,6 +219,17 @@ denied("mine",ta,"42501")
 allow(a)
 allow(b)
 rollout_switch(True)
+denied("mine",ta,"42501") # missing issuer remains fail-closed
+import base64
+import hashlib
+import hmac
+def decode_part(part):
+    return json.loads(base64.urlsafe_b64decode(part+"="*(-len(part)%4)))
+def encode_part(value):
+    return base64.urlsafe_b64encode(json.dumps(value,separators=(",",":")).encode()).rstrip(b"=").decode()
+header,claims=map(decode_part,ta.split(".")[:2])
+require(isinstance(claims.get("iss"),str) and claims["iss"].endswith("/auth/v1"),"actual provider issuer")
+rollout_admin("update connected_identity_private.rollout_control set expected_issuer=%s where singleton",(claims["iss"],))
 denied("mine",tc,"42501")
 allow(c)
 require(ok("mine",ta)=={"eligible":True,"profile":None},"fresh eligible owner")
@@ -226,6 +237,45 @@ require(ok("mine",tc)=={"eligible":False,"profile":None},"allowlisted without en
 code,_=request("/rest/v1/tester_allowlist?select=*",token=ta,schema="connected_identity_private")
 require(code>=400,"no public tester allowlist access")
 print("CONNECTED_ROLLOUT_DEFAULT_DENY_PASS",flush=True)
+# Local-only signed negative tokens: prove signature matches actual Auth token
+# before using its disposable signing secret. Never print tokens or secret.
+require(header.get("alg")=="HS256","pinned local provider signing algorithm")
+secret=status.get("JWT_SECRET")
+require(isinstance(secret,str) and len(secret)>=32,"disposable local JWT secret")
+def sign_input(value):
+    return base64.urlsafe_b64encode(hmac.new(secret.encode(),value.encode(),hashlib.sha256).digest()).rstrip(b"=").decode()
+signed,signature=ta.rsplit(".",1)
+require(hmac.compare_digest(sign_input(signed),signature),"local signing control matches provider")
+def signed_variant(**changes):
+    unsigned=ta.split(".")[0]+"."+encode_part(dict(claims,**changes))
+    return unsigned+"."+sign_input(unsigned)
+require(ok("mine",signed_variant())=={"eligible":True,"profile":None},"re-signed positive control")
+for changes in ({"iss":"https://wrong-issuer.invalid/auth/v1"},{"exp":int(time.time())-300},{"aud":"other"},{"is_anonymous":True}):
+    denied("mine",signed_variant(**changes))
+    denied("create_profile",signed_variant(**changes),p_handle="blocked_token",p_opt_in=True,p_discoverable=False)
+require(ok("mine",ta)["profile"] is None,"invalid token attempts leave profile absent")
+# Wrong configured issuer must also fail closed, even for an actual token.
+rollout_admin("update connected_identity_private.rollout_control set expected_issuer=%s where singleton",("https://wrong-issuer.invalid/auth/v1",))
+denied("mine",ta,"42501")
+rollout_admin("update connected_identity_private.rollout_control set expected_issuer=%s where singleton",(claims["iss"],))
+require(ok("mine",ta)=={"eligible":True,"profile":None},"configured issuer restored")
+with psycopg2.connect(db) as conn:
+    with conn.cursor() as q:
+        q.execute("""select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace
+          where n.nspname='connected_identity_private' and c.relkind='r'
+          and (not c.relrowsecurity or has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+          or has_table_privilege('anon',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'))""")
+        require(q.fetchone()[0]==0,"all private tables have RLS and no client grants")
+        q.execute("""select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='connected_identity_api' and (p.prosecdef or has_function_privilege('anon',p.oid,'EXECUTE'))""")
+        require(q.fetchone()[0]==0,"exposed RPCs invoker-only and anonymous denied")
+        q.execute("""select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='connected_identity_private' and p.proname in
+          ('token_context_allowed','rollout_allowed','eligible','rollout_write_fence')
+          and (has_function_privilege('authenticated',p.oid,'EXECUTE') or has_function_privilege('anon',p.oid,'EXECUTE'))""")
+        require(q.fetchone()[0]==0,"private helper execution denied")
+print("CONNECTED_TOKEN_CONTEXT_AND_GRANTS_PASS",flush=True)
+
 require(ok("mine",tc)=={"eligible":False,"profile":None},"unentitled owner")
 denied("mine",None)
 denied("mine","not-a-jwt")

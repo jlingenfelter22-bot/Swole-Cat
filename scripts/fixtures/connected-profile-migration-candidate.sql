@@ -43,9 +43,10 @@ revoke all on all tables in schema connected_identity_private from public,anon,a
 -- Default-closed rollout. Separate from paid entitlement.
 create table connected_identity_private.rollout_control(
  singleton boolean primary key default true check(singleton),
- enabled boolean not null default false
+ enabled boolean not null default false,
+ expected_issuer text check(expected_issuer is null or (length(expected_issuer) between 1 and 512 and expected_issuer=btrim(expected_issuer)))
 );
-insert into connected_identity_private.rollout_control values(true,false);
+insert into connected_identity_private.rollout_control(singleton,enabled) values(true,false);
 create table connected_identity_private.tester_allowlist(
  owner_id uuid primary key references auth.users(id) on delete cascade,
  enabled boolean not null default false,
@@ -70,6 +71,24 @@ returns boolean language sql volatile security invoker set search_path='' as $$
  and exists(select 1 from connected_identity_private.tester_allowlist t
  where t.owner_id=p_owner and t.enabled and t.valid_until>clock_timestamp())
 $$;
+
+-- Provider verifies cryptographic signature; additionally bind authenticated
+-- requests to the explicitly configured issuer, audience and expiry.
+-- Null issuer denies all requests even if an operator flips the switch.
+create function connected_identity_private.token_context_allowed()
+returns boolean language sql volatile security invoker set search_path='' as $
+ select coalesce(
+   exists(select 1 from connected_identity_private.rollout_control r
+      where r.singleton and r.enabled and r.expected_issuer=auth.jwt()->>'iss')
+   and auth.jwt()->>'role'='authenticated'
+   and (auth.jwt()->'aud'='"authenticated"'::jsonb or
+        (jsonb_typeof(auth.jwt()->'aud')='array' and auth.jwt()->'aud' ? 'authenticated'))
+   and auth.jwt()->'is_anonymous'='false'::jsonb
+   and case when jsonb_typeof(auth.jwt()->'exp')='number'
+       then (auth.jwt()->>'exp')::numeric > extract(epoch from clock_timestamp())
+       else false end,
+ false)
+$;
 
 create function connected_identity_private.eligible(p_owner uuid)
 returns boolean language sql volatile security invoker set search_path='' as $$
@@ -97,7 +116,7 @@ declare actor uuid:=auth.uid(); p connected_identity_private.profiles%rowtype;
 begin
  if actor is null or not exists(select 1 from auth.sessions s where s.id::text=auth.jwt()->>'session_id' and s.user_id=actor) or coalesce(auth.jwt()->>'is_anonymous','false')<>'false' then raise exception 'access denied' using errcode='42501'; end if;
  perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
- if not connected_identity_private.rollout_allowed(actor) then raise exception 'access denied' using errcode='42501'; end if;
+ if not connected_identity_private.token_context_allowed() or not connected_identity_private.rollout_allowed(actor) then raise exception 'access denied' using errcode='42501'; end if;
  select * into p from connected_identity_private.profiles where owner_id=actor;
  return jsonb_build_object('eligible',connected_identity_private.eligible(actor),
   'profile',case when found then connected_identity_private.self_json(p) else null end);
@@ -108,7 +127,7 @@ declare actor uuid:=auth.uid(); p connected_identity_private.profiles%rowtype; v
 begin
  if actor is null or not exists(select 1 from auth.sessions s where s.id::text=auth.jwt()->>'session_id' and s.user_id=actor) or coalesce(auth.jwt()->>'is_anonymous','false')<>'false' then raise exception 'access denied' using errcode='42501'; end if;
  perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
- if not connected_identity_private.rollout_allowed(actor) then raise exception 'access denied' using errcode='42501'; end if;
+ if not connected_identity_private.token_context_allowed() or not connected_identity_private.rollout_allowed(actor) then raise exception 'access denied' using errcode='42501'; end if;
  if not connected_identity_private.eligible(actor) then raise exception 'access denied' using errcode='42501'; end if;
  if p_opt_in is distinct from true or p_discoverable is null then raise exception 'explicit consent required' using errcode='22023'; end if;
  perform connected_identity_private.check_handle(p_handle);
@@ -134,7 +153,7 @@ declare actor uuid:=auth.uid(); p connected_identity_private.profiles%rowtype;
 begin
  if actor is null or not exists(select 1 from auth.sessions s where s.id::text=auth.jwt()->>'session_id' and s.user_id=actor) or coalesce(auth.jwt()->>'is_anonymous','false')<>'false' then raise exception 'access denied' using errcode='42501'; end if;
  perform pg_catalog.pg_advisory_xact_lock(741003,1);
- if not connected_identity_private.rollout_allowed(actor) then raise exception 'access denied' using errcode='42501'; end if;
+ if not connected_identity_private.token_context_allowed() or not connected_identity_private.rollout_allowed(actor) then raise exception 'access denied' using errcode='42501'; end if;
  if not connected_identity_private.eligible(actor) then raise exception 'access denied' using errcode='42501'; end if;
  select * into p from connected_identity_private.profiles where owner_id=actor for update;
  if not found or not p.opted_in then raise exception 'access denied' using errcode='42501'; end if;
@@ -150,7 +169,7 @@ declare actor uuid:=auth.uid(); p connected_identity_private.profiles%rowtype;
 begin
  if actor is null or not exists(select 1 from auth.sessions s where s.id::text=auth.jwt()->>'session_id' and s.user_id=actor) or coalesce(auth.jwt()->>'is_anonymous','false')<>'false' then raise exception 'access denied' using errcode='42501'; end if;
  perform pg_catalog.pg_advisory_xact_lock(741003,1);
- if not connected_identity_private.rollout_allowed(actor) then raise exception 'access denied' using errcode='42501'; end if;
+ if not connected_identity_private.token_context_allowed() or not connected_identity_private.rollout_allowed(actor) then raise exception 'access denied' using errcode='42501'; end if;
  if p_enabled is null then raise exception 'explicit choice required' using errcode='22023'; end if;
  if p_enabled and not connected_identity_private.eligible(actor) then raise exception 'access denied' using errcode='42501'; end if;
  select * into p from connected_identity_private.profiles where owner_id=actor for update;
@@ -168,7 +187,7 @@ declare actor uuid:=auth.uid(); p connected_identity_private.profiles%rowtype; b
 begin
  if actor is null or not exists(select 1 from auth.sessions s where s.id::text=auth.jwt()->>'session_id' and s.user_id=actor) or coalesce(auth.jwt()->>'is_anonymous','false')<>'false' then raise exception 'access denied' using errcode='42501'; end if;
  perform pg_catalog.pg_advisory_xact_lock_shared(741003,1);
- if not connected_identity_private.rollout_allowed(actor) then raise exception 'access denied' using errcode='42501'; end if;
+ if not connected_identity_private.token_context_allowed() or not connected_identity_private.rollout_allowed(actor) then raise exception 'access denied' using errcode='42501'; end if;
  if not connected_identity_private.eligible(actor) or not exists(
  select 1 from connected_identity_private.profiles where owner_id=actor and opted_in)
  then raise exception 'access denied' using errcode='42501'; end if;
