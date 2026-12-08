@@ -64,6 +64,10 @@ jobs:
           shopt -s nullglob
           bootstrap=(supabase/migrations/*_connected_local_api_bootstrap.sql)
           test "${#bootstrap[@]}" -eq 1
+          # Local-only test bootstrap must precede the pinned release version.
+          # The CLI generated the file; normalize only its disposable version.
+          mv "${bootstrap[0]}" supabase/migrations/20000101000000_connected_local_api_bootstrap.sql
+          bootstrap=(supabase/migrations/*_connected_local_api_bootstrap.sql)
           printf '%s\n' 'create schema connected_identity_api;' 'revoke all on schema connected_identity_api from public,anon,authenticated;' > "${bootstrap[0]}"
           python - <<'PY'
           from pathlib import Path

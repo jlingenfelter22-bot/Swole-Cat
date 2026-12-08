@@ -19,3 +19,7 @@ Phase 02a friendships and invitations: private accepted relationships, recipient
 
 ## Superseding onboarding decision (2026-12-07)
 Create one username, explicit participation consent and optional discovery. No separate display name; profile editing changes privacy only. Friends and invitation surfaces use the same @username. The historical Phase 01 implementation description is retained for provenance; it does not authorize a two-name UI or API. Existing Google authentication is separate; never derive a public username from Google metadata.
+
+## Phase 08a (D137)
+
+Real Data API profile adapter added, unbundled and default-disabled. Fixed HTTPS origin/publishable key, captured existing session reader and identity generation, narrow five RPCs including exact username lookup, strict response projection, no raw provider errors, PT409 mapped to existing stale-edit behavior, no automatic retry. Client token claim sanity checks are not signature verification. New mocked transport/controller regression tests pending CI. Runtime session reader, independently verified workspace binding, actual Google-auth provider test and app build integration remain gates. No second identity or display name.
