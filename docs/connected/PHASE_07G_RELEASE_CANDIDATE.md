@@ -15,3 +15,7 @@ This runbook is not authorization to execute hosted changes. The pinned artifact
 ## D148 pre-install review
 
 Read-only hosted metadata recheck on 2026-12-08 matched D131 baseline exactly. Hosted security advisors still report only pre-existing auth_leaked_password_protection warning (https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection). This is not candidate-local advisor evidence. Owner must supply actual available backup/retention/restore and independent Storage recovery evidence; no backup inventory action exists in the connected provider tool. Dashboard: https://supabase.com/dashboard/project/tpdmcuhsvmffpycgwhqb/database/backups/scheduled . No paid recovery option enabled, no ledger repair, no DDL. D147 provider green, cumulative browser failure corrected in D148 and awaiting rerun. Keep all deployment gates intact.
+
+## D149 Free-plan recovery
+
+Owner confirmed no managed backups. Substitute verified manual recovery package, not a paid upgrade or waived gate. See [Free-plan recovery gate](PHASE_07H_FREE_PLAN_RECOVERY.md). Manual backup/restore still outstanding. No hosted mutation.
