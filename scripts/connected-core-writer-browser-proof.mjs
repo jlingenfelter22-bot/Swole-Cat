@@ -109,9 +109,16 @@ try{
  await r.waitForFunction(()=>heldLookup.arrived);
  await r.evaluate(()=>onboardingTest.switch(onboardingTest.other));
  assert.equal(await dialog.isVisible(),false);
- await r.evaluate(()=>{onboardingTest.switch(onboardingTest.owner);onboardingTest.release();detachedSearch.dispatchEvent(new Event('submit',{cancelable:true}))});
+ const priorChecks=await r.evaluate(()=>({review:onboardingTest.calls.review,mine:onboardingTest.calls.mine}));
+ await r.evaluate(()=>onboardingTest.switch(onboardingTest.owner));
  await friends.click();
- await dialog.getByRole('heading',{name:'Verify your workspace'}).waitFor();
+ await dialog.getByText('Checking your Connected account…',{exact:true}).waitFor();
+ assert.equal(await dialog.getByText('@stale_buddy',{exact:true}).count(),0);
+ await r.evaluate(()=>{onboardingTest.release();detachedSearch.dispatchEvent(new Event('submit',{cancelable:true}))});
+ // Reopening while the old lookup is pending must schedule a fresh
+ // independent cloud receipt review and authoritative profile read.
+ await dialog.getByText('Connected as @jake',{exact:true}).waitFor();
+ await r.waitForFunction(prior=>onboardingTest.calls.review>prior.review&&onboardingTest.calls.mine>prior.mine,priorChecks);
  assert.equal(await dialog.getByText('@stale_buddy',{exact:true}).count(),0);
  assert.equal(await r.evaluate(()=>onboardingTest.calls.find),2);
  await dialog.getByRole('button',{name:'Close',exact:true}).click();

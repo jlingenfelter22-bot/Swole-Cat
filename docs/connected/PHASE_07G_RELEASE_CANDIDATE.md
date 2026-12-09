@@ -11,3 +11,7 @@ Pinned candidate: `20261208210755_connected_identity_foundation.sql`. Archive an
 6. Rollback is disabling/revoking Connected access and forward corrective migration, not destructive table drops or whole database restore unless independently justified.
 
 This runbook is not authorization to execute hosted changes. The pinned artifact is stored outside active production migration paths to prevent accidental application. Proceed with client transport and mocked/isolated acceptance in parallel while recovery verification is pending.
+
+## D148 pre-install review
+
+Read-only hosted metadata recheck on 2026-12-08 matched D131 baseline exactly. Hosted security advisors still report only pre-existing auth_leaked_password_protection warning (https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection). This is not candidate-local advisor evidence. Owner must supply actual available backup/retention/restore and independent Storage recovery evidence; no backup inventory action exists in the connected provider tool. Dashboard: https://supabase.com/dashboard/project/tpdmcuhsvmffpycgwhqb/database/backups/scheduled . No paid recovery option enabled, no ledger repair, no DDL. D147 provider green, cumulative browser failure corrected in D148 and awaiting rerun. Keep all deployment gates intact.

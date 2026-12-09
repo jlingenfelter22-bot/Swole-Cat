@@ -84,7 +84,15 @@ export function mountConnectedOnboarding({runtime,app,onSignIn=()=>{}}){
     else if(!lookup&&result===false&&app.status().phase==='workspace-review')message='Verification was not confirmed. Your existing workouts are unchanged.';
    }
   }catch{if(current(n)&&(!lookup||ctx===context()))message=lookup?'Could not confirm this username. Refresh and try again.':'Connected could not confirm this request. Refresh before continuing.'}
-  finally{pending=false;if(dialog.open&&!disposed)render()}
+  finally{
+   pending=false;
+   if(dialog.open&&!disposed){
+    // A reopened dialog must obtain its own fresh account/profile read.
+    // Never render the prior operation as authority for a different view.
+    if(view!==n&&current(view)){void perform(()=>app.open())}
+    else render();
+   }
+  }
  }
  function open(){if(disposed||dialog.open)return;view++;openedActor=actor();found=null;searched=false;message='';dialog.showModal();render();if(!pending)void perform(()=>app.open())}
  entry.addEventListener('click',open);close.addEventListener('click',closeView);

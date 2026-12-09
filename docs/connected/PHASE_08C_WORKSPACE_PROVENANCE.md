@@ -33,3 +33,7 @@ D145 complete CI passed. Added explicit unbundled installer for guarded runtime;
 ## D147 onboarding interface
 
 D146 full CI passed. Actual guarded Friends entry opens onboarding dialog with explicit ownership confirmation and existing controller, username opt-in, privacy and participation, discovery only; no friendship requests until actual transport. Explicit mount from guarded dev shell only. Extended Chromium integration uses real guarded core/storage and composed onboarding, synthetic authenticated backend adapters, no real provider traffic. New CI pending; actual Google/device/provider acceptance and production rollout still outstanding.
+
+## D148 reopening and acceptance correction
+
+Provider tests passed; browser failed waiting for manual verification on A/B/A reopen. Existing receipt may be resumed only with fresh independent cloud comparison. Reopening during an older in-flight action now automatically requests fresh app.open after settlement for the new view. Browser regression holds old lookup until new dialog opens, asserts review and profile read both advance and stale search is absent. New validation pending. No change to server authority, no hosted installation.
