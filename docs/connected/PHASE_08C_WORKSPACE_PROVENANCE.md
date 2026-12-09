@@ -25,3 +25,7 @@ D143 full CI passed. Existing synchronous SHA and private sync projection reused
 ## D145 guarded core preboot
 
 D144 complete CI passed. Reuse Web Locks for common primary workspace writer before any guarded core starts. Guarded development shell only, real core storage checks captured lease on writes/removes. Occupied or unavailable lock never loads core; no release while core can still run, including background/pagehide. New real Chromium test pending. Normal build unchanged in activation, older unguarded tabs cannot be fenced by cooperative locks, production rollout/cache/native support and all direct writers still require audit. No verified lineage source or live onboarding activation yet.
+
+## D146 guarded onboarding composition
+
+D145 complete CI passed. Added explicit unbundled installer for guarded runtime; composes existing read-only review, provenance, persistent lineage, lifecycle and runtime profile. No profile call before workspace corroboration, no new login, no automatic adoption. Explicit user confirmation required for fresh review; resume independently rechecks current cloud records. Core replacements remove receipt and lineage. Simulated runtime integration test pending. No actual UI mounted or hosted request verified by this test. Active/unsynced workspaces still excluded, older unguarded versions/native readiness and real provider acceptance outstanding.
