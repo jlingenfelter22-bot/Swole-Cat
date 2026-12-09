@@ -49,6 +49,75 @@ try{
  const r=await open();assert.equal(await r.evaluate(()=>guardedCoreStatus),'ready');
  assert.equal(await r.evaluate(()=>state.profile.name),'Guarded fixture');
  assert.equal(await r.evaluate(()=>JSON.parse(localStorage.getItem('overload_v3')).profile.name),'Guarded fixture');
+
+ // Mount actual composed onboarding UI on the real guarded core, with
+ // synthetic account/cloud adapters only. All external network is blocked.
+ await r.evaluate(async()=>{
+  closeModal();
+  const {mountGuardedProfilePreview}=await import('/dev/connected/guarded-profile-preview.mjs');
+  const rt=window.SwoleCatRuntime,original=rt.getService('cloudSync');
+  const owner='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222',sid='33333333-3333-4333-8333-333333333333',pid='44444444-4444-4444-8444-444444444444';
+  const providerUrl='https://onboarding.invalid',publishableKey='sb_publishable_fixture',time=1700000000000;
+  let actor=owner,enabled=true,profile=null,held=null;
+  const calls={mine:0,create:0,review:0,find:0};
+  const records=['profile','settings','favorites','exercise_preferences','bodyweight','app_state'].map(type=>({type,id:'singleton',hash:original.connectedDigestSerialized(type)}));
+  const b64=s=>btoa(s).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+  const token=()=>[b64('{}'),b64(JSON.stringify({sub:actor,iss:providerUrl+'/auth/v1',session_id:sid,role:'authenticated',aud:'authenticated',is_anonymous:false,exp:time/1000+60})),'fixtureSignature'].join('.');
+  rt.registerService('cloudConfig',{read:()=>({configured:true,provider:'supabase',supabaseUrl:providerUrl,supabasePublishableKey:publishableKey})});
+  rt.registerService('identity',{snapshot:()=>({signedIn:!!actor,status:actor?'signed_in':'signed_out',configured:true,providerReady:true,user:actor?{id:actor}:null}),canUseCloud:()=>false});
+  rt.registerService('identityProviderLoader',{provider:'supabase',async readConnectedSession(){return {user:{id:actor},access_token:token()}}});
+  rt.registerService('cloudSync',{...original,
+   connectedWorkspaceFacts:()=>({ownerId:owner,deviceId:'device-a',storageHealthy:true,transitioning:false,pausedAfterErase:false,lastSyncAt:'2026-12-08T00:00:00Z'}),
+   readConnectedReviewCandidate:()=>({ownerId:owner,deviceId:'device-a',snapshotDigest:original.connectedDigestSerialized(localStorage.getItem('overload_v3')),records:structuredClone(records)}),
+   async readConnectedReviewPage({ownerId,afterSeq,limit}){calls.review++;return records.map((x,i)=>({...x,ownerId,seq:i+1,deleted:false})).filter(x=>x.seq>afterSeq).slice(0,limit)}
+  });
+  const preview=mountGuardedProfilePreview({providerUrl,publishableKey,environmentId:'guarded-browser-fixture',isEnabled:()=>enabled,now:()=>time,fetchImpl:async(url,opts)=>{
+   const body=JSON.parse(opts.body),route=url.pathname.split('/').at(-1);
+   if(route==='mine'){calls.mine++;return Response.json({eligible:true,profile})}
+   if(route==='create_profile'){calls.create++;profile={publicId:pid,handle:body.p_handle,optedIn:true,discoverable:body.p_discoverable,revision:1};return Response.json(profile)}
+   if(route==='update_profile'){profile={...profile,discoverable:body.p_discoverable,revision:profile.revision+1};return Response.json(profile)}
+   if(route==='set_participation'){profile={...profile,optedIn:body.p_enabled,discoverable:false,revision:profile.revision+1};return Response.json(profile)}
+   if(route==='find_handle'){calls.find++;if(held){const h=held;h.arrived=true;await h.promise}return Response.json({publicId:pid,handle:body.p_handle})}
+   throw Error('unexpected RPC');
+  }});
+  window.onboardingTest={calls,preview,switch(id){actor=id;rt.events.dispatchEvent(new Event('identity:changed'))},owner,other,hold(){let release;const promise=new Promise(r=>release=r);held={promise,release,arrived:false};window.heldLookup=held},release(){held?.release();held=null}};
+ });
+ const dialog=r.locator('#connectedOnboardingDialog'),friends=r.locator('#connectedOnboardingEntry');
+ const beforeSetup=await r.evaluate(()=>localStorage.getItem('overload_v3'));
+ await friends.click();
+ await dialog.getByRole('heading',{name:'Verify your workspace'}).waitFor();
+ assert.equal(await r.evaluate(()=>onboardingTest.calls.review),0);
+ assert.equal(await r.evaluate(()=>onboardingTest.calls.mine),0);
+ await dialog.getByRole('button',{name:'Verify workspace'}).click();
+ await dialog.getByRole('heading',{name:'Welcome to Connected'}).waitFor();
+ await dialog.getByLabel('Username',{exact:true}).fill('Jake');
+ await dialog.getByLabel('Enable Connected',{exact:true}).check();
+ await dialog.getByRole('button',{name:'Create profile'}).click();
+ await dialog.getByText('Connected as @jake',{exact:true}).waitFor();
+ assert.equal(await r.evaluate(()=>onboardingTest.calls.create),1);
+ await dialog.getByLabel('Allow exact-username discovery').check();
+ await dialog.getByRole('button',{name:'Save privacy'}).click();
+ await dialog.getByText('Connected as @jake',{exact:true}).waitFor();
+ assert.equal(await dialog.getByLabel('Allow exact-username discovery').isChecked(),true);
+ await dialog.getByLabel('Find by username').fill('training_buddy');
+ await dialog.getByRole('button',{name:'Find',exact:true}).click();
+ await dialog.getByText('@training_buddy',{exact:true}).waitFor();
+ assert.equal(await dialog.getByRole('button',{name:'Add friend'}).count(),0);
+ await r.evaluate(()=>{window.detachedSearch=document.getElementById('connectedLookupUsername').form;onboardingTest.hold()});
+ await dialog.getByLabel('Find by username').fill('stale_buddy');
+ await dialog.getByRole('button',{name:'Find',exact:true}).click();
+ await r.waitForFunction(()=>heldLookup.arrived);
+ await r.evaluate(()=>onboardingTest.switch(onboardingTest.other));
+ assert.equal(await dialog.isVisible(),false);
+ await r.evaluate(()=>{onboardingTest.switch(onboardingTest.owner);onboardingTest.release();detachedSearch.dispatchEvent(new Event('submit',{cancelable:true}))});
+ await friends.click();
+ await dialog.getByRole('heading',{name:'Verify your workspace'}).waitFor();
+ assert.equal(await dialog.getByText('@stale_buddy',{exact:true}).count(),0);
+ assert.equal(await r.evaluate(()=>onboardingTest.calls.find),2);
+ await dialog.getByRole('button',{name:'Close',exact:true}).click();
+ assert.equal(await r.evaluate(()=>localStorage.getItem('overload_v3')),beforeSetup);
+ await r.evaluate(()=>onboardingTest.preview.close());
+ console.log('CONNECTED_GUARDED_ONBOARDING_UI_BROWSER_PASS');
  await r.close();
  const unsupported=await context.newPage();
  await unsupported.addInitScript(()=>Object.defineProperty(navigator,'locks',{value:undefined}));

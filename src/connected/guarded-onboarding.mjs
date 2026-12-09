@@ -92,6 +92,7 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
  }
  return Object.freeze({
   status,open,verify,
+  viewContext(){const t=profile.getIdentity();return String(epoch)+':'+(t?.generation??'unverified')},
   create:input=>profile.flow.create(input),
   privacy:discoverable=>profile.flow.update({discoverable}),
   participation:enabled=>profile.flow.setParticipation(enabled),

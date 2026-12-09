@@ -29,3 +29,7 @@ D144 complete CI passed. Reuse Web Locks for common primary workspace writer bef
 ## D146 guarded onboarding composition
 
 D145 complete CI passed. Added explicit unbundled installer for guarded runtime; composes existing read-only review, provenance, persistent lineage, lifecycle and runtime profile. No profile call before workspace corroboration, no new login, no automatic adoption. Explicit user confirmation required for fresh review; resume independently rechecks current cloud records. Core replacements remove receipt and lineage. Simulated runtime integration test pending. No actual UI mounted or hosted request verified by this test. Active/unsynced workspaces still excluded, older unguarded versions/native readiness and real provider acceptance outstanding.
+
+## D147 onboarding interface
+
+D146 full CI passed. Actual guarded Friends entry opens onboarding dialog with explicit ownership confirmation and existing controller, username opt-in, privacy and participation, discovery only; no friendship requests until actual transport. Explicit mount from guarded dev shell only. Extended Chromium integration uses real guarded core/storage and composed onboarding, synthetic authenticated backend adapters, no real provider traffic. New CI pending; actual Google/device/provider acceptance and production rollout still outstanding.
