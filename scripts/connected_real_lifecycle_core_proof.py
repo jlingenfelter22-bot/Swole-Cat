@@ -26,7 +26,7 @@ def prove_lifecycle_core(account, rollout_admin, allow, base, db, status, status
     before=legacy_snapshot()
     fixture_issuer="https://connected-proof.invalid/auth/v1"
     actors=[]
-    for _ in range(2):
+    for _ in range(6):
         owner,token=account()
         part=token.split(".")[1]
         claims=json.loads(base64.urlsafe_b64decode(part+"="*(-len(part)%4)))
@@ -41,17 +41,18 @@ def prove_lifecycle_core(account, rollout_admin, allow, base, db, status, status
         env={k:v for k,v in os.environ.items() if not k.startswith(("SUPABASE_","PG"))}
         env["CONNECTED_REAL_TRANSPORT_PROOF"]="1"
         r=subprocess.run(["node",str(Path(__file__).with_name("connected-real-lifecycle-core-proof.mjs"))],
-            input=json.dumps({"a":actors[0],"b":actors[1],"key":key,"base":base}).encode(),
+            input=json.dumps({**dict(zip("abcdef",actors)), "key":key,"base":base}).encode(),
             env=env,capture_output=True,timeout=120)
-        if r.returncode or b"CONNECTED_REAL_JS_LIFECYCLE_CORE_PASS" not in r.stdout.splitlines():
+        if r.returncode or not {b"CONNECTED_REAL_JS_LIFECYCLE_CORE_PASS", b"CONNECTED_REAL_JS_TERMINAL_CORE_PASS"}.issubset(r.stdout.splitlines()):
             # Only fixed stage labels may leave this subprocess. Never print
             # assertion values, HTTP bodies, credentials or raw output.
-            for label in ("input","friendship","promotion","late join history","departure"):
+            for label in ("input","friendship","promotion","late join history","late join invitation","late join attachment","late join roster","departure","terminal friendship","terminal completion","terminal closure","terminal promotion cancellation","terminal join release"):
                 if ("Connected actual lifecycle proof failed at "+label).encode() in r.stderr.splitlines():
                     print("Lifecycle proof failed at stage: "+label,flush=True)
             raise RuntimeError("real JS lifecycle proof failed; raw output withheld")
         if legacy_snapshot()!=before:
             raise RuntimeError("legacy data changed during lifecycle proof")
         print("CONNECTED_REAL_JS_LIFECYCLE_CORE_PASS",flush=True)
+        print("CONNECTED_REAL_JS_TERMINAL_CORE_PASS",flush=True)
     finally:
         rollout_admin("update connected_identity_private.rollout_control set expected_issuer=%s where singleton",(issuer,))
