@@ -2,6 +2,7 @@
 // Reuses a trusted existing Auth session reader. No second login or token storage.
 import {createProfileInput,updateProfileInput,participationInput,normalizeHandle} from './identity-contract.mjs';
 import {validateStructureHistory} from './structure-history.mjs';
+import {validateCommand} from './command-contract.mjs';
 
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const generation=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
@@ -118,6 +119,26 @@ function structureProjection(raw,sid,owner){
  }catch{throw invalid()}
 }
 
+// Restrict the reference command contract to the actual provider's D163/D165 routes.
+const supportedCommands=new Set(['replace_slot','reorder_slots','change_targets','grant_editor','revoke_editor','finish_self','close']);
+function providerCommand(raw){
+ let c;
+ try{c=structuredClone(raw);validateCommand(c)}catch{throw fail('22023')}
+ if(!supportedCommands.has(c.type)||!uuid(c.sessionId)||!positiveRevision(c.expectedRevision)||
+    c.expectedRevision>=Number.MAX_SAFE_INTEGER-1||
+    (['grant_editor','revoke_editor'].includes(c.type)&&!uuid(c.payload.participantId))||
+    (c.type==='finish_self'&&!uuid(c.payload.workoutId)))throw fail('22023');
+ return c;
+}
+function commandReceipt(raw,c){
+ if(!exact(raw,['operationId','acceptedRevision','planRevision','resultCode'])||
+    raw.operationId!==c.operationId||raw.acceptedRevision!==c.expectedRevision+1||
+    !positiveRevision(raw.planRevision)||raw.planRevision>998||raw.planRevision>raw.acceptedRevision||
+    raw.resultCode!=='accepted')throw invalid();
+ // Keep the same normalized plan revision as the authenticated read transport.
+ return {...raw,planRevision:raw.planRevision-1};
+}
+
 function createBoundTransports({providerUrl,publishableKey,getIdentity,readSession,isEnabled=()=>false,fetchImpl=globalThis.fetch,timeoutMs=10000,now=()=>Date.now()}){
  const base=new URL(providerUrl);
  if(base.protocol!=='https:'||base.username||base.password||base.port||base.pathname!=='/'||base.search||base.hash)throw Error('Expected HTTPS provider origin');
@@ -182,10 +203,27 @@ function createBoundTransports({providerUrl,publishableKey,getIdentity,readSessi
   participation(t,session){const sid=publicId(session);return rpc(t,'participation_snapshot',{p_session:sid},raw=>{const r=participationProjection(raw,sid);return {...r,planRevision:r.planRevision-1}})},
   structure(t,session){const sid=publicId(session),owner=t?.ownerId;return rpc(t,'structure_snapshot',{p_session:sid},raw=>structureProjection(raw,sid,owner))}
  });
- return Object.freeze({profile:profileTransport,friends:friendsTransport,session:sessionTransport});
+ const workoutCommandTransport=Object.freeze({
+  // Reads are deliberately fresh and owner-bound. A receipt alone never
+  // confirms local completion or closure; existing recovery verifies reads.
+  async snapshot(t,session){
+   const full=await sessionTransport.structure(t,session);
+   current(t);
+   return {...full.snapshot,version:1};
+  },
+  participants:sessionTransport.participation,
+  command(t,raw){
+   const c=providerCommand(raw);
+   return rpc(t,'workout_command',{p_session:c.sessionId,p_operation:c.operationId,p_expected:c.expectedRevision,p_kind:c.type,p_payload:c.payload},x=>commandReceipt(x,c));
+  }
+ });
+ return Object.freeze({profile:profileTransport,friends:friendsTransport,session:sessionTransport,workoutCommand:workoutCommandTransport});
 }
 // Keep the original public profile interface intact.
 export function createSupabaseProfileTransport(options){return createBoundTransports(options).profile}
 export function createSupabaseFriendsTransport(options){return createBoundTransports(options).friends}
 
 export function createSupabaseSessionReadTransport(options){return createBoundTransports(options).session}
+
+// Explicit, unbundled transport for existing journal/recovery coordinators.
+export function createSupabaseWorkoutCommandTransport(options){return createBoundTransports(options).workoutCommand}
