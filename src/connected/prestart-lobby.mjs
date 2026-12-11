@@ -24,7 +24,7 @@ export function createPrestartLobby({getIdentity,hasActiveWorkout,journal,transp
  }
  return Object.freeze({
   list,
-  async inspect(t){const r=await journalState(t);return r.prestartInvite?{status:'invite-unconfirmed',operationId:r.prestartInvite.operationId,peerId:r.prestartInvite.peerId}:{status:'ready'}},
+  async inspect(t){const r=await journalState(t);return r.prestartInvite?{status:r.prestartCancelRequested?'invite-cancel-pending':'invite-unconfirmed',operationId:r.prestartInvite.operationId,peerId:r.prestartInvite.peerId}:{status:'ready'}},
   async candidates(t){guard(t);const rows=await friends.list(t);guard(t);return rows.filter(x=>x.status==='accepted').map(x=>x.profile)},
   async invite(t,peerId,slots){
    free(t);if(!uuid(peerId))throw Error('Invalid peer');
@@ -38,8 +38,20 @@ export function createPrestartLobby({getIdentity,hasActiveWorkout,journal,transp
   },
   async retryInvite(t,operationId){
    free(t);const r=await journalState(t);free(t);
+   if(r.prestartCancelRequested)throw Error('Recover pending invitation cancellation first');
    if(!r.prestartInvite||r.prestartInvite.operationId!==operationId)throw Error('No matching pending invitation');
    return send(t,r.prestartInvite);
+  },
+  async cancelUnconfirmed(t,operationId){
+   guard(t);await journal.reservePrestartCancel(t,operationId);guard(t);
+   let proof;
+   try{proof=await transport.cancelPrestart(t,operationId);guard(t)}
+   catch(e){
+    guard(t);
+    if(e?.code==='42501'){await journal.rejectPrestartCancel(t,operationId);guard(t)}
+    throw e;
+   }
+   const result=await journal.confirmPrestartCancelled(t,operationId,proof);guard(t);return result;
   },
   async preview(t,lobbyId,expected){
    await current(t,lobbyId,expected);
