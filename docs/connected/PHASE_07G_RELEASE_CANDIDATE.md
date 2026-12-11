@@ -27,3 +27,7 @@ Logical database restoration and separate private Storage API round trip passed 
 ## D151 advisor preflight
 
 Hosted catalog exact match 2026-12-11, only pre-existing Auth warning. Staged candidate-local before/after advisor capture for review; not yet executed or cleared. See [advisor preflight](PHASE_07J_ADVISOR_PREFLIGHT.md). All deployment gates remain.
+
+## D152 candidate advisor review
+
+Downloaded and reviewed the before/after local reports: no WARN/ERROR, six intentional private RLS/no-policy INFO notices and one reverse block FK index INFO. Track covering index before social rollout; pinned candidate unchanged. See PHASE_07J_ADVISOR_PREFLIGHT.md. No deployment authorization; recovery housekeeping, ledger approval and remaining integration gates still apply.
