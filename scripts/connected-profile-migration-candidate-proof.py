@@ -431,3 +431,6 @@ prove_departure(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_adm
 
 from connected_session_sync_proof import prove_sync
 prove_sync(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
+
+from connected_real_lifecycle_core_proof import prove_lifecycle_core
+prove_lifecycle_core(account, rollout_admin, allow, base, db, status, Path(sys.argv[1]), claims['iss'], legacy_snapshot)
