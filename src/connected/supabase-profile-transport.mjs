@@ -134,6 +134,7 @@ function commandReceipt(raw,c){
  if(!exact(raw,['operationId','acceptedRevision','planRevision','resultCode'])||
     raw.operationId!==c.operationId||raw.acceptedRevision!==c.expectedRevision+1||
     !positiveRevision(raw.planRevision)||raw.planRevision>998||raw.planRevision>raw.acceptedRevision||
+    (['replace_slot','reorder_slots','change_targets'].includes(c.type)&&raw.planRevision<2)||
     raw.resultCode!=='accepted')throw invalid();
  // Keep the same normalized plan revision as the authenticated read transport.
  return {...raw,planRevision:raw.planRevision-1};
@@ -207,8 +208,9 @@ function createBoundTransports({providerUrl,publishableKey,getIdentity,readSessi
   // Reads are deliberately fresh and owner-bound. A receipt alone never
   // confirms local completion or closure; existing recovery verifies reads.
   async snapshot(t,session){
-   const full=await sessionTransport.structure(t,session);
-   current(t);
+   const captured=structuredClone(t);
+   const full=await sessionTransport.structure(captured,session);
+   current(captured);
    return {...full.snapshot,version:1};
   },
   participants:sessionTransport.participation,
