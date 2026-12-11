@@ -390,4 +390,6 @@ if os.environ.get("CONNECTED_CAPTURE_ADVISORS") == "1":
 
 # Separate real Data API transport proof after all original checks.
 from connected_real_transport_proof import prove
-prove(account, rollout_admin, allow, base, db, status, Path(sys.argv[1]), claims["iss"])
+transport_actors = prove(account, rollout_admin, allow, base, db, status, Path(sys.argv[1]), claims["iss"])
+from connected_reverse_block_index_proof import prove_index
+prove_index(db, Path(os.environ["LOCAL_STACK"]), transport_actors, ok, denied, legacy_snapshot)

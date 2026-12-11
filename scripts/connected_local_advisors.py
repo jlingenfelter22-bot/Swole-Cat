@@ -9,7 +9,7 @@ import subprocess
 from urllib.parse import urlsplit
 
 VERSION = "2.122.1"
-STAGES = {"legacy", "candidate"}
+STAGES = {"legacy", "candidate", "post_index"}
 
 def capture(stage, db, stack):
     if stage not in STAGES:

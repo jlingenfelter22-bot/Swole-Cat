@@ -18,6 +18,7 @@ for name in (
     "connected-stage-pinned-migration.py",
     "connected_local_advisors.py",
     "connected_real_transport_proof.py",
+    "connected_reverse_block_index_proof.py",
 ):
     py_compile.compile(str(root / name), doraise=True)
 

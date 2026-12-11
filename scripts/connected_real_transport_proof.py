@@ -25,6 +25,7 @@ def prove(account, rollout_admin, allow, base, db, status, status_path, issuer):
         raise RuntimeError("real local publishable key unavailable")
     fixture_issuer = "https://connected-proof.invalid/auth/v1"
     actors = []
+    original_actors = []
     for _ in range(2):
         owner, token = account()
         claims_part = token.split(".")[1]
@@ -33,6 +34,7 @@ def prove(account, rollout_admin, allow, base, db, status, status_path, issuer):
             raise RuntimeError("actual local token subject/issuer mismatch")
         signer = local_signer(token, claims, base, db, status_path)
         actors.append({"owner": owner, "token": signer(iss=fixture_issuer)})
+        original_actors.append((owner, token))
         allow(owner)
         rollout_admin("insert into connected_identity_private.entitlements values (%s,true,clock_timestamp()+interval '1 hour')", (owner,))
     rollout_admin("update connected_identity_private.rollout_control set expected_issuer=%s where singleton", (fixture_issuer,))
@@ -48,3 +50,4 @@ def prove(account, rollout_admin, allow, base, db, status, status_path, issuer):
         print("CONNECTED_REAL_JS_PROFILE_TRANSPORT_PASS",flush=True)
     finally:
         rollout_admin("update connected_identity_private.rollout_control set expected_issuer=%s where singleton", (issuer,))
+    return original_actors

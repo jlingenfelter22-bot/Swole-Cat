@@ -140,6 +140,14 @@ jobs:
           path: ${{ env.LOCAL_STACK }}/connected-advisor-report/
           if-no-files-found: warn
           retention-days: 14
+      - name: Upload separately generated reverse-block index candidate
+        if: success() && matrix.proof == 'scripts/connected-profile-migration-candidate-proof.py'
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-reverse-block-index-reviewed-candidate
+          path: ${{ env.LOCAL_STACK }}/reverse-block-index-output/
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload verified migration candidate
         if: success() && matrix.proof == 'scripts/connected-profile-migration-candidate-proof.py'
         uses: actions/upload-artifact@v4
