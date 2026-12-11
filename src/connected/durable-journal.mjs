@@ -73,7 +73,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    p.slots.forEach(s=>{validatePlanSlot(s);if(!id(s.slotId)||!id(s.exerciseId))fail('Invalid plan identity')});
    if(new Set(p.slots.map(s=>s.slotId)).size!==p.slots.length)fail('Duplicate slot');
    return transact(t,row=>{
-    if(row.prestartInvite){if(stable(row.prestartInvite)!==stable(p))fail('Reconcile existing invitation first');return row.prestartInvite}
+    if(row.prestartInvite){if(row.prestartCancelRequested||stable(row.prestartInvite)!==stable(p))fail('Reconcile existing invitation first');return row.prestartInvite}
     if(row.operations.some(e=>e.status!=='closed'))fail('Reconcile existing operation first');
     row.prestartInvite=p;return p;
    });
@@ -81,8 +81,29 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   confirmPrestartInvite(t,intent,proof){
    const p=clone(intent),l=clone(proof);
    return transact(t,row=>{
-    if(!row.prestartInvite||stable(row.prestartInvite)!==stable(p)||!uuid(l?.lobbyId)||l.direction!=='outgoing'||l.peer?.publicId!==p.peerId||!['pending','accepted','started'].includes(l.status)||!Number.isSafeInteger(l.revision)||l.revision<1)fail('Prestart invitation proof mismatch');
+    if(row.prestartCancelRequested||!row.prestartInvite||stable(row.prestartInvite)!==stable(p)||!uuid(l?.lobbyId)||l.direction!=='outgoing'||l.peer?.publicId!==p.peerId||!['pending','accepted','started'].includes(l.status)||!Number.isSafeInteger(l.revision)||l.revision<1)fail('Prestart invitation proof mismatch');
     delete row.prestartInvite;return l;
+   });
+  },
+  reservePrestartCancel(t,op){
+   return transact(t,row=>{
+    if(!uuid(op)||row.prestartInvite?.operationId!==op)fail('No matching pending invitation');
+    row.prestartCancelRequested=true;return row.prestartInvite;
+   });
+  },
+  confirmPrestartCancelled(t,op,raw){
+   const p=clone(raw);
+   return transact(t,row=>{
+    if(!row.prestartCancelRequested||row.prestartInvite?.operationId!==op||!exact(p,['ownerId','operationId','terminal'])||p.ownerId!==t.ownerId||p.operationId!==op||p.terminal!==true)fail('Prestart cancellation evidence required');
+    delete row.prestartInvite;delete row.prestartCancelRequested;return {status:'cancelled'};
+   });
+  },
+  // A definitive refusal of cancellation does not prove the create absent.
+  // Allow exact create reconciliation again, but retain its original intent.
+  rejectPrestartCancel(t,op){
+   return transact(t,row=>{
+    if(!row.prestartCancelRequested||row.prestartInvite?.operationId!==op)fail('Prestart cancellation reservation changed');
+    delete row.prestartCancelRequested;return row.prestartInvite;
    });
   },
   async prepare(t,input){
