@@ -16,6 +16,7 @@ for name in (
     "connected-hosted-preflight-compare.py",
     "connected-legacy-history-replay.py",
     "connected-stage-pinned-migration.py",
+    "connected_local_advisors.py",
 ):
     py_compile.compile(str(root / name), doraise=True)
 

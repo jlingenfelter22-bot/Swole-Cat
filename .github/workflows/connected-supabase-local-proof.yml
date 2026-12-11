@@ -130,7 +130,16 @@ jobs:
       - name: Prove authenticated profile authorization and coexistence
         env:
           PROOF_SCRIPT: ${{ matrix.proof }}
+          CONNECTED_CAPTURE_ADVISORS: "1"
         run: python "$PROOF_SCRIPT" "$LOCAL_STACK/stack-status.json"
+      - name: Upload synthetic local advisor snapshots
+        if: always() && matrix.proof == 'scripts/connected-profile-migration-candidate-proof.py'
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-candidate-advisor-report
+          path: ${{ env.LOCAL_STACK }}/connected-advisor-report/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload verified migration candidate
         if: success() && matrix.proof == 'scripts/connected-profile-migration-candidate-proof.py'
         uses: actions/upload-artifact@v4

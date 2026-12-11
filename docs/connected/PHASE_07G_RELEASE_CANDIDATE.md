@@ -23,3 +23,7 @@ Owner confirmed no managed backups. Substitute verified manual recovery package,
 ## D150 owner-local recovery evidence
 
 Logical database restoration and separate private Storage API round trip passed on owner PC. See [owner-local recovery evidence](PHASE_07I_OWNER_RECOVERY_EVIDENCE.md). Full original-bucket owner-authenticated recovery, secure second copy, updated manifest recheck, capture consistency and settings inventory remain open. All other deployment gates remain; no hosted schema/ledger change or release.
+
+## D151 advisor preflight
+
+Hosted catalog exact match 2026-12-11, only pre-existing Auth warning. Staged candidate-local before/after advisor capture for review; not yet executed or cleared. See [advisor preflight](PHASE_07J_ADVISOR_PREFLIGHT.md). All deployment gates remain.

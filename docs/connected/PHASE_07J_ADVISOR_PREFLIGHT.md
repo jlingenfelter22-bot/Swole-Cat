@@ -1,0 +1,9 @@
+# D151 release preflight and candidate advisor capture
+
+2026-12-11 read-only hosted preflight: exact D131 catalog manifest equality, zero differences. 4 legacy tables, 42 columns, 32 constraints, 14 indexes, 1 trigger, 13 policies, 65 table grants and 428 column grants. Private JSON bucket limit 5,000,000 bytes. Three existing ledger versions unchanged, no Connected schema. Hosted security advisors report only pre-existing auth_leaked_password_protection warning. No hosted change.
+
+Add candidate-only local advisor captures before installing the pinned migration and after the actual local Auth/legacy coexistence proof. The validated stack remains on CLI 2.75.0; advisor command uses separately pinned 2.122.1, verified release tag, explicit guarded loopback URL and no inherited hosted access token. Capture complete JSON reports (including info) from synthetic CI only, with stage/version/digest metadata; report capture success is NOT advisor clearance. Review new candidate-specific findings, and keep existing legacy grants and Auth warning as separate tracked issues. No real backup data in CI. The existing artifact staging proof independently verifies pinned SQL bytes; candidate SQL is unchanged.
+
+Staged while D150 exact-head CI is active, rather than cancelling existing runs. This checkpoint has not executed the new advisor command or completed candidate-local review. Remaining gates: secure second encrypted recovery copy, updated 12-file checksum recheck, capture consistency/settings inventory; exact candidate CI and local advisor review, explicit ledger alignment approval, staged rollout with default disabled, real browser/Google and Android/PWA acceptance. No hosted migration, ledger repair, entitlement or release authorized.
+
+CLI references: https://supabase.com/changelog/supabase-cli-v3 and https://supabase.com/docs/reference/cli/supabase-db-advisors .

@@ -190,6 +190,9 @@ from connected_legacy_services_proof import prove_legacy_services
 legacy_round("before",a,ta,tb,foreign_device)
 prove_legacy_services("before",a,ta,tb,base,db,key,http,request,require)
 original_legacy=legacy_snapshot()
+if os.environ.get("CONNECTED_CAPTURE_ADVISORS") == "1":
+    from connected_local_advisors import capture
+    capture("legacy", db, os.environ["LOCAL_STACK"])
 with psycopg2.connect(db) as conn:
     with conn.cursor() as q:
         q.execute("select current_database(), inet_server_port()")
@@ -382,3 +385,5 @@ with psycopg2.connect(db) as conn:
         q.execute("delete from auth.sessions where user_id=%s",(b,))
 denied("mine",tb,"42501")
 print("CONNECTED_REAL_SUPABASE_AUTH_PROFILE_PASS")
+if os.environ.get("CONNECTED_CAPTURE_ADVISORS") == "1":
+    capture("candidate", db, os.environ["LOCAL_STACK"])
