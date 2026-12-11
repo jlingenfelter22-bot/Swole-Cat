@@ -19,3 +19,7 @@ Read-only hosted metadata recheck on 2026-12-08 matched D131 baseline exactly. H
 ## D149 Free-plan recovery
 
 Owner confirmed no managed backups. Substitute verified manual recovery package, not a paid upgrade or waived gate. See [Free-plan recovery gate](PHASE_07H_FREE_PLAN_RECOVERY.md). Manual backup/restore still outstanding. No hosted mutation.
+
+## D150 owner-local recovery evidence
+
+Logical database restoration and separate private Storage API round trip passed on owner PC. See [owner-local recovery evidence](PHASE_07I_OWNER_RECOVERY_EVIDENCE.md). Full original-bucket owner-authenticated recovery, secure second copy, updated manifest recheck, capture consistency and settings inventory remain open. All other deployment gates remain; no hosted schema/ledger change or release.
