@@ -393,3 +393,7 @@ from connected_real_transport_proof import prove
 transport_actors = prove(account, rollout_admin, allow, base, db, status, Path(sys.argv[1]), claims["iss"])
 from connected_reverse_block_index_proof import prove_index
 prove_index(db, Path(os.environ["LOCAL_STACK"]), transport_actors, ok, denied, legacy_snapshot)
+
+# Read-only Friends review candidate, applied only in disposable CI after index proof.
+from connected_friends_read_proof import prove_friends_read
+prove_friends_read(db, Path(os.environ["LOCAL_STACK"]), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
