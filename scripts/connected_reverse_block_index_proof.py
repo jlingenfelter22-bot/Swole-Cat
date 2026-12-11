@@ -59,11 +59,15 @@ def prove_index(db, stack, actors, ok, denied, legacy_snapshot):
     env = {k:v for k,v in os.environ.items() if not k.startswith(("SUPABASE_", "PG"))}
     def cli(*args):
         subprocess.run(["supabase", *args], cwd=stack, env=env, check=True, timeout=90)
-    cli("migration", "new", "--help")
-    cli("migration", "new", "connected_reverse_block_index")
-    candidates = list(migrations.glob("*_connected_reverse_block_index.sql"))
-    require(len(candidates) == 1, "one CLI-generated index migration")
-    candidate = candidates[0]
+    # Replay the exact independently verified D153 artifact, not a new timestamp.
+    index_release = root / "fixtures/connected-reverse-block-release"
+    index_manifest = json.loads((index_release / "manifest.json").read_text())
+    source = index_release / index_manifest["filename"]
+    require(hashlib.sha256(source.read_bytes()).hexdigest() == index_manifest["sha256"], "pinned index hash")
+    require(source.read_bytes() == fixture.read_bytes(), "pinned index source equality")
+    require(index_manifest["foundation_sha256"] == manifest["sha256"] and index_manifest["foundation_filename"] == foundation.name, "pinned index lineage")
+    candidate = migrations / source.name
+    require(not candidate.exists(), "index migration not already staged")
     require(re.fullmatch(r"[0-9]{14}_connected_reverse_block_index[.]sql", candidate.name) is not None, "valid migration version")
     version = candidate.name.split("_",1)[0]
     require(version > foundation.name.split("_",1)[0], "index follows foundation")

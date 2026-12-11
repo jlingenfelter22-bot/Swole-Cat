@@ -397,3 +397,6 @@ prove_index(db, Path(os.environ["LOCAL_STACK"]), transport_actors, ok, denied, l
 # Read-only Friends review candidate, applied only in disposable CI after index proof.
 from connected_friends_read_proof import prove_friends_read
 prove_friends_read(db, Path(os.environ["LOCAL_STACK"]), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
+
+from connected_friends_requests_proof import prove_requests
+prove_requests(db, Path(os.environ["LOCAL_STACK"]), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
