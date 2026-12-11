@@ -46,6 +46,7 @@ for name in (
     "connected-dropin-candidate.sql",
     "connected-departure-candidate.sql",
     "connected-session-sync-candidate.sql",
+    "connected-prestart-terminal-candidate.sql",
 ):
     source = (root / "fixtures" / name).read_text()
     bare = r"(?im)\bas[ \t]+" + dollar + r"[ \t]*$|^\s*" + dollar + ";"
