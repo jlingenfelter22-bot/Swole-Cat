@@ -400,3 +400,6 @@ prove_friends_read(db, Path(os.environ["LOCAL_STACK"]), account, allow, rollout_
 
 from connected_friends_requests_proof import prove_requests
 prove_requests(db, Path(os.environ["LOCAL_STACK"]), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
+
+from connected_friends_privacy_proof import prove_privacy
+prove_privacy(db, Path(os.environ["LOCAL_STACK"]), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
