@@ -29,13 +29,11 @@ def prove_friends_read(db, stack, account, allow, rollout_admin, ok, denied, req
         profile = ok("create_profile", token, p_handle=handle, p_opt_in=True, p_discoverable=False)
         actors.append((owner,token,profile))
     (a,ta,pa),(b,tb,pb),(c,tc,pc) = actors
-    fixture = Path(__file__).resolve().parent / "fixtures/connected-friends-read-candidate.sql"
+    # All Friends SQL is installed once by the guarded migration replay.
     with psycopg2.connect(db) as conn:
         with conn.cursor() as q:
             q.execute("select to_regclass('connected_identity_private.friendships')")
-            need(q.fetchone()[0] is None,"new private table only")
-            q.execute(fixture.read_text())
-            q.execute("notify pgrst,'reload schema'")
+            need(q.fetchone()[0] is not None,"combined Friends migration installed")
     for _ in range(30):
         code, body = request("/rest/v1/rpc/friends", payload={},token=ta,schema="connected_identity_api")
         if code == 200:

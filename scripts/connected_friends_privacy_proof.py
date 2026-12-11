@@ -32,11 +32,11 @@ def prove_privacy(db,stack,account,allow,rollout_admin,ok,denied,request,legacy_
         profile=ok("create_profile",token,p_handle=handle,p_opt_in=True,p_discoverable=discoverable)
         actors.append((owner,token,profile))
     (a,ta,pa),(b,tb,pb),(c,tc,pc)=actors
-    fixture=Path(__file__).resolve().parent/"fixtures/connected-friends-privacy-candidate.sql"
+    # Privacy commands are already installed by the combined migration.
     with psycopg2.connect(db) as conn:
         with conn.cursor() as q:
-            q.execute(fixture.read_text())
-            q.execute("notify pgrst,'reload schema'")
+            q.execute("select to_regprocedure('connected_identity_api.block_friend(uuid)')")
+            need(q.fetchone()[0] is not None,"combined privacy RPC installed")
     for _ in range(30):
         code,body=request("/rest/v1/rpc/block_friend",payload={"p_public_id":pa["publicId"]},token=ta,schema="connected_identity_api")
         if code==403 and isinstance(body,dict) and body.get("code")=="42501": break

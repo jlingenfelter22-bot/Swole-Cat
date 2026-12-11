@@ -32,11 +32,11 @@ def prove_requests(db, stack, account, allow, rollout_admin, ok, denied, request
         profile=ok("create_profile",token,p_handle=handle,p_opt_in=True,p_discoverable=True)
         actors.append((owner,token,profile))
     (a,ta,pa),(b,tb,pb),(c,tc,pc)=actors
-    fixture=Path(__file__).resolve().parent/"fixtures/connected-friends-requests-candidate.sql"
+    # Requests are installed as part of the combined Friends migration.
     with psycopg2.connect(db) as conn:
         with conn.cursor() as q:
-            q.execute(fixture.read_text())
-            q.execute("notify pgrst,'reload schema'")
+            q.execute("select to_regclass('connected_identity_private.friend_request_budget')")
+            need(q.fetchone()[0] is not None,"combined request schema installed")
     # A denied self-request establishes schema cache readiness without a write.
     for _ in range(30):
         code,body=request("/rest/v1/rpc/request_friend",payload={"p_public_id":pa["publicId"]},token=ta,schema="connected_identity_api")
