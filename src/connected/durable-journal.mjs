@@ -9,6 +9,7 @@ const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
 const valid=t=>exact(t,['ownerId','generation'])&&id(t.ownerId)&&id(t.generation);
 const stable=x=>JSON.stringify(x,(_,v)=>v&&Object.getPrototypeOf(v)===Object.prototype?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const fail=m=>{throw Error(m)};
+const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const hostIntent=p=>p.kind==='promote'||(p.kind==='prestart'&&p.role==='host');
 function request(r){return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
 export async function openConnectedJournal({indexedDB,name='swolecat-connected-proof-v1',getIdentity}){
@@ -64,10 +65,31 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
  return Object.freeze({
   bind:(t,expectedSelection=null)=>transact(t,()=>{}, {bind:true,expectedSelection:clone(expectedSelection)}),
   inspect:t=>transact(t,r=>r),
+  // Store the exact prestart create intent independently of a started
+  // membership. A missing lobby is NOT evidence that creation failed.
+  reservePrestartInvite(t,raw){
+   const p=clone(raw);
+   if(!exact(p,['peerId','operationId','slots'])||!uuid(p.peerId)||!uuid(p.operationId)||!Array.isArray(p.slots)||p.slots.length<1||p.slots.length>80)fail('Invalid prestart invitation');
+   p.slots.forEach(validatePlanSlot);
+   if(new Set(p.slots.map(s=>s.slotId)).size!==p.slots.length)fail('Duplicate slot');
+   return transact(t,row=>{
+    if(row.prestartInvite){if(stable(row.prestartInvite)!==stable(p))fail('Reconcile existing invitation first');return row.prestartInvite}
+    if(row.operations.some(e=>e.status!=='closed'))fail('Reconcile existing operation first');
+    row.prestartInvite=p;return p;
+   });
+  },
+  confirmPrestartInvite(t,intent,proof){
+   const p=clone(intent),l=clone(proof);
+   return transact(t,row=>{
+    if(!row.prestartInvite||stable(row.prestartInvite)!==stable(p)||!uuid(l?.lobbyId)||l.direction!=='outgoing'||l.peer?.publicId!==p.peerId||!['pending','accepted','started'].includes(l.status)||!Number.isSafeInteger(l.revision)||l.revision<1)fail('Prestart invitation proof mismatch');
+    delete row.prestartInvite;return l;
+   });
+  },
   async prepare(t,input){
    const p=validateIntent(input);
    if(p.kind==='prestart')fail('Prestart requires confirmed membership');
    return transact(t,row=>{
+    if(row.prestartInvite)fail('Reconcile existing prestart invitation first');
     const prior=row.operations.find(x=>x.operationId===p.operationId);
     if(prior){if(stable(prior.intent)!==stable(p))fail('Operation ID reused');return prior}
     if(row.operations.some(x=>!['closed'].includes(x.status)))fail('Reconcile existing operation first');
@@ -81,6 +103,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    const p=validateIntent(input),receipt=clone(raw);
    if(p.kind!=='prestart'||!exact(receipt,['ownerId','operationId','sessionId','participantId','remoteWorkoutId'])||receipt.ownerId!==t.ownerId||receipt.operationId!==p.operationId||receipt.sessionId!==p.lobbyId||!id(receipt.participantId)||!id(receipt.remoteWorkoutId))fail('Invalid prestart membership');
    return transact(t,row=>{
+    if(row.prestartInvite)fail('Reconcile existing prestart invitation first');
     const prior=row.operations.find(e=>e.operationId===p.operationId);
     if(prior){if(stable(prior.intent)!==stable(p)||stable(prior.receipt)!==stable(receipt))fail('Conflicting prestart membership');return prior}
     if(row.operations.some(e=>e.status!=='closed'))fail('Reconcile existing operation first');
