@@ -10,6 +10,7 @@ import {createPromotionCancel} from './promotion-cancel.mjs';
 import {createDepartureRecovery} from './departure-recovery.mjs';
 import {createFinishRecovery} from './finish-recovery.mjs';
 import {createSessionClose} from './session-close.mjs';
+import {createPrestartHandoff} from './prestart-handoff.mjs';
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 export function createAuthenticatedWorkoutLifecycle({getIdentity,canUse=()=>false,assertWriter,journal,core,getWorkoutId,hasActiveWorkout,makeOperationId=()=>globalThis.crypto.randomUUID(),providerUrl,publishableKey,readSession,fetchImpl,now}){
  if(![getIdentity,canUse,assertWriter,getWorkoutId,hasActiveWorkout,makeOperationId].every(f=>typeof f==='function')||!journal||!core)throw Error('Missing lifecycle adapters');
@@ -31,6 +32,7 @@ export function createAuthenticatedWorkoutLifecycle({getIdentity,canUse=()=>fals
    return {...full,snapshot:{...full.snapshot,version:1}};
   }
  });
+ const prestart=createPrestartHandoff({getIdentity:identity,hasActiveWorkout,journal,core,transport:wire});
  const host=createHostRecovery({journal,core,getIdentity:identity}),guest=createGuestRecovery({journal,core,getIdentity:identity});
  const h=createHostInvitation({getIdentity:identity,getWorkoutId,journal,host,transport:wire,makeOperationId:next});
  const g=createGuestInvitation({getIdentity:identity,hasActiveWorkout,journal,guest,transport:guestTransport,makeOperationId:next});
@@ -48,6 +50,7 @@ export function createAuthenticatedWorkoutLifecycle({getIdentity,canUse=()=>fals
   busy=true;try{return await fn(...args)}finally{busy=false}
  };
  return Object.freeze({
+  prestart:Object.freeze({list:prestart.list,attach:exclusive(prestart.attach)}),
   host:Object.freeze({inspect:h.inspect,invite:exclusive(h.invite),retry:exclusive(h.retry)}),
   guest:Object.freeze({inspect:g.inspect,list:g.list,join:exclusive(g.join),retry:exclusive(g.retry),release:exclusive(g.release),decline:exclusive(g.decline)}),
   cancellation:Object.freeze({inspect:c.inspect,status:c.status,cancel:exclusive(c.cancel)}),
