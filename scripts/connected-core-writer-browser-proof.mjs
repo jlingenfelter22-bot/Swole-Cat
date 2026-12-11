@@ -18,7 +18,7 @@ const server=http.createServer(async(req,res)=>{
  try{
   const pathname=new URL(req.url,'http://localhost').pathname;
   if(pathname==='/www/guarded-core.html'){res.setHeader('Content-Type','text/html');res.end(shell);return}
-  if(!/^\/(www\/|src\/connected\/|dev\/connected\/)/.test(pathname))throw Error('Not fixture resource');
+  if(pathname!=='/src/measurement/canonical-load.mjs'&&!/^\/(www\/|src\/connected\/|dev\/connected\/)/.test(pathname))throw Error('Not fixture resource');
   const file=path.resolve(root,'.'+pathname);if(!file.startsWith(root+path.sep))throw Error('Outside fixture');
   const mime={'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json','.webmanifest':'application/manifest+json'};
   res.setHeader('Content-Type',mime[path.extname(file)]||'application/octet-stream');res.end(await fs.readFile(file));
