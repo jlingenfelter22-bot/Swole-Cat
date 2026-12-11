@@ -324,6 +324,10 @@ function createBoundTransports({providerUrl,publishableKey,getIdentity,readSessi
     return structuredClone(x);
    });
   },
+  cancelPrestart(t,operation){
+   const op=publicId(operation),owner=t?.ownerId;
+   return rpc(t,'cancel_prestart_invite',{p_operation:op},x=>terminalProof(x,owner,op));
+  },
   cancelPromotion(t,operation){
    const op=publicId(operation),owner=t?.ownerId;
    return rpc(t,'cancel_promotion',{p_operation:op},x=>terminalProof(x,owner,op));
