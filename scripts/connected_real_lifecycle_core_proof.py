@@ -7,6 +7,8 @@ import subprocess
 import tomllib
 from urllib.parse import urlsplit
 from connected_local_jwt_proof import local_signer
+import psycopg2
+from connected_local_advisors import capture
 
 def prove_lifecycle_core(account, rollout_admin, allow, base, db, status, status_path, issuer, legacy_snapshot):
     stack=Path(os.environ["LOCAL_STACK"]).resolve()
@@ -24,9 +26,15 @@ def prove_lifecycle_core(account, rollout_admin, allow, base, db, status, status
     key=status.get("PUBLISHABLE_KEY","")
     if not key.startswith("sb_publishable_"): raise RuntimeError("actual publishable key required")
     before=legacy_snapshot()
+    with psycopg2.connect(db) as conn:
+        with conn.cursor() as q:
+            q.execute((Path(__file__).resolve().parent/"fixtures/connected-prestart-terminal-candidate.sql").read_text())
+            q.execute("notify pgrst,'reload schema'")
+            q.execute("select has_function_privilege('anon','connected_identity_api.cancel_prestart_invite(uuid)','EXECUTE'),prosecdef from pg_proc where oid='connected_identity_api.cancel_prestart_invite(uuid)'::regprocedure")
+            if q.fetchone()!=(False,False): raise RuntimeError("prestart cancellation grants invalid")
     fixture_issuer="https://connected-proof.invalid/auth/v1"
     actors=[]
-    for _ in range(8):
+    for _ in range(10):
         owner,token=account()
         part=token.split(".")[1]
         claims=json.loads(base64.urlsafe_b64decode(part+"="*(-len(part)%4)))
@@ -41,12 +49,12 @@ def prove_lifecycle_core(account, rollout_admin, allow, base, db, status, status
         env={k:v for k,v in os.environ.items() if not k.startswith(("SUPABASE_","PG"))}
         env["CONNECTED_REAL_TRANSPORT_PROOF"]="1"
         r=subprocess.run(["node",str(Path(__file__).with_name("connected-real-lifecycle-core-proof.mjs"))],
-            input=json.dumps({**dict(zip("abcdefgh",actors)), "key":key,"base":base}).encode(),
+            input=json.dumps({**dict(zip("abcdefghij",actors)), "key":key,"base":base}).encode(),
             env=env,capture_output=True,timeout=120)
-        if r.returncode or not {b"CONNECTED_REAL_JS_LIFECYCLE_CORE_PASS", b"CONNECTED_REAL_JS_TERMINAL_CORE_PASS", b"CONNECTED_REAL_JS_PRESTART_CORE_PASS"}.issubset(r.stdout.splitlines()):
+        if r.returncode or not {b"CONNECTED_REAL_JS_LIFECYCLE_CORE_PASS", b"CONNECTED_REAL_JS_TERMINAL_CORE_PASS", b"CONNECTED_REAL_JS_PRESTART_CORE_PASS", b"CONNECTED_REAL_JS_PRESTART_CANCEL_PASS"}.issubset(r.stdout.splitlines()):
             # Only fixed stage labels may leave this subprocess. Never print
             # assertion values, HTTP bodies, credentials or raw output.
-            for label in ("input","friendship","promotion","late join history","late join invitation","late join attachment","late join roster","departure","terminal friendship","terminal completion","terminal closure","terminal promotion cancellation","terminal join release","prestart friendship","prestart create","prestart acceptance","prestart start","prestart attach","prestart completion"):
+            for label in ("input","friendship","promotion","late join history","late join invitation","late join attachment","late join roster","departure","terminal friendship","terminal completion","terminal closure","terminal promotion cancellation","terminal join release","prestart friendship","prestart create","prestart acceptance","prestart start","prestart attach","prestart completion","prestart terminal setup","prestart terminal lost reply","prestart terminal race"):
                 if ("Connected actual lifecycle proof failed at "+label).encode() in r.stderr.splitlines():
                     print("Lifecycle proof failed at stage: "+label,flush=True)
             raise RuntimeError("real JS lifecycle proof failed; raw output withheld")
@@ -55,5 +63,7 @@ def prove_lifecycle_core(account, rollout_admin, allow, base, db, status, status
         print("CONNECTED_REAL_JS_LIFECYCLE_CORE_PASS",flush=True)
         print("CONNECTED_REAL_JS_TERMINAL_CORE_PASS",flush=True)
         print("CONNECTED_REAL_JS_PRESTART_CORE_PASS",flush=True)
+        print("CONNECTED_REAL_JS_PRESTART_CANCEL_PASS",flush=True)
     finally:
         rollout_admin("update connected_identity_private.rollout_control set expected_issuer=%s where singleton",(issuer,))
+    capture("prestart_terminal",db,stack)
