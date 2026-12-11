@@ -70,7 +70,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   reservePrestartInvite(t,raw){
    const p=clone(raw);
    if(!exact(p,['peerId','operationId','slots'])||!uuid(p.peerId)||!uuid(p.operationId)||!Array.isArray(p.slots)||p.slots.length<1||p.slots.length>80)fail('Invalid prestart invitation');
-   p.slots.forEach(validatePlanSlot);
+   p.slots.forEach(s=>{validatePlanSlot(s);if(!id(s.slotId)||!id(s.exerciseId))fail('Invalid plan identity')});
    if(new Set(p.slots.map(s=>s.slotId)).size!==p.slots.length)fail('Duplicate slot');
    return transact(t,row=>{
     if(row.prestartInvite){if(stable(row.prestartInvite)!==stable(p))fail('Reconcile existing invitation first');return row.prestartInvite}
