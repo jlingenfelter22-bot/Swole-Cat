@@ -28,11 +28,12 @@ export function createPrestartLobby({getIdentity,hasActiveWorkout,journal,transp
   async candidates(t){guard(t);const rows=await friends.list(t);guard(t);return rows.filter(x=>x.status==='accepted').map(x=>x.profile)},
   async invite(t,peerId,slots){
    free(t);if(!uuid(peerId))throw Error('Invalid peer');
+   const captured=structuredClone(slots);
    await clear(t);free(t);
    if((await list(t)).length)throw Error('Existing lobby must be resolved');free(t);
    const peers=await friends.list(t);free(t);
    if(!peers.some(x=>x.status==='accepted'&&x.profile.publicId===peerId))throw Error('Friendship unavailable');
-   const p=await journal.reservePrestartInvite(t,{peerId,operationId:makeOperationId(),slots});free(t);
+   const p=await journal.reservePrestartInvite(t,{peerId,operationId:makeOperationId(),slots:captured});free(t);
    return send(t,p);
   },
   async retryInvite(t,operationId){
