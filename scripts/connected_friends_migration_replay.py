@@ -65,11 +65,13 @@ def install_friends(db, stack, actor_token, rollout_admin, request, legacy_snaps
             need(q.fetchone()[0] is None,"Friends not installed yet")
     rollout_admin("update connected_identity_private.rollout_control set enabled=false where singleton")
     try:
-        cli("migration","new","--help")
-        cli("migration","new","connected_friends_foundation")
-        candidates=list(migrations.glob("*_connected_friends_foundation.sql"))
-        need(len(candidates)==1,"one CLI-generated candidate")
-        candidate=candidates[0]
+        release=fixtures/"connected-friends-release"
+        pinned=json.loads((release/"manifest.json").read_text())
+        source=release/pinned["filename"]
+        need(pinned["parents"]==parents and pinned["sources"]==sources,"exact pinned lineage")
+        need(sha(source.read_bytes())==pinned["sha256"] and source.read_bytes()==body,"exact pinned candidate bytes")
+        candidate=migrations/source.name
+        need(not candidate.exists(),"Friends migration not already staged")
         need(re.fullmatch(r"[0-9]{14}_connected_friends_foundation[.]sql",candidate.name) is not None,"valid version")
         version=candidate.name.split("_",1)[0]
         need(all(version>p["filename"].split("_",1)[0] for p in parents),"ordered after both parents")

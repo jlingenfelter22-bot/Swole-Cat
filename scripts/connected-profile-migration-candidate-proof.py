@@ -416,3 +416,6 @@ prove_invitation_foundation(db, Path(os.environ['LOCAL_STACK']), account, allow,
 
 from connected_prestart_invitation_proof import prove_prestart
 prove_prestart(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
+
+from connected_host_launch_proof import prove_launch
+prove_launch(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)

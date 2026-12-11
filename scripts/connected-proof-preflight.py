@@ -26,6 +26,7 @@ for name in (
     "connected_friends_migration_replay.py",
     "connected_workout_invite_foundation_proof.py",
     "connected_prestart_invitation_proof.py",
+    "connected_host_launch_proof.py",
 ):
     py_compile.compile(str(root / name), doraise=True)
 
@@ -35,6 +36,7 @@ for name in (
     "connected-profile-migration-candidate.sql",
     "connected-workout-invite-foundation.sql",
     "connected-prestart-invitations-candidate.sql",
+    "connected-host-launch-candidate.sql",
 ):
     source = (root / "fixtures" / name).read_text()
     bare = r"(?im)\bas[ \t]+" + dollar + r"[ \t]*$|^\s*" + dollar + ";"
