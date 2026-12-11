@@ -24,12 +24,12 @@ export function mountConnectedSessionHub({document,entryParent,getIdentity,getLi
  #connectedSessionHub :focus-visible{outline:2px solid currentColor;outline-offset:3px}
  #connectedSessionHubEntry[hidden]{display:none!important}
  `;document.head.append(style);
- let disposed=false,epoch=0,opened=null,busy=false,rendered=0;
+ let disposed=false,epoch=0,opened=null,busy=false,rendered=0,renderedActive=null;
  const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
  function context(){try{if(canUse()!==true)return null;const t=getIdentity(),flow=getLifecycle();return t&&flow?{t:{...t},flow}:null}catch{return null}}
  function valid(n){const c=context();return !disposed&&dialog.open&&n===epoch&&c&&opened&&same(c.t,opened.t)&&c.flow===opened.flow}
- function closeView(){epoch++;rendered++;opened=null;body.replaceChildren();error.textContent='';status.textContent='';entry.setAttribute('aria-expanded','false');if(dialog.open)dialog.close()}
- function changed(){const c=context();entry.hidden=!c;if(dialog.open&&!valid(epoch))closeView()}
+ function closeView(){epoch++;rendered++;opened=null;renderedActive=null;body.replaceChildren();error.textContent='';status.textContent='';entry.setAttribute('aria-expanded','false');if(dialog.open)dialog.close()}
+ function changed(){const c=context();entry.hidden=!c;if(dialog.open&&!valid(epoch)){closeView();return}if(dialog.open&&!busy&&renderedActive!==null&&renderedActive!==(hasActiveWorkout()===true))void refresh(epoch)}
  function button(parent,label,fn,n,v,primary=false){
   const b=el('button',label,primary?'btn':'btn secondary');b.type='button';
   b.addEventListener('click',()=>{if(valid(n)&&rendered===v&&!busy)void fn()});parent.append(b);return b;
@@ -53,14 +53,14 @@ export function mountConnectedSessionHub({document,entryParent,getIdentity,getLi
    }
    await load(n);
   }catch{
-   if(valid(n)){status.textContent='Request not confirmed. Refresh before continuing.';error.textContent='Your current personal workout has not been replaced by this interface.';const v=++rendered;button(body,'Refresh',()=>refresh(n),n,v)}
+   if(valid(n)){status.textContent='Request not confirmed. Refresh before continuing.';error.textContent='Check your current workout and refresh before retrying.';const v=++rendered;button(body,'Refresh',()=>refresh(n),n,v)}
   }finally{busy=false;if(!valid(n)&&dialog.open)closeView()}
  }
  async function load(n){
   const {t,flow}=opened;
   const [pending,lobbies,guest,dropins]=await Promise.all([flow.prestart.inspect(t),flow.prestart.list(t),flow.guest.inspect(t),flow.guest.list(t)]);
   if(!valid(n))return;
-  const active=hasActiveWorkout()===true;
+  const active=hasActiveWorkout()===true;renderedActive=active;
   let peers=[],plans=[];
   if(!active&&pending.status==='ready'&&!lobbies.length&&guest.status==='ready'&&!dropins.length){
    peers=await flow.prestart.candidates(t);if(!valid(n))return;
