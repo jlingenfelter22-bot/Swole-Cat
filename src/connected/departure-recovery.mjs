@@ -5,14 +5,14 @@ export function createDepartureRecovery({getIdentity,journal,core,transport}){
  let busy=false;
  const guard=t=>{if(!same(t,getIdentity()))throw Error('Stale identity')};
  const complete=e=>e.departureCompleted===true||(e.status==='closed'&&!!e.departureProof&&!e.departureFromClosed);
- const closedHost=e=>e.status==='closed'&&e.intent.kind==='promote'&&e.sessionClosed!==true&&!!e.localWorkoutId&&!complete(e)&&!e.cancelConfirmed;
+ const closedHost=e=>e.status==='closed'&&(e.intent.kind==='promote'||(e.intent.kind==='prestart'&&e.intent.role==='host'))&&e.sessionClosed!==true&&!!e.localWorkoutId&&!complete(e)&&!e.cancelConfirmed;
  const eligible=(t,e)=>!e.cancelRequested&&!!e.receipt&&!complete(e)&&(
   (['received','committing','attached','finishing'].includes(e.status)&&(!['attached','finishing'].includes(e.status)||e.localWorkoutId))||
   (closedHost(e)&&(e.departureRequested||core.finishedEvidence(t,e)?.localWorkoutId===e.localWorkoutId)));
 
  function localId(t,e){
   if(e.localWorkoutId)return e.localWorkoutId;
-  const evidence=e.intent.kind==='promote'?core.hostEvidence(t,e):core.guestEvidence(t,e);
+  const evidence=e.intent.kind==='promote'?core.hostEvidence(t,e):e.intent.kind==='prestart'?core.prestartEvidence(t,e):core.guestEvidence(t,e);
   if(evidence&&(evidence.ownerId!==t.ownerId||evidence.operationId!==e.operationId||evidence.sessionId!==e.receipt.sessionId||evidence.remoteWorkoutId!==e.receipt.remoteWorkoutId||!evidence.localWorkoutId||(e.intent.kind==='promote'&&evidence.localWorkoutId!==e.intent.workoutId)))throw Error('Local membership evidence mismatch');
   return evidence?.localWorkoutId||null;
  }
