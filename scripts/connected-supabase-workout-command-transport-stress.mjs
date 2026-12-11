@@ -18,7 +18,7 @@ const transport=createSupabaseWorkoutCommandTransport({providerUrl:origin,publis
  if(mode==='lost')throw Error('lost response');
  if(mode==='stale')return Response.json({code:'PT409'},{status:409});
  if(mode==='denied')return Response.json({code:'42501'},{status:403});
- return Response.json({operationId:mode==='wrong'?'foreign':body.p_operation,acceptedRevision:body.p_expected+1,planRevision:1,resultCode:'accepted',...(mode==='extra'?{ownerId:owner}:{})});
+ return Response.json({operationId:mode==='wrong'?'foreign':body.p_operation,acceptedRevision:body.p_expected+1,planRevision:['replace_slot','reorder_slots','change_targets'].includes(body.p_kind)?2:1,resultCode:'accepted',...(mode==='extra'?{ownerId:owner}:{})});
 }});
 const command=(type,payload,operationId='exact-op')=>({version:1,sessionId:session,operationId,expectedRevision:1,type,payload});
 const snapshot=await transport.snapshot(t,session);
@@ -26,7 +26,7 @@ assert.equal(snapshot.version,1);assert.equal(snapshot.planRevision,0);assert.eq
 assert.equal((await transport.participants(t,session)).selfParticipantId,member);
 for(const [kind,payload] of [['replace_slot',{oldSlotId:'bench',slot:{...slot,slotId:'new'}}],['reorder_slots',{slotIds:['bench']}],['change_targets',{slotId:'bench',workingSets:4,min:8,max:12}],['grant_editor',{participantId:peer}],['revoke_editor',{participantId:peer}],['finish_self',{workoutId:remote}],['close',{}]]){
  const c=command(kind,payload);
- assert.deepEqual(await transport.command(t,c),{operationId:c.operationId,acceptedRevision:2,planRevision:0,resultCode:'accepted'});
+ assert.deepEqual(await transport.command(t,c),{operationId:c.operationId,acceptedRevision:2,planRevision:['replace_slot','reorder_slots','change_targets'].includes(kind)?1:0,resultCode:'accepted'});
  assert.deepEqual(calls.at(-1),{route:'workout_command',body:{p_session:session,p_operation:c.operationId,p_expected:1,p_kind:kind,p_payload:payload}});
 }
 const c=command('finish_self',{workoutId:remote});
