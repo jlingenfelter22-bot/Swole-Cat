@@ -81,6 +81,8 @@ jobs:
         run: node scripts/connected-session-read-transport-stress.mjs
       - name: Test guarded authenticated workout command transport
         run: node scripts/connected-supabase-workout-command-transport-stress.mjs
+      - name: Test authenticated workout invitation and departure transport
+        run: node scripts/connected-supabase-workout-lifecycle-transport-stress.mjs
       - name: Test existing cached Auth session reader
         run: node scripts/connected-existing-auth-session-stress.mjs
       - name: Test existing-account Connected profile composition
