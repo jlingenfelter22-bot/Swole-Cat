@@ -413,3 +413,6 @@ prove_friends_wire(account, rollout_admin, allow, base, db, status, Path(sys.arg
 
 from connected_workout_invite_foundation_proof import prove_invitation_foundation
 prove_invitation_foundation(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, legacy_snapshot)
+
+from connected_prestart_invitation_proof import prove_prestart
+prove_prestart(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
