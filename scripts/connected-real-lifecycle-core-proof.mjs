@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import {createSupabaseWorkoutCommandTransport,createSupabaseSessionReadTransport,createSupabaseFriendsTransport,createSupabaseProfileTransport} from '../src/connected/supabase-profile-transport.mjs';
+import {createSupabaseWorkoutLifecycleTransport,createSupabaseWorkoutCommandTransport,createSupabaseSessionReadTransport,createSupabaseFriendsTransport,createSupabaseProfileTransport} from '../src/connected/supabase-profile-transport.mjs';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {indexedDB} from 'fake-indexeddb';
@@ -16,7 +16,7 @@ const plain=x=>JSON.parse(JSON.stringify(x)),wait=ms=>new Promise(r=>setTimeout(
 const origin='https://connected-proof.invalid';
 const resources=[],journals=[],requests=[];
 let lostRoute=null,stage='input',input;
-const routes=new Set(['create_profile','request_friend','respond_friend','promote_workout','dropin_invites','join_dropin','structure_snapshot','participation_snapshot','workout_command','leave_session','promotion_status','cancel_promotion','cancel_join','friends','workout_lobbies','invite_workout','preview_workout_invite','respond_workout','start_workout']);
+const routes=new Set(['create_profile','request_friend','respond_friend','promote_workout','dropin_invites','join_dropin','structure_snapshot','participation_snapshot','workout_command','leave_session','promotion_status','cancel_promotion','cancel_join','friends','workout_lobbies','invite_workout','preview_workout_invite','respond_workout','start_workout','cancel_prestart_invite']);
 function config(actor,getIdentity){
  return {providerUrl:origin,publishableKey:input.key,getIdentity,readSession:async()=>({user:{id:actor.owner},access_token:actor.token}),isEnabled:()=>true,fetchImpl:async(url,o)=>{
   assert.equal(url.origin,origin);assert.equal(url.search,'');assert.equal(url.hash,'');
@@ -108,6 +108,8 @@ async function main(){
  console.log('CONNECTED_REAL_JS_TERMINAL_CORE_PASS');
  await prestartProof(input.g,input.h);
  console.log('CONNECTED_REAL_JS_PRESTART_CORE_PASS');
+ await prestartCancelProof(input.i,input.j);
+ console.log('CONNECTED_REAL_JS_PRESTART_CANCEL_PASS');
 }
 
 async function terminalProof(actorC,actorD,actorE,actorF){
@@ -218,6 +220,7 @@ async function prestartProof(actorG,actorH){
  stage='prestart start';
  lostRoute='start_workout';await assert.rejects(h.prestart.start(t,accepted.lobbyId,accepted.revision),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
  const [started]=await h.prestart.list(t);assert.equal(started.status,'started');
+ await assert.rejects(createSupabaseWorkoutLifecycleTransport(cfgA).cancelPrestart(t,pending.operationId),{code:'42501'});
  assert.equal(read(a.w).activeWorkout,null);assert.equal(read(b.w).activeWorkout,null);
  stage='prestart attach';
  assert.equal((await h.prestart.attach(t,started.lobbyId)).status,'attached');
@@ -234,6 +237,52 @@ async function prestartProof(actorG,actorH){
  assert.equal((await h.close.reconcile(t,started.lobbyId)).status,'closed');
  assert.equal(read(a.w).sessions.filter(x=>x.id===ar.id).length,1);
  assert.equal(read(b.w).sessions.filter(x=>x.id===br.id).length,1);
+}
+
+
+async function prestartCancelProof(actorI,actorJ){
+ stage='prestart terminal setup';
+ const a=await device(actorI),b=await device(actorJ);
+ const cfgA=config(actorI,a.identity),cfgB=config(actorJ,b.identity);
+ const pa=await createSupabaseProfileTransport(cfgA).create(a.identity(),{handle:'prestop_wire_india',optIn:true,discoverable:true});
+ const pb=await createSupabaseProfileTransport(cfgB).create(b.identity(),{handle:'prestop_wire_juliet',optIn:true,discoverable:true});
+ const f=await createSupabaseFriendsTransport(cfgA).request(a.identity(),pb.publicId);
+ await createSupabaseFriendsTransport(cfgB).respond(b.identity(),{requestId:f.requestId,revision:f.revision,action:'accept'});
+ let h=a.flow(),g=b.flow(),t=a.identity(),u=b.identity();
+ const wire=createSupabaseWorkoutLifecycleTransport(cfgA),other=createSupabaseWorkoutLifecycleTransport(cfgB);
+ const bench=a.w.eval('allExercises().find(e=>e.name==="Barbell Bench Press").id');
+ const slots=[encodePlanSlot({slotId:'prestop-bench',exerciseId:bench,loadType:'external',measurement:'reps',workingSets:3,min:8,max:12,valueUnit:'reps'})];
+ // A tombstone may win before creation; neither creation route can reuse it.
+ const beforeOp=randomUUID(),beforeIntent={operationId:beforeOp,peerId:pb.publicId,slots};
+ assert.deepEqual(await wire.cancelPrestart(t,beforeOp),{ownerId:t.ownerId,operationId:beforeOp,terminal:true});
+ await assert.rejects(wire.invite(t,beforeIntent),{code:'42501'});
+ await assert.rejects(wire.promote(t,{kind:'promote',...beforeIntent,workoutId:'solo',structureRevision:0}),{code:'42501'});
+ stage='prestart terminal lost reply';
+ lostRoute='invite_workout';await assert.rejects(h.prestart.invite(t,pb.publicId,slots),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
+ const pending=await h.prestart.inspect(t);assert.equal(pending.status,'invite-unconfirmed');
+ const [incoming]=await g.prestart.list(u);assert(incoming);
+ // Same operation ID under another owner must not cancel A's lobby.
+ await other.cancelPrestart(u,pending.operationId);
+ assert.equal((await g.prestart.list(u))[0].lobbyId,incoming.lobbyId);
+ lostRoute='cancel_prestart_invite';await assert.rejects(h.prestart.cancelUnconfirmed(t,pending.operationId),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
+ const sent=requests.at(-1);assert.equal((await h.prestart.inspect(t)).status,'invite-cancel-pending');
+ await assert.rejects(h.prestart.retryInvite(t,pending.operationId),/Recover pending/);
+ await a.reopen();h=a.flow();t=a.identity();
+ assert.deepEqual(await h.prestart.cancelUnconfirmed(t,pending.operationId),{status:'cancelled'});assert.deepEqual(requests.at(-1),sent);
+ assert.equal((await h.prestart.inspect(t)).status,'ready');assert.deepEqual(await g.prestart.list(u),[]);
+ await assert.rejects(wire.invite(t,{operationId:pending.operationId,peerId:pb.publicId,slots}),{code:'42501'});
+ assert.equal(read(a.w).activeWorkout,null);assert.equal(read(b.w).activeWorkout,null);
+ stage='prestart terminal race';
+ // Use an owner with no recent pairing with B, avoiding cooldown.
+ const ct={ownerId:input.a.owner,generation:'race:1'},cc=config(input.a,()=>ct);
+ const cf=await createSupabaseFriendsTransport(cc).request(ct,pb.publicId);
+ await createSupabaseFriendsTransport(cfgB).respond(u,{requestId:cf.requestId,revision:cf.revision,action:'accept'});
+ const cw=createSupabaseWorkoutLifecycleTransport(cc),raceOp=randomUUID(),race={peerId:pb.publicId,operationId:raceOp,slots};
+ const [created,terminal]=await Promise.allSettled([cw.invite(ct,race),cw.cancelPrestart(ct,raceOp)]);
+ assert.equal(terminal.status,'fulfilled');assert.equal(terminal.value.terminal,true);
+ if(created.status==='rejected')assert.equal(created.reason.code,'42501');
+ await assert.rejects(cw.invite(ct,race),{code:'42501'});
+ assert.deepEqual(await cw.lobbies(ct),[]);assert.deepEqual(await other.lobbies(u),[]);
 }
 
 try{await main()}catch{console.error('Connected actual lifecycle proof failed at '+stage);process.exitCode=1}
