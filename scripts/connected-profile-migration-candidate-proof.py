@@ -403,3 +403,6 @@ prove_requests(db, Path(os.environ["LOCAL_STACK"]), account, allow, rollout_admi
 
 from connected_friends_privacy_proof import prove_privacy
 prove_privacy(db, Path(os.environ["LOCAL_STACK"]), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
+
+from connected_real_friends_transport_proof import prove_friends_wire
+prove_friends_wire(account, rollout_admin, allow, base, db, status, Path(sys.argv[1]), claims["iss"])

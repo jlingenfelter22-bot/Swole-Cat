@@ -31,7 +31,52 @@ function found(raw,handle){
  if(!exact(raw,['publicId','handle'])||!uuid(raw.publicId)||raw.handle!==handle)throw invalid();
  return {publicId:raw.publicId,handle:raw.handle};
 }
-export function createSupabaseProfileTransport({providerUrl,publishableKey,getIdentity,readSession,isEnabled=()=>false,fetchImpl=globalThis.fetch,timeoutMs=10000,now=()=>Date.now()}){
+
+// Friends wire shapes are checked independently of the UI/controller.
+// A successful HTTP status with extra fields or an unexpected mutation receipt
+// is unconfirmed, never authority for a local relationship.
+function socialProfile(raw){
+ if(!exact(raw,['publicId','handle'])||!uuid(raw.publicId))throw invalid();
+ try{if(normalizeHandle(raw.handle)!==raw.handle)throw invalid()}catch{throw invalid()}
+ return {publicId:raw.publicId,handle:raw.handle};
+}
+function relation(raw){
+ if(!exact(raw,['requestId','revision','status','direction','profile'])||!uuid(raw.requestId)||
+ !Number.isSafeInteger(raw.revision)||raw.revision<1||raw.revision>=Number.MAX_SAFE_INTEGER||
+ !['pending','accepted'].includes(raw.status)||!['incoming','outgoing'].includes(raw.direction))throw invalid();
+ return {requestId:raw.requestId,revision:raw.revision,status:raw.status,direction:raw.direction,profile:socialProfile(raw.profile)};
+}
+function relationList(raw){
+ if(!Array.isArray(raw)||raw.length>100)throw invalid();
+ const ids=new Set(),peers=new Set();
+ return raw.map(r=>{const v=relation(r),id=v.requestId.toLowerCase(),peer=v.profile.publicId.toLowerCase();
+ if(ids.has(id)||peers.has(peer))throw invalid();ids.add(id);peers.add(peer);return v});
+}
+function blockList(raw){
+ if(!Array.isArray(raw)||raw.length>1000)throw invalid();
+ const peers=new Set();
+ return raw.map(r=>{const v=socialProfile(r),id=v.publicId.toLowerCase();if(peers.has(id))throw invalid();peers.add(id);return v});
+}
+function publicId(value){if(!uuid(value))throw fail('22023');return value}
+function responseInput(raw){
+ if(!exact(raw,['requestId','revision','action'])||!uuid(raw.requestId)||
+ !Number.isSafeInteger(raw.revision)||raw.revision<1||raw.revision>=Number.MAX_SAFE_INTEGER||
+ !['accept','decline','cancel','remove'].includes(raw.action))throw fail('22023');
+ return {requestId:raw.requestId,revision:raw.revision,action:raw.action};
+}
+function responseReceipt(raw,p){
+ if(p.action==='accept'){
+  const r=relation(raw);
+  if(r.requestId!==p.requestId||r.revision!==p.revision+1||r.status!=='accepted'||r.direction!=='incoming')throw invalid();
+  return r;
+ }
+ const expected={decline:'declined',cancel:'cancelled',remove:'removed'}[p.action];
+ if(!exact(raw,['status'])||raw.status!==expected)throw invalid();
+ return {status:expected};
+}
+function trueReceipt(raw){if(raw!==true)throw invalid();return true}
+
+function createBoundTransports({providerUrl,publishableKey,getIdentity,readSession,isEnabled=()=>false,fetchImpl=globalThis.fetch,timeoutMs=10000,now=()=>Date.now()}){
  const base=new URL(providerUrl);
  if(base.protocol!=='https:'||base.username||base.password||base.port||base.pathname!=='/'||base.search||base.hash)throw Error('Expected HTTPS provider origin');
  if(typeof publishableKey!=='string'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey))throw Error('Publishable key required');
@@ -73,11 +118,26 @@ export function createSupabaseProfileTransport({providerUrl,publishableKey,getId
   if(response.status!==200)throw invalid();
   return decode(raw);
  }
- return Object.freeze({
+ const profileTransport=Object.freeze({
   mine:t=>rpc(t,'mine',{},mine),
   create(t,raw){const p=createProfileInput(raw);return rpc(t,'create_profile',{p_handle:p.handle,p_opt_in:p.optIn,p_discoverable:p.discoverable},profile)},
   update(t,raw){const p=updateProfileInput(raw);return rpc(t,'update_profile',{p_revision:p.expectedRevision,p_discoverable:p.discoverable},profile)},
   participation(t,raw){const p=participationInput(raw);return rpc(t,'set_participation',{p_revision:p.expectedRevision,p_enabled:p.enabled},profile)},
   find(t,raw){const handle=normalizeHandle(raw);return rpc(t,'find_handle',{p_handle:handle},x=>found(x,handle))}
  });
+ const friendsTransport=Object.freeze({
+  list:t=>rpc(t,'friends',{},relationList),
+  listBlocked:t=>rpc(t,'own_blocks',{},blockList),
+  find:profileTransport.find,
+  request(t,value){const id=publicId(value);return rpc(t,'request_friend',{p_public_id:id},raw=>{
+    const r=relation(raw);if(r.profile.publicId.toLowerCase()!==id.toLowerCase())throw invalid();return r;
+  })},
+  respond(t,raw){const p=responseInput(raw);return rpc(t,'respond_friend',{p_request:p.requestId,p_revision:p.revision,p_action:p.action},x=>responseReceipt(x,p))},
+  block(t,value){const id=publicId(value);return rpc(t,'block_friend',{p_public_id:id},trueReceipt)},
+  unblock(t,value){const id=publicId(value);return rpc(t,'unblock_friend',{p_public_id:id},trueReceipt)}
+ });
+ return Object.freeze({profile:profileTransport,friends:friendsTransport});
 }
+// Keep the original public profile interface intact.
+export function createSupabaseProfileTransport(options){return createBoundTransports(options).profile}
+export function createSupabaseFriendsTransport(options){return createBoundTransports(options).friends}

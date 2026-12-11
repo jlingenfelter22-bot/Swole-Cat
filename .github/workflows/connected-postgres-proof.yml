@@ -75,6 +75,8 @@ jobs:
         run: node scripts/connected-profile-flow-stress.mjs
       - name: Test real-provider Connected profile request adapter
         run: node scripts/connected-supabase-profile-transport-stress.mjs
+      - name: Test real-provider Friends request adapter and controller
+        run: node scripts/connected-supabase-friends-transport-stress.mjs
       - name: Test existing cached Auth session reader
         run: node scripts/connected-existing-auth-session-stress.mjs
       - name: Test existing-account Connected profile composition

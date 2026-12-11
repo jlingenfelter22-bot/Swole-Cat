@@ -22,6 +22,7 @@ for name in (
     "connected_friends_read_proof.py",
     "connected_friends_requests_proof.py",
     "connected_friends_privacy_proof.py",
+    "connected_real_friends_transport_proof.py",
 ):
     py_compile.compile(str(root / name), doraise=True)
 
