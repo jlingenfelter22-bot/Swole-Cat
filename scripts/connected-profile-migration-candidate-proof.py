@@ -387,3 +387,7 @@ denied("mine",tb,"42501")
 print("CONNECTED_REAL_SUPABASE_AUTH_PROFILE_PASS")
 if os.environ.get("CONNECTED_CAPTURE_ADVISORS") == "1":
     capture("candidate", db, os.environ["LOCAL_STACK"])
+
+# Separate real Data API transport proof after all original checks.
+from connected_real_transport_proof import prove
+prove(account, rollout_admin, allow, base, db, status, Path(sys.argv[1]), claims["iss"])
