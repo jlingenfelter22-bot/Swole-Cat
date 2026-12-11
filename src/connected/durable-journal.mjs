@@ -9,6 +9,7 @@ const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
 const valid=t=>exact(t,['ownerId','generation'])&&id(t.ownerId)&&id(t.generation);
 const stable=x=>JSON.stringify(x,(_,v)=>v&&Object.getPrototypeOf(v)===Object.prototype?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const fail=m=>{throw Error(m)};
+const hostIntent=p=>p.kind==='promote'||(p.kind==='prestart'&&p.role==='host');
 function request(r){return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
 export async function openConnectedJournal({indexedDB,name='swolecat-connected-proof-v1',getIdentity}){
  if(!indexedDB||typeof getIdentity!=='function')fail('Storage and identity required');
@@ -55,6 +56,8 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    if(new Set(p.slots.map(x=>x.slotId)).size!==p.slots.length)fail('Duplicate slot');
   }else if(p.kind==='join'){
    if(!exact(p,['kind','operationId','lobbyId','revision'])||!id(p.lobbyId)||!Number.isSafeInteger(p.revision)||p.revision<1)fail('Invalid join intent');
+  }else if(p.kind==='prestart'){
+   if(!exact(p,['kind','operationId','lobbyId','role'])||!id(p.lobbyId)||p.operationId!==p.lobbyId||!['host','participant'].includes(p.role))fail('Invalid prestart intent');
   }else fail('Invalid intent kind');
   return clone(p);
  }
@@ -63,12 +66,27 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   inspect:t=>transact(t,r=>r),
   async prepare(t,input){
    const p=validateIntent(input);
+   if(p.kind==='prestart')fail('Prestart requires confirmed membership');
    return transact(t,row=>{
     const prior=row.operations.find(x=>x.operationId===p.operationId);
     if(prior){if(stable(prior.intent)!==stable(p))fail('Operation ID reused');return prior}
     if(row.operations.some(x=>!['closed'].includes(x.status)))fail('Reconcile existing operation first');
     if(row.operations.length>=1000)fail('Journal retention limit');
     const entry={operationId:p.operationId,intent:p,status:'prepared',receipt:null,localWorkoutId:null};row.operations.push(entry);return entry;
+   });
+  },
+  // Prestart membership already exists server-side. Persist the verified
+  // receipt and intent together, before attempting a new local workout.
+  async preparePrestart(t,input,raw){
+   const p=validateIntent(input),receipt=clone(raw);
+   if(p.kind!=='prestart'||!exact(receipt,['ownerId','operationId','sessionId','participantId','remoteWorkoutId'])||receipt.ownerId!==t.ownerId||receipt.operationId!==p.operationId||receipt.sessionId!==p.lobbyId||!id(receipt.participantId)||!id(receipt.remoteWorkoutId))fail('Invalid prestart membership');
+   return transact(t,row=>{
+    const prior=row.operations.find(e=>e.operationId===p.operationId);
+    if(prior){if(stable(prior.intent)!==stable(p)||stable(prior.receipt)!==stable(receipt))fail('Conflicting prestart membership');return prior}
+    if(row.operations.some(e=>e.status!=='closed'))fail('Reconcile existing operation first');
+    if(row.operations.some(e=>e.receipt?.sessionId===receipt.sessionId||e.receipt?.remoteWorkoutId===receipt.remoteWorkoutId))fail('Membership already journaled');
+    if(row.operations.length>=1000)fail('Journal retention limit');
+    const entry={operationId:p.operationId,intent:p,status:'received',receipt,localWorkoutId:null};row.operations.push(entry);return entry;
    });
   },
   // Mark BEFORE network request. On lost response retry exact intent only.
@@ -141,7 +159,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   // local detach. Keep an uncertain finish command for audit, not replay.
   reserveDeparture:(t,op)=>transact(t,row=>{
    const p=operation(row,op);
-   const closedHost=p.status==='closed'&&p.intent.kind==='promote'&&p.localWorkoutId&&p.sessionClosed!==true&&!p.departureCompleted&&!p.cancelConfirmed;
+   const closedHost=p.status==='closed'&&hostIntent(p.intent)&&p.localWorkoutId&&p.sessionClosed!==true&&!p.departureCompleted&&!p.cancelConfirmed;
    if(p.cancelRequested||(!closedHost&&!['received','committing','attached','finishing'].includes(p.status))||!p.receipt||(['attached','finishing'].includes(p.status)&&!p.localWorkoutId))fail('Departure unavailable');
    // A confirmed personal completion remains closed while relinquishing
    // host authority. Do not reopen it or disturb a newer active journal.
@@ -165,7 +183,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    const c=clone(command);
    return transact(t,row=>{
     const p=operation(row,op);
-    if(p.departureRequested||p.status!=='closed'||p.intent.kind!=='promote'||!p.receipt||!p.localWorkoutId||p.sessionClosed===true||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||c.type!=='close'||c.sessionId!==p.receipt.sessionId||!id(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<0||c.expectedRevision>=Number.MAX_SAFE_INTEGER||!exact(c.payload,[]))fail('Invalid close reservation');
+    if(p.departureRequested||p.status!=='closed'||!hostIntent(p.intent)||!p.receipt||!p.localWorkoutId||p.sessionClosed===true||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||c.type!=='close'||c.sessionId!==p.receipt.sessionId||!id(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<0||c.expectedRevision>=Number.MAX_SAFE_INTEGER||!exact(c.payload,[]))fail('Invalid close reservation');
     if(p.closeCommand&&stable(p.closeCommand)!==stable(c))fail('Close command already reserved');
     p.closeCommand=c;return p;
    });
@@ -177,7 +195,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
   }),
   confirmSessionClosed:(t,op,evidence)=>transact(t,row=>{
    const p=operation(row,op);
-   if(p.departureRequested||p.status!=='closed'||p.intent.kind!=='promote'||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='closed')fail('Invalid session close evidence');
+   if(p.departureRequested||p.status!=='closed'||!hostIntent(p.intent)||!p.receipt||!p.localWorkoutId||!exact(evidence,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||evidence.ownerId!==t.ownerId||evidence.sessionId!==p.receipt.sessionId||evidence.participantId!==p.receipt.participantId||evidence.remoteWorkoutId!==p.receipt.remoteWorkoutId||evidence.status!=='closed')fail('Invalid session close evidence');
    p.sessionClosed=true;return p;
   }),
   // Reserve cancellation without marking the association detached. The
