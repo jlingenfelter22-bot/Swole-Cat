@@ -3,6 +3,7 @@
 import {createProfileInput,updateProfileInput,participationInput,normalizeHandle} from './identity-contract.mjs';
 import {validateStructureHistory} from './structure-history.mjs';
 import {validateCommand} from './command-contract.mjs';
+import {validatePlanSlot} from './measurement.mjs';
 
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const generation=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
@@ -140,6 +141,50 @@ function commandReceipt(raw,c){
  return {...raw,planRevision:raw.planRevision-1};
 }
 
+// Provider invitation operation IDs are UUIDs; local workout IDs never go on wire.
+const localId=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
+function planSlots(raw,error=invalid){
+ try{
+  if(!Array.isArray(raw)||raw.length<1||raw.length>80)throw error();
+  const slots=structuredClone(raw);
+  slots.forEach(s=>{validatePlanSlot(s);if(!localId(s.slotId)||!localId(s.exerciseId))throw error()});
+  if(new Set(slots.map(s=>s.slotId)).size!==slots.length)throw error();
+  return slots;
+ }catch{throw error()}
+}
+function lobbyProjection(raw,dropin=false){
+ const fields=['lobbyId','revision','status','direction','expiresAt','peer',...(dropin?['joinState']:[])];
+ if(!exact(raw,fields)||!uuid(raw.lobbyId)||!positiveRevision(raw.revision)||
+ !['pending','accepted','started'].includes(raw.status)||!['incoming','outgoing'].includes(raw.direction)||
+ typeof raw.expiresAt!=='string'||!/^\d{4}-\d{2}-\d{2}T/.test(raw.expiresAt)||!Number.isFinite(Date.parse(raw.expiresAt))||
+ (dropin&&(raw.status!=='started'||!['pending','joined','declined','cancelled'].includes(raw.joinState))))throw invalid();
+ return {...raw,peer:socialProfile(raw.peer)};
+}
+function lobbyList(raw,dropin){
+ if(!Array.isArray(raw)||raw.length>1)throw invalid();
+ return raw.map(x=>lobbyProjection(x,dropin));
+}
+function lobbyInput(raw,keys){
+ if(!exact(raw,keys)||!uuid(raw.lobbyId)||!positiveRevision(raw.revision))throw fail('22023');
+ return structuredClone(raw);
+}
+function promotionInput(raw){
+ if(!exact(raw,['kind','operationId','workoutId','structureRevision','peerId','slots'])||raw.kind!=='promote'||
+ !uuid(raw.operationId)||!uuid(raw.peerId)||!localId(raw.workoutId)||!Number.isSafeInteger(raw.structureRevision)||raw.structureRevision<0)throw fail('22023');
+ return {p_peer:raw.peerId,p_operation:raw.operationId,p_slots:planSlots(raw.slots,()=>fail('22023'))};
+}
+function promotionProof(raw,owner,op){
+ if(!exact(raw,['ownerId','operationId','sessionId','participantId','remoteWorkoutId','role','status','revision','planRevision','slots'])||
+ raw.ownerId!==owner||raw.operationId!==op||!uuid(raw.sessionId)||!uuid(raw.participantId)||!uuid(raw.remoteWorkoutId)||
+ raw.role!=='host'||raw.status!=='active'||!positiveRevision(raw.revision)||!positiveRevision(raw.planRevision)||
+ raw.planRevision>998||raw.planRevision>raw.revision)throw invalid();
+ return {...raw,planRevision:raw.planRevision-1,slots:planSlots(raw.slots)};
+}
+function terminalProof(raw,owner,op,sid){
+ const fields=['ownerId','operationId','terminal',...(sid?['sessionId']:[])];
+ if(!exact(raw,fields)||raw.ownerId!==owner||raw.operationId!==op||raw.terminal!==true||(sid&&raw.sessionId!==sid))throw invalid();
+ return structuredClone(raw);
+}
 function createBoundTransports({providerUrl,publishableKey,getIdentity,readSession,isEnabled=()=>false,fetchImpl=globalThis.fetch,timeoutMs=10000,now=()=>Date.now()}){
  const base=new URL(providerUrl);
  if(base.protocol!=='https:'||base.username||base.password||base.port||base.pathname!=='/'||base.search||base.hash)throw Error('Expected HTTPS provider origin');
@@ -219,7 +264,92 @@ function createBoundTransports({providerUrl,publishableKey,getIdentity,readSessi
    return rpc(t,'workout_command',{p_session:c.sessionId,p_operation:c.operationId,p_expected:c.expectedRevision,p_kind:c.type,p_payload:c.payload},x=>commandReceipt(x,c));
   }
  });
- return Object.freeze({profile:profileTransport,friends:friendsTransport,session:sessionTransport,workoutCommand:workoutCommandTransport});
+ const lifecycleTransport=Object.freeze({
+  // Pre-start and in-progress invitations use separate fixed server routes.
+  invite(t,raw){
+   if(!exact(raw,['peerId','operationId','slots'])||!uuid(raw.peerId)||!uuid(raw.operationId))throw fail('22023');
+   const peer=raw.peerId,op=raw.operationId,slots=planSlots(raw.slots,()=>fail('22023'));
+   return rpc(t,'invite_workout',{p_peer:peer,p_operation:op,p_slots:slots},x=>{
+    const p=lobbyProjection(x);if(p.direction!=='outgoing'||p.peer.publicId!==peer)throw invalid();return p;
+   });
+  },
+  lobbies:t=>rpc(t,'workout_lobbies',{},x=>lobbyList(x,false)),
+  preview(t,lobby){
+   const sid=publicId(lobby);
+   return rpc(t,'preview_workout_invite',{p_lobby:sid},x=>{
+    if(!exact(x,['lobbyId','revision','slots'])||x.lobbyId!==sid||!positiveRevision(x.revision))throw invalid();
+    return {...x,slots:planSlots(x.slots)};
+   });
+  },
+  respond(t,raw){
+   const p=lobbyInput(raw,['lobbyId','revision','action']);
+   if(!['accept','decline','cancel'].includes(p.action))throw fail('22023');
+   return rpc(t,'respond_workout',{p_lobby:p.lobbyId,p_revision:p.revision,p_action:p.action},x=>{
+    if(p.action==='accept'){
+     const a=lobbyProjection(x);if(a.lobbyId!==p.lobbyId||a.revision!==p.revision+1||a.status!=='accepted'||a.direction!=='incoming')throw invalid();return a;
+    }
+    const status=p.action==='decline'?'declined':'cancelled';
+    if(!exact(x,['status'])||x.status!==status)throw invalid();return {status};
+   });
+  },
+  start(t,raw){
+   const p=lobbyInput(raw,['lobbyId','revision']);
+   return rpc(t,'start_workout',{p_lobby:p.lobbyId,p_revision:p.revision},x=>{
+    if(!exact(x,['sessionId','status'])||x.sessionId!==p.lobbyId||x.status!=='started')throw invalid();return structuredClone(x);
+   });
+  },
+  promote(t,raw){
+   const p=promotionInput(raw),owner=t?.ownerId;
+   return rpc(t,'promote_workout',p,x=>promotionProof(x,owner,p.p_operation));
+  },
+  dropinInvites:t=>rpc(t,'dropin_invites',{},x=>lobbyList(x,true)),
+  join(t,raw){
+   const p=lobbyInput(raw,['lobbyId','revision','operationId']);if(!uuid(p.operationId))throw fail('22023');
+   return rpc(t,'join_dropin',{p_lobby:p.lobbyId,p_revision:p.revision,p_operation:p.operationId},x=>{
+    if(!exact(x,['sessionId','participantId','remoteWorkoutId'])||x.sessionId!==p.lobbyId||!uuid(x.participantId)||!uuid(x.remoteWorkoutId))throw invalid();
+    return structuredClone(x);
+   });
+  },
+  declineDropin(t,raw){
+   const p=lobbyInput(raw,['lobbyId','revision']);
+   return rpc(t,'decline_dropin',{p_lobby:p.lobbyId,p_revision:p.revision},trueReceipt);
+  },
+  promotionStatus(t,operation){
+   const op=publicId(operation),owner=t?.ownerId;
+   return rpc(t,'promotion_status',{p_operation:op},x=>{
+    if(!exact(x,['ownerId','operationId','sessionId','status'])||x.ownerId!==owner||x.operationId!==op||
+    !['pending','joined','declined','expired','ended','unavailable','cancelled','unknown'].includes(x.status)||
+    (x.sessionId!==null&&!uuid(x.sessionId))||
+    (x.status==='unknown'?x.sessionId!==null:x.status!=='cancelled'&&x.sessionId===null))throw invalid();
+    return structuredClone(x);
+   });
+  },
+  cancelPromotion(t,operation){
+   const op=publicId(operation),owner=t?.ownerId;
+   return rpc(t,'cancel_promotion',{p_operation:op},x=>terminalProof(x,owner,op));
+  },
+  cancelJoin(t,raw){
+   if(!exact(raw,['lobbyId','operationId'])||!uuid(raw.lobbyId)||!uuid(raw.operationId))throw fail('22023');
+   const p=structuredClone(raw),owner=t?.ownerId;
+   return rpc(t,'cancel_join',{p_lobby:p.lobbyId,p_operation:p.operationId},x=>terminalProof(x,owner,p.operationId,p.lobbyId));
+  },
+  leave(t,raw){
+   if(!exact(raw,['sessionId','participantId','remoteWorkoutId'])||Object.values(raw).some(x=>!uuid(x)))throw fail('22023');
+   const p=structuredClone(raw),owner=t?.ownerId;
+   return rpc(t,'leave_session',{p_session:p.sessionId,p_participant:p.participantId,p_workout:p.remoteWorkoutId},x=>{
+    if(!exact(x,['ownerId','sessionId','participantId','remoteWorkoutId','status'])||x.ownerId!==owner||
+    x.sessionId!==p.sessionId||x.participantId!==p.participantId||x.remoteWorkoutId!==p.remoteWorkoutId||
+    !['removed','finished'].includes(x.status))throw invalid();return structuredClone(x);
+   });
+  },
+  // Legacy handoff expects a narrow snapshot; newer recovery must use full history.
+  async snapshot(t,session){
+   const captured=structuredClone(t),{snapshot:s}=await sessionTransport.structure(captured,session);current(captured);
+   return {sessionId:s.sessionId,revision:s.revision,planRevision:s.planRevision,status:s.status,slots:s.slots,viewer:s.viewer};
+  },
+  structure:sessionTransport.structure
+ });
+ return Object.freeze({profile:profileTransport,friends:friendsTransport,session:sessionTransport,workoutCommand:workoutCommandTransport,lifecycle:lifecycleTransport});
 }
 // Keep the original public profile interface intact.
 export function createSupabaseProfileTransport(options){return createBoundTransports(options).profile}
@@ -229,3 +359,6 @@ export function createSupabaseSessionReadTransport(options){return createBoundTr
 
 // Explicit, unbundled transport for existing journal/recovery coordinators.
 export function createSupabaseWorkoutCommandTransport(options){return createBoundTransports(options).workoutCommand}
+
+// Developer-only invitation and self-departure RPC adapter. No auto-send.
+export function createSupabaseWorkoutLifecycleTransport(options){return createBoundTransports(options).lifecycle}
