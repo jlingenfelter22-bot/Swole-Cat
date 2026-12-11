@@ -422,3 +422,6 @@ prove_launch(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin,
 
 from connected_workout_command_proof import prove_commands
 prove_commands(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
+
+from connected_dropin_actual_proof import prove_dropin
+prove_dropin(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
