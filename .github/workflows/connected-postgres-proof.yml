@@ -161,6 +161,8 @@ jobs:
         run: node scripts/connected-authenticated-lifecycle-core-stress.mjs
       - name: Test prestart journaled host and guest core handoff
         run: node scripts/connected-prestart-handoff-core-stress.mjs
+      - name: Test prestart terminal cancellation journal
+        run: node scripts/connected-prestart-terminal-journal-stress.mjs
       - name: Test durable promotion cancellation
         run: node scripts/connected-promotion-cancel-stress.mjs
       - name: Test durable self departure recovery
