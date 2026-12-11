@@ -1,6 +1,7 @@
 // Real Supabase Data API contract, unbundled and disabled unless explicitly enabled.
 // Reuses a trusted existing Auth session reader. No second login or token storage.
 import {createProfileInput,updateProfileInput,participationInput,normalizeHandle} from './identity-contract.mjs';
+import {validateStructureHistory} from './structure-history.mjs';
 
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const generation=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
@@ -76,6 +77,47 @@ function responseReceipt(raw,p){
 }
 function trueReceipt(raw){if(raw!==true)throw invalid();return true}
 
+
+const positiveRevision=x=>Number.isSafeInteger(x)&&x>=1&&x<Number.MAX_SAFE_INTEGER;
+const memberRole=x=>['host','participant','editor'].includes(x);
+const memberStatus=x=>['active','finished'].includes(x);
+function participationProjection(raw,sid){
+ if(!exact(raw,['sessionId','revision','planRevision','status','selfParticipantId','roster','peerStatus'])||
+ raw.sessionId!==sid||!positiveRevision(raw.revision)||!positiveRevision(raw.planRevision)||raw.planRevision>raw.revision||
+ !['active','closed'].includes(raw.status)||!uuid(raw.selfParticipantId)||!Array.isArray(raw.roster)||raw.roster.length<1||raw.roster.length>2)throw invalid();
+ const ids=new Set();
+ for(const m of raw.roster){
+  if(!exact(m,['participantId','role','status'])||!uuid(m.participantId)||ids.has(m.participantId.toLowerCase())||!memberRole(m.role)||!memberStatus(m.status))throw invalid();
+  ids.add(m.participantId.toLowerCase());
+ }
+ const self=raw.roster.find(m=>m.participantId===raw.selfParticipantId),peer=raw.roster.find(m=>m.participantId!==raw.selfParticipantId);
+ if(!self||raw.roster.filter(m=>m.role==='host').length>1||
+ (peer?raw.peerStatus!==peer.status:!['left','pending','declined','expired','ended'].includes(raw.peerStatus))||
+ (raw.status==='closed'&&raw.roster.some(m=>m.status==='active')))throw invalid();
+ return structuredClone(raw);
+}
+function structureProjection(raw,sid,owner){
+ if(!exact(raw,['version','snapshot','planEvents'])||raw.version!==2)throw invalid();
+ const s=raw.snapshot,v=s?.viewer;
+ if(!exact(s,['sessionId','revision','planRevision','status','slots','viewer','retired'])||s.sessionId!==sid||
+ !positiveRevision(s.revision)||!positiveRevision(s.planRevision)||s.planRevision>s.revision||s.planRevision>998||
+ !['active','closed'].includes(s.status)||!exact(v,['participantId','workoutId','role','status','authorityRevision'])||
+ !uuid(v.participantId)||!uuid(v.workoutId)||!memberRole(v.role)||!memberStatus(v.status)||
+ !positiveRevision(v.authorityRevision)||v.authorityRevision>s.revision||(s.status==='closed'&&v.status!=='finished')||
+ !Array.isArray(raw.planEvents)||raw.planEvents.length!==s.planRevision-1||!Array.isArray(s.retired)||s.retired.length>997)throw invalid();
+ try{
+  // Actual provider plan revisions start at one, reference history at zero.
+  // Translate only plan-revision numbers, never session/authority revisions.
+  const snap={...structuredClone(s),planRevision:s.planRevision-1,viewer:{...v,ownerId:owner}};
+  const planEvents=raw.planEvents.map(e=>{
+   if(!positiveRevision(e?.planRevision)||e.planRevision<2)throw invalid();
+   return {...structuredClone(e),planRevision:e.planRevision-1};
+  });
+  validateStructureHistory(snap,planEvents);
+  return {version:2,snapshot:snap,planEvents};
+ }catch{throw invalid()}
+}
+
 function createBoundTransports({providerUrl,publishableKey,getIdentity,readSession,isEnabled=()=>false,fetchImpl=globalThis.fetch,timeoutMs=10000,now=()=>Date.now()}){
  const base=new URL(providerUrl);
  if(base.protocol!=='https:'||base.username||base.password||base.port||base.pathname!=='/'||base.search||base.hash)throw Error('Expected HTTPS provider origin');
@@ -136,8 +178,14 @@ function createBoundTransports({providerUrl,publishableKey,getIdentity,readSessi
   block(t,value){const id=publicId(value);return rpc(t,'block_friend',{p_public_id:id},trueReceipt)},
   unblock(t,value){const id=publicId(value);return rpc(t,'unblock_friend',{p_public_id:id},trueReceipt)}
  });
- return Object.freeze({profile:profileTransport,friends:friendsTransport});
+ const sessionTransport=Object.freeze({
+  participation(t,session){const sid=publicId(session);return rpc(t,'participation_snapshot',{p_session:sid},raw=>{const r=participationProjection(raw,sid);return {...r,planRevision:r.planRevision-1}})},
+  structure(t,session){const sid=publicId(session),owner=t?.ownerId;return rpc(t,'structure_snapshot',{p_session:sid},raw=>structureProjection(raw,sid,owner))}
+ });
+ return Object.freeze({profile:profileTransport,friends:friendsTransport,session:sessionTransport});
 }
 // Keep the original public profile interface intact.
 export function createSupabaseProfileTransport(options){return createBoundTransports(options).profile}
 export function createSupabaseFriendsTransport(options){return createBoundTransports(options).friends}
+
+export function createSupabaseSessionReadTransport(options){return createBoundTransports(options).session}

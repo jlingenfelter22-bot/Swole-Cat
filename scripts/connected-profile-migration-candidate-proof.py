@@ -428,3 +428,6 @@ prove_dropin(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin,
 
 from connected_departure_actual_proof import prove_departure
 prove_departure(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
+
+from connected_session_sync_proof import prove_sync
+prove_sync(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)

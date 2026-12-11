@@ -30,6 +30,7 @@ for name in (
     "connected_workout_command_proof.py",
     "connected_dropin_actual_proof.py",
     "connected_departure_actual_proof.py",
+    "connected_session_sync_proof.py",
 ):
     py_compile.compile(str(root / name), doraise=True)
 
@@ -43,6 +44,7 @@ for name in (
     "connected-workout-command-candidate.sql",
     "connected-dropin-candidate.sql",
     "connected-departure-candidate.sql",
+    "connected-session-sync-candidate.sql",
 ):
     source = (root / "fixtures" / name).read_text()
     bare = r"(?im)\bas[ \t]+" + dollar + r"[ \t]*$|^\s*" + dollar + ";"
