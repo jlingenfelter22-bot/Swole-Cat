@@ -58,8 +58,9 @@ try{
   const rt=window.SwoleCatRuntime,original=rt.getService('cloudSync');
   const owner='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222',sid='33333333-3333-4333-8333-333333333333',pid='44444444-4444-4444-8444-444444444444';
   const providerUrl='https://onboarding.invalid',publishableKey='sb_publishable_fixture',time=1700000000000;
-  let actor=owner,enabled=true,profile=null,held=null;
-  const calls={mine:0,create:0,review:0,find:0};
+  let actor=owner,enabled=true,socialEnabled=false,profile=null,held=null,relation=null,blocks=[];
+  const peer={publicId:'55555555-5555-4555-8555-555555555555',handle:'training_buddy'},rid='66666666-6666-4666-8666-666666666666';
+  const calls={mine:0,create:0,review:0,find:0,social:0,mutations:0};
   const records=['profile','settings','favorites','exercise_preferences','bodyweight','app_state'].map(type=>({type,id:'singleton',hash:original.connectedDigestSerialized(type)}));
   const b64=s=>btoa(s).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
   const token=()=>[b64('{}'),b64(JSON.stringify({sub:actor,iss:providerUrl+'/auth/v1',session_id:sid,role:'authenticated',aud:'authenticated',is_anonymous:false,exp:time/1000+60})),'fixtureSignature'].join('.');
@@ -71,16 +72,22 @@ try{
    readConnectedReviewCandidate:()=>({ownerId:owner,deviceId:'device-a',snapshotDigest:original.connectedDigestSerialized(localStorage.getItem('overload_v3')),records:structuredClone(records)}),
    async readConnectedReviewPage({ownerId,afterSeq,limit}){calls.review++;return records.map((x,i)=>({...x,ownerId,seq:i+1,deleted:false})).filter(x=>x.seq>afterSeq).slice(0,limit)}
   });
-  const preview=mountGuardedProfilePreview({providerUrl,publishableKey,environmentId:'guarded-browser-fixture',isEnabled:()=>enabled,now:()=>time,fetchImpl:async(url,opts)=>{
+  const preview=mountGuardedProfilePreview({providerUrl,publishableKey,environmentId:'guarded-browser-fixture',isEnabled:()=>enabled,isFriendsEnabled:()=>socialEnabled,now:()=>time,fetchImpl:async(url,opts)=>{
    const body=JSON.parse(opts.body),route=url.pathname.split('/').at(-1);
    if(route==='mine'){calls.mine++;return Response.json({eligible:true,profile})}
    if(route==='create_profile'){calls.create++;profile={publicId:pid,handle:body.p_handle,optedIn:true,discoverable:body.p_discoverable,revision:1};return Response.json(profile)}
    if(route==='update_profile'){profile={...profile,discoverable:body.p_discoverable,revision:profile.revision+1};return Response.json(profile)}
    if(route==='set_participation'){profile={...profile,optedIn:body.p_enabled,discoverable:false,revision:profile.revision+1};return Response.json(profile)}
-   if(route==='find_handle'){calls.find++;if(held){const h=held;h.arrived=true;await h.promise}return Response.json({publicId:pid,handle:body.p_handle})}
+   if(route==='find_handle'){calls.find++;if(held){const h=held;h.arrived=true;await h.promise}return Response.json(socialEnabled?(body.p_handle===peer.handle&&!blocks.length?peer:null):{publicId:pid,handle:body.p_handle})}
+   if(route==='friends'){calls.social++;return Response.json(relation?[relation]:[])}
+   if(route==='own_blocks'){calls.social++;return Response.json(blocks)}
+   if(route==='request_friend'){calls.mutations++;relation={requestId:rid,revision:1,status:'pending',direction:'outgoing',profile:peer};return Response.json(relation)}
+   if(route==='respond_friend'){calls.mutations++;if(body.p_action==='accept'){relation={...relation,status:'accepted',revision:relation.revision+1};return Response.json(relation)}relation=null;return Response.json({status:body.p_action==='cancel'?'cancelled':body.p_action==='decline'?'declined':'removed'})}
+   if(route==='block_friend'){calls.mutations++;relation=null;blocks=[peer];return Response.json(true)}
+   if(route==='unblock_friend'){calls.mutations++;blocks=[];return Response.json(true)}
    throw Error('unexpected RPC');
   }});
-  window.onboardingTest={calls,preview,switch(id){actor=id;rt.events.dispatchEvent(new Event('identity:changed'))},owner,other,hold(){let release;const promise=new Promise(r=>release=r);held={promise,release,arrived:false};window.heldLookup=held},release(){held?.release();held=null}};
+  window.onboardingTest={calls,preview,enableFriends(){socialEnabled=true},seedIncoming(){relation={requestId:rid,revision:1,status:'pending',direction:'incoming',profile:peer}},switch(id){actor=id;rt.events.dispatchEvent(new Event('identity:changed'))},owner,other,hold(){let release;const promise=new Promise(r=>release=r);held={promise,release,arrived:false};window.heldLookup=held},release(){held?.release();held=null}};
  });
  const dialog=r.locator('#connectedOnboardingDialog'),friends=r.locator('#connectedOnboardingEntry');
  const beforeSetup=await r.evaluate(()=>localStorage.getItem('overload_v3'));
@@ -123,6 +130,46 @@ try{
  assert.equal(await r.evaluate(()=>onboardingTest.calls.find),2);
  await dialog.getByRole('button',{name:'Close',exact:true}).click();
  assert.equal(await r.evaluate(()=>localStorage.getItem('overload_v3')),beforeSetup);
+ // Enable the separately gated Friends panel only in this browser fixture.
+ assert.equal(await r.evaluate(()=>onboardingTest.calls.social),0);
+ await r.evaluate(()=>onboardingTest.enableFriends());
+ await friends.click();
+ await dialog.getByRole('button',{name:'Manage friends'}).click();
+ await dialog.getByRole('heading',{name:'Accepted friends'}).waitFor();
+ await dialog.getByLabel('Find by username').fill('training_buddy');
+ await dialog.getByRole('button',{name:'Find',exact:true}).click();
+ await dialog.getByRole('button',{name:'Add friend',exact:true}).click();
+ await dialog.getByRole('button',{name:'Cancel request to @training_buddy'}).click();
+ await dialog.getByRole('heading',{name:'Outgoing requests'}).waitFor();
+ assert.equal(await dialog.getByRole('button',{name:'Cancel request to @training_buddy'}).count(),0);
+ await r.evaluate(()=>onboardingTest.seedIncoming());
+ await dialog.getByRole('button',{name:'Refresh friends'}).click();
+ await dialog.getByRole('button',{name:'Accept @training_buddy'}).click();
+ await dialog.getByRole('button',{name:'Remove @training_buddy'}).waitFor();
+ await dialog.getByRole('button',{name:'Block @training_buddy'}).click();
+ await dialog.getByRole('button',{name:'Unblock @training_buddy'}).waitFor();
+ await dialog.getByRole('button',{name:'Unblock @training_buddy'}).click();
+ await dialog.getByRole('heading',{name:'Blocked users'}).waitFor();
+ assert.equal(await dialog.getByRole('button',{name:'Unblock @training_buddy'}).count(),0);
+ assert.equal(await dialog.getByRole('button',{name:'Remove @training_buddy'}).count(),0);
+ await dialog.getByLabel('Find by username').fill('training_buddy');
+ await dialog.getByRole('button',{name:'Find',exact:true}).click();
+ await dialog.getByRole('button',{name:'Add friend',exact:true}).waitFor();
+ const writes=await r.evaluate(()=>{window.oldAdd=[...document.querySelectorAll('#connectedOnboardingDialog button')].find(b=>b.textContent==='Add friend');return onboardingTest.calls.mutations});
+ await dialog.getByRole('button',{name:'Back to profile'}).click();
+ await r.evaluate(()=>oldAdd.click());
+ assert.equal(await r.evaluate(()=>onboardingTest.calls.mutations),writes);
+ await dialog.getByRole('button',{name:'Manage friends'}).click();
+ await dialog.getByRole('heading',{name:'Accepted friends'}).waitFor();
+ await r.evaluate(()=>onboardingTest.switch(onboardingTest.other));
+ assert.equal(await dialog.isVisible(),false);
+ await r.evaluate(()=>onboardingTest.switch(onboardingTest.owner));
+ await friends.click();
+ await dialog.getByRole('button',{name:'Manage friends'}).waitFor();
+ assert.equal(await dialog.getByRole('heading',{name:'Accepted friends'}).count(),0);
+ await dialog.getByRole('button',{name:'Close',exact:true}).click();
+ assert.equal(await r.evaluate(()=>localStorage.getItem('overload_v3')),beforeSetup);
+ console.log('CONNECTED_GUARDED_FRIENDS_UI_BROWSER_PASS');
  await r.evaluate(()=>onboardingTest.preview.close());
  console.log('CONNECTED_GUARDED_ONBOARDING_UI_BROWSER_PASS');
  await r.close();

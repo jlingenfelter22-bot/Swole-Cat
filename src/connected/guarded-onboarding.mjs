@@ -7,7 +7,7 @@ import {createLegacyWorkspaceVerifier} from './legacy-workspace-verifier.mjs';
 import {createConnectedRuntimeProfile} from './runtime-profile.mjs';
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
 const fail=()=>Error('Connected setup is unavailable or the workspace changed');
-export function installGuardedConnectedOnboarding({runtime,assertWriter,environmentId,providerUrl,publishableKey,isEnabled=()=>false,confirmOwnership,fetchImpl,now,makeId=()=>globalThis.crypto.randomUUID(),makeEvent=name=>new Event(name)}){
+export function installGuardedConnectedOnboarding({runtime,assertWriter,environmentId,providerUrl,publishableKey,isEnabled=()=>false,isFriendsEnabled=()=>false,confirmOwnership,fetchImpl,now,makeId=()=>globalThis.crypto.randomUUID(),makeEvent=name=>new Event(name)}){
  if(!runtime?.getService||!runtime?.registerService||typeof assertWriter!=='function'||typeof isEnabled!=='function'||typeof confirmOwnership!=='function'||!id(environmentId)||typeof makeId!=='function')throw fail();
  assertWriter();
  if(runtime.getService('connectedWorkspaceLifecycle'))throw fail();
@@ -39,7 +39,7 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
  const verifier=createLegacyWorkspaceVerifier({runtime,environmentId,providerUrl,publishableKey,assertWriter,confirmOwnership,makeEvidence:makeId});
  const provenance=createDurableWorkspaceProvenance({storage,storageKey:receiptKey,assertWriter,readFacts:facts,readActor:()=>{try{return actor()}catch{return null}},verifySnapshot:verifier,environmentId,events:runtime.events,makeBinding:makeId,makeEvent});
  const lifecycle=createConnectedWorkspaceLifecycle({provenance,digestSerialized:s=>sync.connectedDigestSerialized(s),assertWriter});
- const profile=createConnectedRuntimeProfile({runtime,environmentId,expectedProviderUrl:providerUrl,expectedPublishableKey:publishableKey,readVerifiedWorkspace:()=>lifecycle.read(),isEnabled:enabled,fetchImpl,now,makeGeneration:makeId});
+ const profile=createConnectedRuntimeProfile({runtime,environmentId,expectedProviderUrl:providerUrl,expectedPublishableKey:publishableKey,readVerifiedWorkspace:()=>lifecycle.read(),isEnabled:enabled,isFriendsEnabled,fetchImpl,now,makeGeneration:makeId});
  // A replacement invalidates both receipt and lineage before core mutation.
  // When invalidation cannot persist, propagate failure to the core.
  const service=Object.freeze({
@@ -91,7 +91,7 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
   finally{busy=false}
  }
  return Object.freeze({
-  status,open,verify,
+  status,open,verify,friends:profile.friends,
   viewContext(){const t=profile.getIdentity();return String(epoch)+':'+(t?.generation??'unverified')},
   create:input=>profile.flow.create(input),
   privacy:discoverable=>profile.flow.update({discoverable}),
