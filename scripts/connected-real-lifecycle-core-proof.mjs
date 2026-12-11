@@ -74,16 +74,19 @@ async function main(){
  const reader=createSupabaseSessionReadTransport(cfgA),commands=createSupabaseWorkoutCommandTransport(cfgA);
  const baseline=(await reader.structure(t,session)).snapshot,first=baseline.slots[0];
  const after={...first,workingSets:first.workingSets===20?19:first.workingSets+1};
- await commands.command(t,{sessionId:session,operationId:randomUUID(),expectedRevision:baseline.revision,type:'change_targets',payload:{slotId:first.slotId,workingSets:after.workingSets,min:after.min,max:after.max}});
+ await commands.command(t,{version:1,sessionId:session,operationId:randomUUID(),expectedRevision:baseline.revision,type:'change_targets',payload:{slotId:first.slotId,workingSets:after.workingSets,min:after.min,max:after.max}});
+ stage='late join invitation';
  const [invite]=await g.guest.list(b.identity());assert.equal(invite.lobbyId,session);
  lostRoute='join_dropin';await assert.rejects(g.guest.join(b.identity(),invite.lobbyId,invite.revision),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
  const joinPending=await g.guest.inspect(b.identity());assert.equal(joinPending.status,'sending');assert.equal(read(b.w).activeWorkout,null);
  const joinSent=requests.at(-1);await b.reopen();g=b.flow();
+ stage='late join attachment';
  const attached=await g.guest.retry(b.identity(),joinPending.operationId);assert.equal(attached.status,'attached');
  assert.deepEqual(requests.at(-2),joinSent);
  assert.equal(read(b.w).activeWorkout.connectedLocalProof.association.planRevision,1);
  assert.equal(read(b.w).activeWorkout.exercises[0].sets.length,after.workingSets);
  const br=(await b.inspect()).operations[0].receipt;assert.notEqual(hr.remoteWorkoutId,br.remoteWorkoutId);
+ stage='late join roster';
  const roster=await reader.participation(t,session);assert.equal(roster.peerStatus,'active');
  stage='departure';
  b.w.updateSet(0,0,'reps','7');b.w.toggleSet(0,0);b.w.startRestTimer(120);
@@ -101,6 +104,85 @@ async function main(){
  assert.equal(read(w).activeWorkout.connectedLocalProof.association,null);assert.deepEqual(read(w).activeWorkout.exercises,personal);
  assert.equal((await g.guest.inspect(b.identity())).status,'ready');
  console.log('CONNECTED_REAL_JS_LIFECYCLE_CORE_PASS');
+ await terminalProof(input.c,input.d,input.e,input.f);
+ console.log('CONNECTED_REAL_JS_TERMINAL_CORE_PASS');
 }
+
+async function terminalProof(actorC,actorD,actorE,actorF){
+ stage='terminal friendship';
+ const c=await device(actorC),d=await device(actorD),e=await device(actorE),f=await device(actorF);
+ const configs=[c,d,e,f].map((device,i)=>config([actorC,actorD,actorE,actorF][i],device.identity));
+ const [pc,pd,pe,pf]=await Promise.all(configs.map((cfg,i)=>createSupabaseProfileTransport(cfg).create([c,d,e,f][i].identity(),{handle:'terminal_wire_'+['charlie','delta','echo','foxtrot'][i],optIn:true,discoverable:true})));
+ const friend=async(i,j,publicId)=>{
+  const devices=[c,d,e,f],r=await createSupabaseFriendsTransport(configs[i]).request(devices[i].identity(),publicId);
+  await createSupabaseFriendsTransport(configs[j]).respond(devices[j].identity(),{requestId:r.requestId,revision:r.revision,action:'accept'});
+ };
+ await friend(0,1,pd.publicId);await friend(2,3,pf.publicId);await friend(2,1,pd.publicId);
+ const start=device=>{const w=device.w,initial=read(w);w.startRoutineFresh(initial.routines[0].id,initial.programs[0].id);return read(w).activeWorkout.id};
+ const finishLocal=device=>{const w=device.w,id=read(w).activeWorkout.id;w.updateSet(0,0,'reps','8');w.toggleSet(0,0);w.stopRestTimer();w.finalizeWorkout(false);assert.equal(read(w).activeWorkout,null);assert.equal(read(w).sessions.filter(x=>x.id===id).length,1);return read(w).sessions};
+ stage='terminal completion';
+ const workout=start(c);let h=c.flow(),g=d.flow(),t=c.identity(),u=d.identity();
+ assert.equal((await h.host.invite(t,workout,pd.publicId)).status,'attached');
+ const hostOp=(await h.host.inspect(t,workout)).operationId,hr=(await c.inspect()).operations[0].receipt;
+ const [invite]=await g.guest.list(u);
+ assert.equal((await g.guest.join(u,invite.lobbyId,invite.revision)).status,'attached');
+ const guestOp=(await g.guest.inspect(u)).operationId;
+ const n=requests.length;await assert.rejects(h.finish.reconcile(t,hostOp),/not saved/);assert.equal(requests.length,n);
+ const hostHistory=finishLocal(c);lostRoute='workout_command';
+ await assert.rejects(h.finish.reconcile(t,hostOp),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
+ const hostSent=requests.at(-1);assert.equal(hostSent.p.p_kind,'finish_self');
+ assert.equal((await c.inspect()).operations[0].status,'finishing');
+ await c.reopen();h=c.flow();t=c.identity();
+ assert.deepEqual(await h.finish.reconcile(t,hostOp),{status:'finished'});
+ assert.deepEqual(requests.at(-2),hostSent);assert.deepEqual(read(c.w).sessions,hostHistory);
+ assert.equal((await c.inspect()).operations[0].status,'closed');
+ assert.equal((await h.close.reconcile(t,hostOp)).status,'partner-active');
+ assert(read(d.w).activeWorkout);
+ const guestHistory=finishLocal(d);
+ lostRoute='workout_command';await assert.rejects(g.finish.reconcile(u,guestOp),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
+ const guestSent=requests.at(-1);assert.equal(guestSent.p.p_kind,'finish_self');
+ await d.reopen();g=d.flow();u=d.identity();
+ assert.deepEqual(await g.finish.reconcile(u,guestOp),{status:'finished'});assert.deepEqual(requests.at(-2),guestSent);
+ assert.deepEqual(read(d.w).sessions,guestHistory);
+ stage='terminal closure';
+ lostRoute='workout_command';await assert.rejects(h.close.reconcile(t,hostOp),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
+ const closeSent=requests.at(-1);assert.equal(closeSent.p.p_kind,'close');
+ assert.notEqual((await c.inspect()).operations[0].sessionClosed,true);
+ await c.reopen();h=c.flow();t=c.identity();
+ assert.deepEqual(await h.close.reconcile(t,hostOp),{status:'closed'});assert.deepEqual(requests.at(-2),closeSent);
+ assert.equal((await c.inspect()).operations[0].sessionClosed,true);
+ const reader=createSupabaseSessionReadTransport(configs[0]);
+ assert.equal((await reader.structure(t,hr.sessionId)).snapshot.status,'closed');
+ assert.deepEqual(read(c.w).sessions,hostHistory);assert.deepEqual(read(d.w).sessions,guestHistory);
+ const count=requests.length;assert.equal((await h.close.reconcile(t,hostOp)).status,'closed');assert.equal(requests.length,count);
+ stage='terminal promotion cancellation';
+ const ew=start(e);let ef=e.flow(),et=e.identity();
+ e.w.updateSet(0,0,'reps','9');e.w.toggleSet(0,0);e.w.startRestTimer(120);
+ const personal=read(e.w).activeWorkout.exercises;
+ assert.equal((await ef.host.invite(et,ew,pf.publicId)).status,'attached');
+ const ep=(await ef.host.inspect(et,ew)).operationId;
+ lostRoute='cancel_promotion';await assert.rejects(ef.cancellation.cancel(et,ep),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
+ const cancelSent=requests.at(-1);assert.equal(read(e.w).activeWorkout.connectedLocalProof.association.operationId,ep);
+ await e.reopen();ef=e.flow();et=e.identity();
+ assert.equal((await ef.cancellation.cancel(et,ep)).status,'cancelled');assert.deepEqual(requests.at(-1),cancelSent);
+ assert.equal(read(e.w).activeWorkout.connectedLocalProof.association,null);assert.deepEqual(read(e.w).activeWorkout.exercises,personal);
+ assert.equal((await f.flow().guest.list(f.identity())).length,0);
+ stage='terminal join release';
+ // Different peer avoids the actual same-pair cooldown. D's prior workout
+ // is saved and the original shared session has already closed.
+ assert.equal((await ef.host.invite(et,ew,pd.publicId)).status,'attached');
+ const [nextInvite]=await g.guest.list(u);assert(nextInvite);
+ lostRoute='join_dropin';await assert.rejects(g.guest.join(u,nextInvite.lobbyId,nextInvite.revision),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
+ const pending=await g.guest.inspect(u);assert.equal(pending.status,'sending');assert.equal(read(d.w).activeWorkout,null);
+ lostRoute='cancel_join';await assert.rejects(g.guest.release(u,pending.operationId),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
+ const releaseSent=requests.at(-1);assert.equal((await g.guest.inspect(u)).status,'join-release-pending');
+ await d.reopen();g=d.flow();u=d.identity();
+ assert.equal((await g.guest.release(u,pending.operationId)).status,'released');assert.deepEqual(requests.at(-1),releaseSent);
+ assert.equal(read(d.w).activeWorkout,null);assert.deepEqual(read(d.w).sessions,guestHistory);
+ assert.equal((await g.guest.inspect(u)).status,'ready');
+ const eop=(await ef.host.inspect(et,ew)).operationId;
+ assert.equal((await ef.departure.leave(et,eop)).status,'departed');assert.deepEqual(read(e.w).activeWorkout.exercises,personal);
+}
+
 try{await main()}catch{console.error('Connected actual lifecycle proof failed at '+stage);process.exitCode=1}
 finally{for(const j of journals)j.close();for(const dom of resources)dom.window.close()}
