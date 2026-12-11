@@ -425,3 +425,6 @@ prove_commands(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admi
 
 from connected_dropin_actual_proof import prove_dropin
 prove_dropin(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
+
+from connected_departure_actual_proof import prove_departure
+prove_departure(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, denied, request, legacy_snapshot)
