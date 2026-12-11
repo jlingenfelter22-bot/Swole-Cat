@@ -410,3 +410,6 @@ prove_privacy(db, Path(os.environ["LOCAL_STACK"]), account, allow, rollout_admin
 
 from connected_real_friends_transport_proof import prove_friends_wire
 prove_friends_wire(account, rollout_admin, allow, base, db, status, Path(sys.argv[1]), claims["iss"])
+
+from connected_workout_invite_foundation_proof import prove_invitation_foundation
+prove_invitation_foundation(db, Path(os.environ['LOCAL_STACK']), account, allow, rollout_admin, ok, legacy_snapshot)
