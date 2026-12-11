@@ -53,7 +53,7 @@ export function createAuthenticatedWorkoutLifecycle({getIdentity,canUse=()=>fals
   busy=true;try{return await fn(...args)}finally{busy=false}
  };
  return Object.freeze({
-  prestart:Object.freeze({list:lobby.list,inspect:lobby.inspect,candidates:lobby.candidates,preview:lobby.preview,invite:exclusive(lobby.invite),retryInvite:exclusive(lobby.retryInvite),respond:exclusive(lobby.respond),start:exclusive(lobby.start),attach:exclusive(prestart.attach)}),
+  prestart:Object.freeze({list:lobby.list,inspect:lobby.inspect,candidates:lobby.candidates,preview:lobby.preview,invite:exclusive(lobby.invite),retryInvite:exclusive(lobby.retryInvite),cancelUnconfirmed:exclusive(lobby.cancelUnconfirmed),respond:exclusive(lobby.respond),start:exclusive(lobby.start),attach:exclusive(prestart.attach)}),
   host:Object.freeze({inspect:h.inspect,invite:exclusive(h.invite),retry:exclusive(h.retry)}),
   guest:Object.freeze({inspect:g.inspect,list:g.list,join:exclusive(g.join),retry:exclusive(g.retry),release:exclusive(g.release),decline:exclusive(g.decline)}),
   cancellation:Object.freeze({inspect:c.inspect,status:c.status,cancel:exclusive(c.cancel)}),
