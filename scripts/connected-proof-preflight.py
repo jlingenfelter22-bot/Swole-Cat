@@ -31,6 +31,7 @@ for name in (
     "connected_dropin_actual_proof.py",
     "connected_departure_actual_proof.py",
     "connected_session_sync_proof.py",
+    "connected_real_lifecycle_core_proof.py",
 ):
     py_compile.compile(str(root / name), doraise=True)
 
