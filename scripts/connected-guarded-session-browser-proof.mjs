@@ -62,6 +62,9 @@ function response(i,route,p){
 let browser;
 async function open(context,i,seed){
  const page=await context.newPage();page.on('dialog',d=>d.accept());
+ // Initialize the disposable fixture BEFORE app boot schedules onboarding.
+ // Do not force clicks through the real application's modal.
+ if(seed)await page.addInitScript(()=>{if(localStorage.getItem('overload_v3')===null)localStorage.setItem('overload_v3',JSON.stringify({ui:{onboardingDone:true,haptics:false,keepAwake:false}}))});
  await page.exposeFunction('connectedFixtureRpc',(route,p)=>response(i,route,p));
  await page.goto(origin+'/www/session-browser.html');await page.waitForFunction(()=>window.guardedCoreStatus==='ready');
  await page.addScriptTag({url:origin+'/scripts/test-runtime-fixture.js'});
@@ -95,6 +98,7 @@ async function open(context,i,seed){
 }
 async function activate(page,{verify=false}={}){
  const onboarding=page.locator('#connectedOnboardingDialog');
+ assert.equal(await page.locator('#modal.open').count(),0,'Unexpected core modal before Connected entry');
  await page.locator('#connectedOnboardingEntry').click();
  if(verify){await onboarding.getByRole('button',{name:'Verify workspace',exact:true}).click()}
  await onboarding.getByRole('button',{name:'Open shared workouts',exact:true}).click();
