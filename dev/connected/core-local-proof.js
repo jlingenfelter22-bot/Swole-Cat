@@ -619,6 +619,10 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   }
   return copy(out);
  }
+ function sharedEditCatalog(t){
+  if(!same(t,current())||storageWriteBlocked)throw Error('Workspace unavailable');
+  return copy(LIBRARY.filter(e=>validId(e.id)).map(e=>({exerciseId:e.id,measurement:exerciseMeasurementType(e.id),loadType:exerciseLoadType(e.id)})).filter(e=>['reps','duration','distance'].includes(e.measurement)&&['external','assistance','bodyweight'].includes(e.loadType)));
+ }
  function exerciseName(id){return exById(id)?.name||id}
- return Object.freeze({readPlans,exerciseName,getWorkoutId:()=>state.activeWorkout?.id??null,hasActiveWorkout:()=>!!state.activeWorkout,prepare,attach,launchGuest,guestEvidence,finishedEvidence,captureGuestCommit,capturePrestartCommit,prestartEvidence,hostIntent,hostEvidence,captureHostCommit,detachHost,clearCancelledHost,clearDepartedAssociation,reviewSharedReplacement,reviewSharedBatch,reviewSharedStructure,inspect(t){return copy(checked(t).connectedLocalProof)}});
+ return Object.freeze({readPlans,sharedEditCatalog,exerciseName,getWorkoutId:()=>state.activeWorkout?.id??null,hasActiveWorkout:()=>!!state.activeWorkout,prepare,attach,launchGuest,guestEvidence,finishedEvidence,captureGuestCommit,capturePrestartCommit,prestartEvidence,hostIntent,hostEvidence,captureHostCommit,detachHost,clearCancelledHost,clearDepartedAssociation,reviewSharedReplacement,reviewSharedBatch,reviewSharedStructure,inspect(t){return copy(checked(t).connectedLocalProof)}});
 }
