@@ -183,5 +183,7 @@ jobs:
         run: node scripts/connected-browser-storage-stress.mjs
       - name: Test shared preboot writer gate on actual core
         run: node scripts/connected-core-writer-browser-proof.mjs
+      - name: Test guarded two-browser Connected session experience
+        run: node scripts/connected-guarded-session-browser-proof.mjs
       - name: Test credential-bound HTTP and two-browser core integration
         run: python scripts/connected-http-transport-proof.py
