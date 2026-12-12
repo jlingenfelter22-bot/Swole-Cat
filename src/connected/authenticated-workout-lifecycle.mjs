@@ -12,6 +12,7 @@ import {createFinishRecovery} from './finish-recovery.mjs';
 import {createSessionClose} from './session-close.mjs';
 import {createPrestartHandoff} from './prestart-handoff.mjs';
 import {createPrestartLobby} from './prestart-lobby.mjs';
+import {createOutgoingStructureRecovery} from './outgoing-structure-recovery.mjs';
 import {createEditorPermissionRecovery} from './editor-permission-recovery.mjs';
 import {createAttachedStructureReview} from './attached-structure-review.mjs';
 import {createLiveWorkoutView} from './live-workout-view.mjs';
@@ -48,6 +49,7 @@ export function createAuthenticatedWorkoutLifecycle({getIdentity,canUse=()=>fals
  const permissions=createEditorPermissionRecovery({getIdentity:identity,getWorkoutId,journal,core,transport:command,makeOperationId:next});
  const live=createLiveWorkoutView({getIdentity:identity,getWorkoutId,journal,core,transport:command});
  const read=createSupabaseSessionReadTransport({providerUrl,publishableKey,getIdentity:identity,readSession,isEnabled:available,fetchImpl,now});
+ const edits=createOutgoingStructureRecovery({getIdentity:identity,getWorkoutId,journal,core,read,transport:command,makeOperationId:next});
  const review=createAttachedStructureReview({getIdentity:identity,getWorkoutId,journal,core,transport:read});
  const finish=createFinishRecovery({getIdentity:identity,journal,core,transport:command,makeOperationId:next});
  const close=createSessionClose({getIdentity:identity,journal,core,transport:command,makeOperationId:next});
@@ -61,6 +63,7 @@ export function createAuthenticatedWorkoutLifecycle({getIdentity,canUse=()=>fals
  };
  return Object.freeze({
   live,
+  edits:Object.freeze({pending:edits.pending,observe:exclusive(edits.observe),submit:exclusive(edits.submit),retry:exclusive(edits.retry),invalidate:edits.invalidate}),
   permissions:Object.freeze({pending:permissions.pending,inspect:permissions.inspect,change:exclusive(permissions.change),retry:exclusive(permissions.retry)}),
   review:Object.freeze({observe:exclusive(review.observe),decide:exclusive(review.decide),invalidate:review.invalidate}),
   prestart:Object.freeze({list:lobby.list,inspect:lobby.inspect,candidates:lobby.candidates,preview:lobby.preview,invite:exclusive(lobby.invite),retryInvite:exclusive(lobby.retryInvite),cancelUnconfirmed:exclusive(lobby.cancelUnconfirmed),respond:exclusive(lobby.respond),start:exclusive(lobby.start),attach:exclusive(prestart.attach)}),
