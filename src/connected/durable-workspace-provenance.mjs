@@ -8,9 +8,9 @@ const digest=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
 const exact=(o,keys)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const same=(a,b)=>!!a&&!!b&&['ownerId','deviceId','environmentId','snapshotDigest','lineageId'].every(k=>a[k]===b[k]);
 const receiptKeys=['version','ownerId','deviceId','environmentId','snapshotDigest','lineageId','bindingId','evidenceId'];
-const valid=r=>exact(r,receiptKeys)&&r.version===1&&['ownerId','deviceId','environmentId','lineageId','bindingId','evidenceId'].every(k=>id(r[k]))&&digest(r.snapshotDigest);
+const valid=r=>(exact(r,receiptKeys)||(exact(r,[...receiptKeys,'continuity'])&&r.continuity===true))&&r.version===1&&['ownerId','deviceId','environmentId','lineageId','bindingId','evidenceId'].every(k=>id(r[k]))&&digest(r.snapshotDigest);
 const unavailable=()=>Error('Workspace provenance is not confirmed');
-export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-connected-workspace-review-v1',assertWriter,readFacts,readActor,verifySnapshot,environmentId,events,makeBinding=()=>globalThis.crypto.randomUUID(),makeEvent=name=>new Event(name)}){
+export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-connected-workspace-review-v1',assertWriter,readFacts,readActor,verifySnapshot,readLocalFacts=null,verifyContinuation=null,environmentId,events,makeBinding=()=>globalThis.crypto.randomUUID(),makeEvent=name=>new Event(name)}){
  if(!id(environmentId)||typeof storageKey!=='string'||!storageKey||!storage||['getItem','setItem','removeItem'].some(k=>typeof storage[k]!=='function')||[assertWriter,readFacts,readActor,verifySnapshot,makeBinding].some(x=>typeof x!=='function')||!events?.addEventListener||!events?.dispatchEvent)throw Error('Trusted provenance adapters required');
  let epoch=0,closed=false,blocked=false,activeBinding=null,reviewing=false,saving=false;
  const signal=()=>events.dispatchEvent(makeEvent('connectedWorkspace:changed'));
@@ -20,6 +20,16 @@ export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-c
    const f=readFacts(),a=readActor();
    if(closed||blocked||!f||!id(a)||a!==f.ownerId||!id(f.deviceId)||!id(f.lineageId)||!digest(f.snapshotDigest)||f.environmentId!==environmentId||f.storageHealthy!==true||f.transitioning!==false||f.pausedAfterErase!==false)return null;
    return {ownerId:a,deviceId:f.deviceId,environmentId,snapshotDigest:f.snapshotDigest,lineageId:f.lineageId};
+  }catch{return null}
+ }
+ // Local continuity is not remote authorization. A trusted ordinary
+ // writer can maintain an already-reviewed digest while auth is absent.
+ function localFacts(){
+  if(typeof readLocalFacts!=='function'||typeof verifyContinuation!=='function')return null;
+  try{
+   assertWriter();const f=readLocalFacts(),a=readActor();
+   if(closed||blocked||!f||!id(f.ownerId)||(a!==null&&a!==f.ownerId)||!id(f.deviceId)||!id(f.lineageId)||!digest(f.snapshotDigest)||f.environmentId!==environmentId||f.storageHealthy!==true||f.transitioning!==false||f.pausedAfterErase!==false)return null;
+   return {ownerId:f.ownerId,deviceId:f.deviceId,environmentId,lineageId:f.lineageId,snapshotDigest:f.snapshotDigest};
   }catch{return null}
  }
  function stored(){
@@ -61,7 +71,9 @@ export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-c
   try{
    const prior=stored();
    if(mode==='resume'&&(!prior||!same(prior,f)))throw unavailable();
-   const review=await verifySnapshot({...f,mode,evidenceId:mode==='resume'?prior.evidenceId:null});
+   const continuation=mode==='resume'&&prior.continuity===true;
+   if(continuation&&(!same(f,localFacts())||typeof verifyContinuation!=='function'))throw unavailable();
+   const review=await (continuation?verifyContinuation:verifySnapshot)({...f,mode,evidenceId:mode==='resume'?prior.evidenceId:null});
    if(closed||blocked||ticket!==epoch||!same(f,facts())||
      !exact(review,['verified','ownerId','deviceId','environmentId','snapshotDigest','lineageId','evidenceId'])||
      review.verified!==true||!same(f,review)||!id(review.evidenceId)||
@@ -70,7 +82,7 @@ export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-c
    const latest=stored();
    if(JSON.stringify(latest)!==JSON.stringify(prior))throw unavailable();
    const bindingId=makeBinding();if(!id(bindingId))throw unavailable();
-   const next={version:1,...f,bindingId,evidenceId:review.evidenceId};
+   const next={version:1,...f,bindingId,evidenceId:review.evidenceId,...(continuation?{continuity:true}:{})};
    storage.setItem(storageKey,JSON.stringify(next));
    if(JSON.stringify(stored())!==JSON.stringify(next)||!same(f,facts())||ticket!==epoch)throw unavailable();
    activeBinding=bindingId;
@@ -83,23 +95,30 @@ export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-c
  // it for restore, import, erase, account adoption or remote replacements.
  // Pending marker precedes the private write; a crash at any stage leaves
  // startup resume blocked until independently reviewed again.
+ function canContinueOrdinary(){
+  if(closed||blocked||reviewing||saving)return false;
+  try{const f=localFacts(),r=stored();return !!f&&!!r&&same(f,r)}catch{return false}
+ }
  function saveOrdinary(nextSnapshotDigest,write){
-  if(!digest(nextSnapshotDigest)||typeof write!=='function'||saving||reviewing||!read())throw unavailable();
-  const before=facts(),prior=stored(),ticket=epoch;
+  if(!digest(nextSnapshotDigest)||typeof write!=='function'||saving||reviewing)throw unavailable();
+  const verified=!!read(),continuing=canContinueOrdinary();
+  if(!verified&&!continuing)throw unavailable();
+  const getFacts=continuing?localFacts:facts;
+  const before=getFacts(),prior=stored(),ticket=epoch;
   if(!before||!same(before,prior))throw unavailable();
-  const next={...prior,snapshotDigest:nextSnapshotDigest};
+  const next={...prior,snapshotDigest:nextSnapshotDigest,...(continuing?{continuity:true}:{})};
   const pending=JSON.stringify({version:1,status:'pending-ordinary-save',bindingId:prior.bindingId,previousDigest:prior.snapshotDigest,nextDigest:nextSnapshotDigest});
   saving=true;
   try{
    assertWriter();
    storage.setItem(storageKey,pending);
-   if(storage.getItem(storageKey)!==pending||ticket!==epoch||!same(before,facts()))throw unavailable();
+   if(storage.getItem(storageKey)!==pending||ticket!==epoch||!same(before,getFacts()))throw unavailable();
    // Exactly one synchronous private write. Never retry it automatically.
    if(write()!==true)throw unavailable();
    assertWriter();
-   if(ticket!==epoch||!same(next,facts())||storage.getItem(storageKey)!==pending)throw unavailable();
+   if(ticket!==epoch||!same(next,getFacts())||storage.getItem(storageKey)!==pending)throw unavailable();
    storage.setItem(storageKey,JSON.stringify(next));
-   if(JSON.stringify(stored())!==JSON.stringify(next)||ticket!==epoch||!same(next,facts()))throw unavailable();
+   if(JSON.stringify(stored())!==JSON.stringify(next)||ticket!==epoch||!same(next,getFacts()))throw unavailable();
    // No new generation for a verified same-lineage ordinary save.
    return true;
   }catch(e){
@@ -130,7 +149,7 @@ export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-c
  events.addEventListener('connectedWorkspace:invalidated',invalidate);
  events.addEventListener('connectedWorkspace:transition',transitionChanged);
  return Object.freeze({
-  read,review:()=>confirm('review'),resume:()=>confirm('resume'),invalidate,saveOrdinary,
+  read,review:()=>confirm('review'),resume:()=>confirm('resume'),invalidate,canContinueOrdinary,saveOrdinary,
   close(){if(closed)return;closed=true;drop();events.removeEventListener('identity:changed',identityChanged);events.removeEventListener('connectedWorkspace:invalidated',invalidate);events.removeEventListener('connectedWorkspace:transition',transitionChanged);signal()}
  });
 }
