@@ -159,6 +159,8 @@ jobs:
         run: node scripts/connected-session-close-stress.mjs
       - name: Test authenticated command transport with durable completion and closure
         run: node scripts/connected-authenticated-command-recovery-stress.mjs
+      - name: Test durable host editor permission command recovery
+        run: node scripts/connected-editor-permission-recovery-stress.mjs
       - name: Test authenticated invitation lifecycle with two actual core instances
         run: node scripts/connected-authenticated-lifecycle-core-stress.mjs
       - name: Test prestart journaled host and guest core handoff
