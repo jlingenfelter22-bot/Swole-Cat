@@ -20,7 +20,7 @@ export function createConnectedWorkspaceLifecycle({provenance,digestSerialized,a
    if(typeof serialized!=='string'||typeof commit!=='function')throw Error('Invalid core save');
    // An unverified workspace is free to train privately. Remove stale
    // receipts before unreviewed writes, rather than extending ownership.
-   if(!provenance.read()){provenance.invalidate();return commit()}
+   if(!provenance.read()&&provenance.canContinueOrdinary?.()!==true){provenance.invalidate();return commit()}
    const hash=digestSerialized(serialized);
    if(typeof hash!=='string'||!/^[0-9a-f]{64}$/.test(hash))throw Error('Synchronous SHA-256 required');
    return provenance.saveOrdinary(hash,commit);
