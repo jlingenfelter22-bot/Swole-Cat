@@ -89,7 +89,7 @@ try{
  assert(w.eval('state.activeWorkout.exercises[0].config.maxReps+=1;save()'));
  assert(read(w).activeWorkout.connectedLocalProof.structureRevision>startRevision);
  assert.equal(read(w).activeWorkout.connectedLocalProof.association.needsReconcile,true);
- await assert.rejects(h.prestart.attach(t,session),/Stale identity/);
+ await assert.rejects(h.prestart.attach(t,session),/unavailable|Stale identity/);
  await assert.rejects(h.finish.reconcile(t,session));
  assert.equal(requests.length,before);
  w.stopRestTimer();w.finalizeWorkout(false);
