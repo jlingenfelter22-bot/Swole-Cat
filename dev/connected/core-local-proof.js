@@ -566,14 +566,28 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
     const slot=line.slot;
     if(line.replaced||!line.targetsChanged||!bySlot.has(slot.slotId))continue;
     const e=bySlot.get(slot.slotId),ex=exById(e.exerciseId);
-    if(!ex||slot.measurement!=='reps'||exerciseMeasurementType(e.exerciseId,e.config)!=='reps'||exerciseLoadType(e.exerciseId,e.config)!==slot.loadType)throw Error('Unsupported local target semantics');
+    if(!ex||!['reps','duration','distance'].includes(slot.measurement)||exerciseMeasurementType(e.exerciseId,e.config)!==slot.measurement||exerciseLoadType(e.exerciseId,e.config)!==slot.loadType)throw Error('Unsupported local target semantics');
     // Preserve all old set references, including incomplete inputs.
-    const config={...e.config,sets:slot.workingSets,minReps:slot.min,maxReps:slot.max};
+    const config={...e.config,sets:slot.workingSets};
+    if(slot.measurement==='reps'){config.minReps=slot.min;config.maxReps=slot.max}
+    else if(slot.measurement==='duration'){config.minDurationSeconds=slot.min/1000;config.maxDurationSeconds=slot.max/1000}
+    else {config.minDistanceMeters=slot.min/1000;config.maxDistanceMeters=slot.max/1000}
+    // Do not alter metric targets while the exercise's live input/hold
+    // controls are in use. Rest countdown is independent and stays intact.
+    if(slot.measurement!=='reps'&&(workoutHoldClock||workoutSetEditSession||document.activeElement?.matches?.('#workout input, #workout textarea')))return {status:'controls-busy',planRevision:s.planRevision};
     const working=workingSetIndexes(e).length,extra=Math.max(0,slot.workingSets-working);
     const prev=previousExercise(e.exerciseId,w.programId||null,config),rec=workoutExerciseRecommendation(config,prev,e.exerciseId);
     const additions=[];
-    for(let i=working;i<working+extra;i++){
-     additions.push({weight:roundLoad(Number(rec.weights?.[i]??rec.weight??0)),reps:Math.max(1,Math.round(Number(rec.targetReps?.[i]??config.minReps))),durationSeconds:0,distanceMeters:0,metricRecorded:false,weightEntered:true,done:false,rir:'',type:'working',pr:''});
+    if(slot.measurement==='reps'){
+     for(let i=working;i<working+extra;i++){
+      additions.push({weight:roundLoad(Number(rec.weights?.[i]??rec.weight??0)),reps:Math.max(1,Math.round(Number(rec.targetReps?.[i]??config.minReps))),durationSeconds:0,distanceMeters:0,metricRecorded:false,weightEntered:true,done:false,rir:'',type:'working',pr:''});
+     }
+    }else if(extra){
+     // Use the same metric-specific set initialization as an ordinary
+     // workout. Never prefill measured time/distance from shared targets.
+     const fresh=activeSetsFromRoutineExercise(config,rec,ex).filter(x=>(x.type||'working')==='working');
+     if(fresh.length!==slot.workingSets)throw Error('Unexpected metric working sets');
+     additions.push(...fresh.slice(working));
     }
     patches.push({e,oldConfig:e.config,config,oldLength:e.sets.length,additions});
     addedSets+=extra;retainedExtraSets+=Math.max(0,working-slot.workingSets);
