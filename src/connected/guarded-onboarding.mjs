@@ -41,7 +41,14 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
  const provenance=createDurableWorkspaceProvenance({storage,storageKey:receiptKey,assertWriter,readFacts:facts,readActor:()=>{try{return actor()}catch{return null}},verifySnapshot:verifier,environmentId,events:runtime.events,makeBinding:makeId,makeEvent});
  const lifecycle=createConnectedWorkspaceLifecycle({provenance,digestSerialized:s=>sync.connectedDigestSerialized(s),assertWriter});
  const profile=createConnectedRuntimeProfile({runtime,environmentId,expectedProviderUrl:providerUrl,expectedPublishableKey:publishableKey,readVerifiedWorkspace:()=>lifecycle.read(),isEnabled:enabled,isFriendsEnabled,fetchImpl,now,makeGeneration:makeId});
- const sessions=sessionAdapters?createGuardedSessionRuntime({...sessionAdapters,profile,assertWriter,environmentId,providerUrl,publishableKey,fetchImpl,now,isEnabled:()=>enabled()&&isSessionsEnabled()===true}):null;
+ // Lineage is stable across receipt refresh/restart but changes before
+ // workspace replacement. Only the verified owner may use this marker.
+ function readWorkspaceLineage(){
+  const receipt=lifecycle.read(),marker=readLineage();
+  if(!receipt||receipt.verified!==true||!marker||marker.ownerId!==receipt.ownerId)return null;
+  return {ownerId:marker.ownerId,deviceId:marker.deviceId,lineageId:marker.lineageId};
+ }
+ const sessions=sessionAdapters?createGuardedSessionRuntime({...sessionAdapters,profile,readWorkspaceLineage,assertWriter,environmentId,providerUrl,publishableKey,fetchImpl,now,isEnabled:()=>enabled()&&isSessionsEnabled()===true}):null;
  // A replacement invalidates both receipt and lineage before core mutation.
  // When invalidation cannot persist, propagate failure to the core.
  const service=Object.freeze({
