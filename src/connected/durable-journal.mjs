@@ -64,6 +64,17 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
  }
  return Object.freeze({
   bind:(t,expectedSelection=null)=>transact(t,()=>{}, {bind:true,expectedSelection:clone(expectedSelection)}),
+  // Selection only, never another owner's journal. Used for explicit
+  // reviewed workspace activation under the common exclusive writer.
+  async selected(t){
+   guard(t);const tx=db.transaction('journal','readonly');
+   const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Journal selection aborted'));tx.onerror=()=>{}});
+   done.catch(()=>{});
+   const value=await request(tx.objectStore('journal').get('selection'));
+   await done;guard(t);
+   if(value!=null&&!valid(value))fail('Invalid workspace selection');
+   return value==null?null:clone(value);
+  },
   inspect:t=>transact(t,r=>r),
   // Store the exact prestart create intent independently of a started
   // membership. A missing lobby is NOT evidence that creation failed.
