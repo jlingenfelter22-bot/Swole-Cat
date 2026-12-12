@@ -41,7 +41,7 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
  function changed(){const c=context();entry.hidden=!c;if(header)header.hidden=!c||hasActiveWorkout()!==true;if(dialog.open&&!valid(epoch)){closeView();return}if(dialog.open&&!busy&&renderedActive!==null&&renderedActive!==(hasActiveWorkout()===true))void refresh(epoch)}
  function button(parent,label,fn,n,v,primary=false){
   const b=el('button',label,primary?'btn':'btn secondary');b.type='button';
-  b.addEventListener('click',()=>{if(valid(n)&&rendered===v&&!busy)void fn()});parent.append(b);return b;
+  b.addEventListener('click',()=>{if(b.isConnected&&valid(n)&&rendered===v&&!busy)void fn()});parent.append(b);return b;
  }
  function section(label){const s=el('section');s.append(el('h3',label));body.append(s);return s}
  function select(parent,label,items){
