@@ -122,8 +122,14 @@ try{
  await dialog.getByText('Checking your Connected account…',{exact:true}).waitFor();
  assert.equal(await dialog.getByText('@stale_buddy',{exact:true}).count(),0);
  await r.evaluate(()=>{onboardingTest.release();detachedSearch.dispatchEvent(new Event('submit',{cancelable:true}))});
- // Reopening while the old lookup is pending must schedule a fresh
- // independent cloud receipt review and authoritative profile read.
+ // D191 deliberately invalidates durable review on foreign auth. Returning
+ // to the original actor requires explicit new ownership review, not
+ // automatic adoption of the old receipt or stale lookup completion.
+ await dialog.getByRole('heading',{name:'Verify your workspace',exact:true}).waitFor();
+ await dialog.getByRole('button',{name:'Verify workspace',exact:true}).waitFor();
+ assert.deepEqual(await r.evaluate(()=>({review:onboardingTest.calls.review,mine:onboardingTest.calls.mine})),priorChecks);
+ assert.equal(await r.evaluate(()=>localStorage.getItem('swolecat-connected-workspace-review-v1')),null);
+ await dialog.getByRole('button',{name:'Verify workspace',exact:true}).click();
  await dialog.getByText('Connected as @jake',{exact:true}).waitFor();
  await r.waitForFunction(prior=>onboardingTest.calls.review>prior.review&&onboardingTest.calls.mine>prior.mine,priorChecks);
  assert.equal(await dialog.getByText('@stale_buddy',{exact:true}).count(),0);
@@ -165,6 +171,7 @@ try{
  assert.equal(await dialog.isVisible(),false);
  await r.evaluate(()=>onboardingTest.switch(onboardingTest.owner));
  await friends.click();
+ await dialog.getByRole('button',{name:'Verify workspace',exact:true}).click();
  await dialog.getByRole('button',{name:'Manage friends'}).waitFor();
  assert.equal(await dialog.getByRole('heading',{name:'Accepted friends'}).count(),0);
  await dialog.getByRole('button',{name:'Close',exact:true}).click();
