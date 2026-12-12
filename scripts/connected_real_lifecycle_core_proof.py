@@ -51,10 +51,10 @@ def prove_lifecycle_core(account, rollout_admin, allow, base, db, status, status
         r=subprocess.run(["node",str(Path(__file__).with_name("connected-real-lifecycle-core-proof.mjs"))],
             input=json.dumps({**dict(zip("abcdefghij",actors)), "key":key,"base":base}).encode(),
             env=env,capture_output=True,timeout=120)
-        if r.returncode or not {b"CONNECTED_REAL_JS_LIFECYCLE_CORE_PASS", b"CONNECTED_REAL_JS_TERMINAL_CORE_PASS", b"CONNECTED_REAL_JS_PRESTART_CORE_PASS", b"CONNECTED_REAL_JS_PRESTART_CANCEL_PASS"}.issubset(r.stdout.splitlines()):
+        if r.returncode or not {b"CONNECTED_REAL_JS_LIFECYCLE_CORE_PASS", b"CONNECTED_REAL_JS_TERMINAL_CORE_PASS", b"CONNECTED_REAL_JS_PRESTART_CORE_PASS", b"CONNECTED_REAL_JS_PRESTART_CANCEL_PASS", b"CONNECTED_REAL_JS_DURABLE_EDITING_PASS"}.issubset(r.stdout.splitlines()):
             # Only fixed stage labels may leave this subprocess. Never print
             # assertion values, HTTP bodies, credentials or raw output.
-            for label in ("input","friendship","promotion","late join history","late join invitation","late join attachment","late join roster","departure","terminal friendship","terminal completion","terminal closure","terminal promotion cancellation","terminal join release","prestart friendship","prestart create","prestart acceptance","prestart start","prestart attach","prestart completion","prestart terminal setup","prestart terminal lost reply","prestart terminal race"):
+            for label in ("input","friendship","promotion","late join history","late join invitation","late join attachment","late join roster","departure","terminal friendship","terminal completion","terminal closure","terminal promotion cancellation","terminal join release","prestart friendship","prestart create","prestart acceptance","prestart start","prestart attach","prestart durable editing","prestart completion","prestart terminal setup","prestart terminal lost reply","prestart terminal race"):
                 if ("Connected actual lifecycle proof failed at "+label).encode() in r.stderr.splitlines():
                     print("Lifecycle proof failed at stage: "+label,flush=True)
             raise RuntimeError("real JS lifecycle proof failed; raw output withheld")
@@ -64,6 +64,7 @@ def prove_lifecycle_core(account, rollout_admin, allow, base, db, status, status
         print("CONNECTED_REAL_JS_TERMINAL_CORE_PASS",flush=True)
         print("CONNECTED_REAL_JS_PRESTART_CORE_PASS",flush=True)
         print("CONNECTED_REAL_JS_PRESTART_CANCEL_PASS",flush=True)
+        print("CONNECTED_REAL_JS_DURABLE_EDITING_PASS",flush=True)
     finally:
         rollout_admin("update connected_identity_private.rollout_control set expected_issuer=%s where singleton",(issuer,))
     capture("prestart_terminal",db,stack)
