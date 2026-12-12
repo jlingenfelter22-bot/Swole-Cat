@@ -167,6 +167,10 @@ jobs:
         run: node scripts/connected-session-hub-ui-stress.mjs
       - name: Test guarded Connected session runtime binding
         run: node scripts/connected-guarded-session-runtime-stress.mjs
+      - name: Test offline core saves and saved routine projection
+        run: node scripts/connected-offline-core-stress.mjs
+      - name: Check explicit guarded session core preview syntax
+        run: node --check dev/connected/guarded-session-core-preview.mjs
       - name: Test durable promotion cancellation
         run: node scripts/connected-promotion-cancel-stress.mjs
       - name: Test durable self departure recovery
