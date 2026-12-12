@@ -205,8 +205,16 @@ try{
  assert.equal(grantCalls.length,2);assert.deepEqual(grantCalls[0],grantCalls[1]);assert.equal(permissionReceipts.size,1);
  // Both users have completed different personal sets before any edit.
  await h.getByRole('button',{name:'Close',exact:true}).click();await g.getByRole('button',{name:'Close',exact:true}).click();
- for(const [p,weight,reps] of [[a,'65','9'],[b,'45','8']])await p.evaluate(([weight,reps])=>{updateSet(0,0,'weight',weight);updateSet(0,0,'reps',reps);toggleSet(0,0);stopRestTimer();if(!save())throw Error('Local save failed')},[weight,reps]);
+ for(const [p,weight,reps] of [[a,'65','9'],[b,'45','8']])await p.evaluate(([weight,reps])=>{updateSet(0,0,'weight',weight);commitFirstExerciseWeightAutofill(0,0);updateSet(0,0,'reps',reps);toggleSet(0,0);stopRestTimer();if(!save())throw Error('Local save failed')},[weight,reps]);
+ // Settle the real local weight-entry commit (same function as input blur)
+ // before capturing the private baseline. Do not suppress the autofill.
+ for(const p of [a,b])assert(await p.evaluate(()=>firstExerciseWeightSeedTimers.size===0&&!pendingStateSave));
  const personal=[await read(a),await read(b)],firstSlot=slots[0].slotId;
+ for(const [i,weight,reps] of [[0,65,9],[1,45,8]]){
+  const ex=personal[i].activeWorkout.exercises[0];
+  assert.equal(ex.firstWeightAutofillDone,true);assert.equal(ex.sets[0].weight,weight);assert.equal(ex.sets[0].reps,reps);assert.equal(ex.sets[0].done,true);
+  assert(ex.sets.every(set=>set.weight===weight));
+ }
  const assertPrivate=async()=>{
   for(const [i,p] of [a,b].entries()){
    const current=await read(p),prior=personal[i],old=prior.activeWorkout.exercises[0];
