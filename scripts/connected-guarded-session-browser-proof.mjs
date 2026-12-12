@@ -23,7 +23,7 @@ const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const owners=[id(1),id(2)],profiles=[{publicId:id(3),handle:'host_cat',optedIn:true,discoverable:true,revision:1},{publicId:id(4),handle:'guest_cat',optedIn:true,discoverable:true,revision:1}];
 const session=id(5),members=owners.map((ownerId,i)=>({ownerId,participantId:id(6+i),workoutId:id(8+i),role:i?'participant':'host',status:'active',authorityRevision:1}));
 let lobby=null,slots=[],revision=1,sessionStatus='active',lose=null;
-const requests=[],contexts=[];
+const requests=[],contexts=[],permissionReceipts=new Map();
 const peer=i=>({publicId:profiles[1-i].publicId,handle:profiles[1-i].handle});
 const row=i=>({lobbyId:session,revision:lobby.revision,status:lobby.status,direction:i?'incoming':'outgoing',expiresAt:'2026-12-11T23:00:00Z',peer:peer(i)});
 function response(i,route,p){
@@ -50,7 +50,21 @@ function response(i,route,p){
  }else if(route==='participation_snapshot'){
   assert.equal(p.p_session,session);result={sessionId:session,revision,planRevision:1,status:sessionStatus,selfParticipantId:members[i].participantId,roster:members.map(({participantId,role,status})=>({participantId,role,status})),peerStatus:members[1-i].status};
  }else if(route==='workout_command'){
-  assert.equal(p.p_session,session);assert.equal(p.p_expected,revision);
+  assert.equal(p.p_session,session);
+  if(permissionReceipts.has(p.p_operation)){
+   const prior=permissionReceipts.get(p.p_operation);assert.equal(i,0);assert.deepEqual(p,prior.p);return {result:prior.result};
+  }
+  assert.equal(p.p_expected,revision);
+  if(['grant_editor','revoke_editor'].includes(p.p_kind)){
+   assert.equal(i,0);assert.equal(members[0].status,'active');assert.equal(members[1].status,'active');
+   assert.deepEqual(p.p_payload,{participantId:members[1].participantId});
+   assert.equal(members[1].role,p.p_kind==='grant_editor'?'participant':'editor');
+   members[1].role=p.p_kind==='grant_editor'?'editor':'participant';members[1].authorityRevision=revision+1;
+   result={operationId:p.p_operation,acceptedRevision:++revision,planRevision:1,resultCode:'accepted'};
+   permissionReceipts.set(p.p_operation,{p:structuredClone(p),result});
+   if(lose===route){lose=null;return {lost:true}}
+   return {result};
+  }
   if(p.p_kind==='finish_self'){assert.equal(p.p_payload.workoutId,members[i].workoutId);members[i].status='finished'}
   else if(p.p_kind==='close'){assert.equal(i,0);assert(members.every(m=>m.status==='finished'));sessionStatus='closed'}
   else throw Error('Unexpected command');
@@ -151,6 +165,29 @@ try{
  await h.getByRole('button',{name:'Close',exact:true}).click();await g.getByRole('button',{name:'Close',exact:true}).click();
  await a.locator('#connectedLiveHubEntry').click();await h.getByText('Hosting shared workout',{exact:true}).waitFor();await h.getByText('Partner joined.',{exact:true}).waitFor();
  await b.locator('#connectedLiveHubEntry').click();await g.getByText('Shared workout · Participant',{exact:true}).waitFor();
+ assert.equal(await g.getByRole('button',{name:'Allow partner editing',exact:true}).count(),0);
+ const beforePermissions=requests.filter(x=>x.route==='workout_command').length;
+ lose='workout_command';
+ await h.getByRole('button',{name:'Allow partner editing',exact:true}).click();
+ await h.getByText('Request not confirmed. Refresh before continuing.',{exact:true}).waitFor();
+ assert.equal(members[1].role,'editor');
+ await h.getByRole('button',{name:'Refresh',exact:true}).click();
+ await h.getByRole('button',{name:'Retry permission request',exact:true}).waitFor();
+ assert.equal(await h.getByRole('button',{name:'Revoke partner editing',exact:true}).count(),0);
+ await g.getByRole('button',{name:'Refresh',exact:true}).click();
+ await g.getByText('Shared workout · Editor',{exact:true}).waitFor();
+ assert.equal(await g.getByRole('button',{name:'Revoke partner editing',exact:true}).count(),0);
+ await h.getByRole('button',{name:'Retry permission request',exact:true}).click();
+ await h.getByRole('button',{name:'Revoke partner editing',exact:true}).waitFor();
+ const grantCalls=requests.filter(x=>x.route==='workout_command').slice(beforePermissions);
+ assert.equal(grantCalls.length,2);assert.deepEqual(grantCalls[0],grantCalls[1]);assert.equal(permissionReceipts.size,1);
+ await h.getByRole('button',{name:'Revoke partner editing',exact:true}).click();
+ await h.getByRole('button',{name:'Allow partner editing',exact:true}).waitFor();
+ await g.getByRole('button',{name:'Refresh',exact:true}).click();
+ await g.getByText('Shared workout · Participant',{exact:true}).waitFor();
+ assert.equal(permissionReceipts.size,2);
+ assert.deepEqual((await read(a)).activeWorkout.exercises,aw.exercises);
+ assert.deepEqual((await read(b)).activeWorkout.exercises,bw.exercises);
  await h.getByRole('button',{name:'Close',exact:true}).click();await g.getByRole('button',{name:'Close',exact:true}).click();
  const count=requests.length;
  await a.evaluate(()=>{sessionTest.enable(false);updateSet(0,0,'reps','11');toggleSet(0,0);stopRestTimer();finalizeWorkout(false)});
