@@ -59,7 +59,25 @@ try{
  await assert.rejects(f.change(t,input(view,false)),{code:'UNCONFIRMED'});assert.equal(peerRole,'participant');assert((await row()).permissionCommand);
  await reopen();f=flow();assert.deepEqual(await f.retry(t,op),{status:'permission-confirmed'});
  assert.deepEqual(attempts.at(-1),attempts.at(-2));assert.equal(receipts.size,2);
+ // Structural reservations use the same durable membership and exclude
+ // overlapping permission changes, without requiring a new network call.
+ const edit={version:1,sessionId:session,operationId:id(800),expectedRevision:revision,type:'change_targets',payload:{slotId:'bench',workingSets:4,min:8,max:12}};
+ await journal.reserveStructure(t,op,edit);
+ await journal.reserveStructure(t,op,edit);
+ await assert.rejects(journal.reserveStructure(t,op,{...edit,operationId:id(801)}),/Shared edit already reserved/);
+ view=await f.inspect(t);const beforeEdit=attempts.length;
+ await assert.rejects(f.change(t,input(view,true)),/Recover existing shared edit first/);
+ assert.equal(attempts.length,beforeEdit);
+ await reopen();f=flow();assert.deepEqual((await row()).structureCommand,edit);
+ await assert.rejects(journal.confirmStructure(t,op,edit,{operationId:id(999),acceptedRevision:revision+1,planRevision:1,resultCode:'accepted'}),/Shared edit receipt mismatch/);
+ assert.deepEqual((await row()).structureCommand,edit);
+ await journal.rejectStaleStructure(t,op,edit);
+ assert.equal((await row()).structureCommand,undefined);
+ await journal.reserveStructure(t,op,edit);
+ await journal.confirmStructure(t,op,edit,{operationId:edit.operationId,acceptedRevision:revision+1,planRevision:1,resultCode:'accepted'});
+ assert.equal((await row()).structureCommand,undefined);
  view=await f.inspect(t);lose=true;await assert.rejects(f.change(t,input(view,true)),{code:'UNCONFIRMED'});
+ await assert.rejects(journal.reserveStructure(t,op,edit),/Recover existing permission command first/);
  const count=attempts.length;localWorkout='other-workout';
  await assert.rejects(f.retry(t,op),/Confirmed active host required/);assert.equal(attempts.length,count);localWorkout=workout;
  await journal.reserveDeparture(t,op);
