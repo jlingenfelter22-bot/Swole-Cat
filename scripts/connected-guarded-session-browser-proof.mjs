@@ -295,6 +295,11 @@ try{
   assert.equal(await p.evaluate(()=>sessionTest.preview.app.sessions.available()),false);
   assert.deepEqual(await lineage(p),roots[i]);
   await p.evaluate(()=>finalizeWorkout(false));
+  // Ordinary workout completion presents a recap. Dismiss it using the
+  // real UI, never bypass a failed-save or unexpected core modal.
+  await p.locator('#modal.open #modalTitle').getByText('Workout complete',{exact:true}).waitFor();
+  await p.locator('#modal.open .sheet-head button.x').click();
+  assert.equal(await p.locator('#modal.open').count(),0);
   assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('swolecat-connected-workspace-review-v1')).continuity),true);
  }
  const ah=(await read(a)).sessions.find(s=>s.id===aw.id),bh=(await read(b)).sessions.find(s=>s.id===bw.id);
