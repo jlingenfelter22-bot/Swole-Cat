@@ -161,6 +161,8 @@ jobs:
         run: node scripts/connected-authenticated-command-recovery-stress.mjs
       - name: Test durable host editor permission command recovery
         run: node scripts/connected-editor-permission-recovery-stress.mjs
+      - name: Test durable outgoing shared structure commands
+        run: node scripts/connected-outgoing-structure-recovery-stress.mjs
       - name: Test authenticated invitation lifecycle with two actual core instances
         run: node scripts/connected-authenticated-lifecycle-core-stress.mjs
       - name: Test prestart journaled host and guest core handoff
