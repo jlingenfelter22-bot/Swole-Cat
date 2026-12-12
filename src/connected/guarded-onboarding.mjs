@@ -119,7 +119,11 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
    const a=actor(),f=facts();
    // A temporarily unavailable provider must not cause a new lineage or
    // delete a recoverable pending command. Explicit retry uses same root.
-   try{const prior=JSON.parse(storage.getItem(receiptKey)||'null');if(prior?.continuity===true&&f&&['ownerId','deviceId','lineageId','snapshotDigest','environmentId'].every(k=>prior[k]===f[k])){
+   provenance.recoverInterruptedSave();
+   try{const prior=JSON.parse(storage.getItem(receiptKey)||'null');
+    // Preserve unresolved crash evidence instead of allocating a new root.
+    if(prior?.status==='pending-ordinary-save')return false;
+    if(prior?.continuity===true&&f&&['ownerId','deviceId','lineageId','snapshotDigest','environmentId'].every(k=>prior[k]===f[k])){
     const ticket=epoch;await lifecycle.resume();if(ticket!==epoch||!enabled()||!profile.getIdentity())return false;return await profile.flow.refresh();
    }}catch{return false}
    const candidate=sync.readConnectedReviewCandidate();
