@@ -83,6 +83,14 @@ try{
   assert.equal(run(dir).status,0,'Repeated transformed configuration failed');
   assert.deepEqual(await verify(dir),once,'Native configuration must be idempotent');
  }
+ const wrongPackage=await createFixture('wrong-package');
+ const wrongGradle=(await readFile(join(wrongPackage,gradle),'utf8')).replace('applicationId "'+id+'"','applicationId "'+normal+'"');
+ await writeFile(join(wrongPackage,gradle),wrongGradle);
+ const wrongResult=run(wrongPackage);assert.notEqual(wrongResult.status,0);assert.match(wrongResult.stderr,/Unexpected Lab native package/);
+ assert.equal(await readFile(join(wrongPackage,gradle),'utf8'),wrongGradle);
+ const oldPlugin=await createFixture('old-plugin');
+ await writeFile(join(oldPlugin,java,'SwoleCatUpdaterPlugin.java'),'// stale fixture');
+ const oldResult=run(oldPlugin);assert.notEqual(oldResult.status,0);assert.match(oldResult.stderr,/Fresh isolated Lab activity required/);
  const foreign=await createFixture('foreign',{legacy:true});
  const foreignResult=run(foreign);assert.notEqual(foreignResult.status,0);assert.match(foreignResult.stderr,/Fresh isolated Android tree required/);
  const dirty=await createFixture('updater',{updater:true});
