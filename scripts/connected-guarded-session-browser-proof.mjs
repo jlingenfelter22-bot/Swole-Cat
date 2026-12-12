@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
+import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 import {validatePlanSlot} from '../src/connected/measurement.mjs';
 const root=process.cwd(),index=await fs.readFile('www/index.html','utf8');
@@ -11,6 +12,7 @@ const server=http.createServer(async(req,res)=>{
  try{
   const p=new URL(req.url,'http://localhost').pathname;
   if(p==='/www/session-browser.html'){res.setHeader('Content-Type','text/html');res.end(shell);return}
+  if(p==='/storage-probe.html'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><title>Storage fixture only</title>');return}
   if(p!=='/scripts/test-runtime-fixture.js'&&p!=='/src/measurement/canonical-load.mjs'&&!/^\/(www\/|src\/connected\/|dev\/connected\/)/.test(p))throw Error('Not fixture resource');
   const f=path.resolve(root,'.'+p);if(!f.startsWith(root+path.sep))throw Error('Outside fixture');
   const mime={'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json','.webmanifest':'application/manifest+json'};
@@ -157,6 +159,18 @@ async function activate(page,{verify=false}={}){
 }
 const read=p=>p.evaluate(()=>sessionTest.read());
 const bootBytes=p=>p.evaluate(()=>({primary:localStorage.getItem('overload_v3'),receipt:localStorage.getItem('swolecat-connected-workspace-review-v1'),lineage:localStorage.getItem('swolecat-connected-lineage-v1')}));
+const digest=raw=>createHash('sha256').update(raw,'utf8').digest('hex');
+// Storage-only probe is opened AFTER app closure; real graceful pagehide
+// saves must settle before recording the durable boot boundary.
+async function closedStorage(context,mutate=null){
+ const probe=await context.newPage();
+ try{
+  await probe.goto(origin+'/storage-probe.html');
+  assert.equal(await probe.evaluate(()=>typeof window.SwoleCatRuntime),'undefined');
+  if(mutate)await mutate(probe);
+  return await bootBytes(probe);
+ }finally{await probe.close()}
+}
 try{
  browser=await chromium.launch({headless:true});
  for(let i=0;i<2;i++){
@@ -252,8 +266,11 @@ try{
  assert.deepEqual((await read(b)).activeWorkout.exercises,personal[1].activeWorkout.exercises);
  // Destroy the guest document while the accepted edit receipt is lost.
  // Its real IndexedDB command and primary workout must survive core startup.
- const guestBeforeRestart=await bootBytes(b),sentBeforeRestart=requests.length;
- await b.close();b=await open(contexts[1],1,false,{expectedBoot:guestBeforeRestart});
+ const sentBeforeRestart=requests.length;
+ await b.close();
+ const guestBeforeRestart=await closedStorage(contexts[1]);
+ assert.equal(JSON.parse(guestBeforeRestart.receipt).snapshotDigest,digest(guestBeforeRestart.primary));
+ b=await open(contexts[1],1,false,{expectedBoot:guestBeforeRestart});
  assert.equal(requests.length,sentBeforeRestart);
  assert.equal(await b.evaluate(()=>sessionTest.preview.app.sessions.available()),false);
  assert.deepEqual((await read(b)).activeWorkout,JSON.parse(guestBeforeRestart.primary).activeWorkout);
@@ -320,21 +337,23 @@ try{
  // Guest: primary write made but receipt finalization not acknowledged.
  for(let i=0;i<2;i++){
   let p=i?b:a;
-  const prior=await p.evaluate(()=>JSON.parse(localStorage.getItem('swolecat-connected-workspace-review-v1')));
+  let prior=await p.evaluate(()=>JSON.parse(localStorage.getItem('swolecat-connected-workspace-review-v1')));
   await p.evaluate(()=>sessionTest.signOut());
   if(i)await p.evaluate(()=>{updateSet(0,1,'reps','8');toggleSet(0,1);stopRestTimer();if(!save())throw Error('Offline save failed')});
-  await p.evaluate(({prior,committed})=>{
-   const raw=localStorage.getItem('overload_v3'),hash=SwoleCatRuntime.getService('cloudSync').connectedDigestSerialized;
+  await p.close();
+  const before=await closedStorage(contexts[i],async probe=>{
+   const settled=await bootBytes(probe),current=JSON.parse(settled.receipt);
+   assert.equal(current.snapshotDigest,digest(settled.primary));
+   assert.equal(current.lineageId,prior.lineageId);assert.equal(current.evidenceId,prior.evidenceId);
    let nextDigest;
-   if(committed)nextDigest=hash(raw);
-   else{const intended=JSON.parse(raw);intended.activeWorkout.exercises[0].sets[1].reps=11;nextDigest=hash(JSON.stringify(intended))}
-   if(nextDigest===prior.snapshotDigest)throw Error('Crash fixture must distinguish the two digests');
-   // Fixture injects exactly the durable state left at the selected boundary;
-   // it does not claim to kill a process in the middle of a JS call.
-   localStorage.setItem('swolecat-connected-workspace-review-v1',JSON.stringify({version:2,status:'pending-ordinary-save',prior,nextDigest}));
-  },{prior,committed:!!i});
-  const before=await bootBytes(p);
-  await p.close();p=await open(contexts[i],i,false,{expectedBoot:before,signedIn:false});
+   if(i)nextDigest=digest(settled.primary);
+   else{prior=current;const intended=JSON.parse(settled.primary);intended.activeWorkout.exercises[0].sets[1].reps=11;nextDigest=digest(JSON.stringify(intended))}
+   assert.notEqual(nextDigest,prior.snapshotDigest);
+   // Inject the exact durable boundary only after graceful app closure,
+   // so pagehide cannot consume the marker before the next actual boot.
+   await probe.evaluate(marker=>localStorage.setItem('swolecat-connected-workspace-review-v1',JSON.stringify(marker)),{version:2,status:'pending-ordinary-save',prior,nextDigest});
+  });
+  p=await open(contexts[i],i,false,{expectedBoot:before,signedIn:false});
   if(i){b=p;g=b.locator('#connectedSessionHub')}else{a=p;h=a.locator('#connectedSessionHub')}
   assert.equal(await p.evaluate(()=>sessionTest.preview.app.sessions.available()),false);
   assert.deepEqual(await lineage(p),roots[i]);assert.equal(requests.length,count);
