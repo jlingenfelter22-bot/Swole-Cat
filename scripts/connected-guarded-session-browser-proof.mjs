@@ -126,7 +126,7 @@ async function open(context,i,seed){
    const answer=await window.connectedFixtureRpc(url.pathname.split('/').at(-1),JSON.parse(o.body));
    if(answer.lost)throw Error('Lost after commit');return Response.json(answer.result);
   }});
-  window.sessionTest={preview,enable(v){sessionsEnabled=v;preview.flagChanged()},signOut(){actor=null;rt.events.dispatchEvent(new Event('identity:changed'))},read(){return JSON.parse(localStorage.getItem('overload_v3'))}};
+  window.sessionTest={preview,enable(v){sessionsEnabled=v;preview.flagChanged()},signOut(){actor=null;rt.events.dispatchEvent(new Event('identity:changed'))},signIn(){actor=owner;rt.events.dispatchEvent(new Event('identity:changed'))},read(){return JSON.parse(localStorage.getItem('overload_v3'))}};
  },{owner:owners[i],profile:profiles[i],seed});
  return page;
 }
@@ -280,12 +280,24 @@ try{
  assert.equal(permissionReceipts.size,2);assert.equal(editReceipts.size,3);assert.equal(planEvents.length,3);assert.equal(slots[0].slotId,firstSlot);await assertPrivate();
  await h.getByRole('button',{name:'Close',exact:true}).click();await g.getByRole('button',{name:'Close',exact:true}).click();
  const count=requests.length;
- await a.evaluate(()=>{sessionTest.enable(false);updateSet(0,1,'reps','11');toggleSet(0,1);stopRestTimer();finalizeWorkout(false)});
- await b.evaluate(()=>{sessionTest.enable(false);updateSet(0,1,'reps','8');toggleSet(0,1);stopRestTimer();finalizeWorkout(false)});
+ const lineage=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('swolecat-connected-lineage-v1')));
+ const roots=[await lineage(a),await lineage(b)];
+ for(const [i,p] of [a,b].entries()){
+  await p.evaluate(reps=>{sessionTest.signOut();updateSet(0,1,'reps',reps);toggleSet(0,1);stopRestTimer();if(!save())throw Error('Offline save failed')},i?'8':'11');
+  assert.equal(await p.evaluate(()=>sessionTest.preview.app.sessions.available()),false);
+  assert.deepEqual(await lineage(p),roots[i]);
+  await p.evaluate(()=>finalizeWorkout(false));
+  assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('swolecat-connected-workspace-review-v1')).continuity),true);
+ }
  const ah=(await read(a)).sessions.find(s=>s.id===aw.id),bh=(await read(b)).sessions.find(s=>s.id===bw.id);
  assert(ah?.connectedLocalProof?.finished&&bh?.connectedLocalProof?.finished);assert.equal(ah.exercises[0].sets[0].reps,9);assert.equal(bh.exercises[0].sets[0].reps,8);assert.equal(ah.exercises[0].sets[1].reps,11);assert.equal(bh.exercises[0].sets[1].reps,8);assert.equal(requests.length,count);
  // Restore guarded authority, then drive explicit terminal actions via UI.
- for(const p of [a,b])assert(await p.evaluate(async()=>{sessionTest.enable(true);const v=sessionTest.preview;if(!await v.app.sessions.activate())return false;v.hub.refreshView();return v.hub.open()}));
+ for(const [i,p] of [a,b].entries()){
+  await p.evaluate(()=>sessionTest.signIn());
+  assert.equal(await p.evaluate(()=>sessionTest.preview.app.sessions.available()),false);
+  await activate(p);
+  assert.deepEqual(await lineage(p),roots[i]);
+ }
  await h.getByRole('button',{name:'Confirm shared completion',exact:true}).click();
  await h.getByRole('button',{name:'Close shared session',exact:true}).click();
  await h.getByText('Your partner is still training. Close the session after they finish.',{exact:true}).waitFor();
