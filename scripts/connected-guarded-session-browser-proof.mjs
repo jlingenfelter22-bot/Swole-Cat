@@ -95,21 +95,37 @@ function response(i,route,p){
  return {result};
 }
 let browser;
-async function open(context,i,seed){
+async function open(context,i,seed,{expectedBoot=null,signedIn=true}={}){
  const page=await context.newPage();page.on('dialog',d=>d.accept());
  // Initialize the disposable fixture BEFORE app boot schedules onboarding.
  if(seed)await page.addInitScript(()=>{if(localStorage.getItem('overload_v3')===null)localStorage.setItem('overload_v3',JSON.stringify({ui:{onboardingDone:true,haptics:false,keepAwake:false}}))});
  await page.exposeFunction('connectedFixtureRpc',(route,p)=>response(i,route,p));
  await page.goto(origin+'/www/session-browser.html');await page.waitForFunction(()=>window.guardedCoreStatus==='ready');
+ if(expectedBoot){
+  // Inspect the primary bytes and receipt immediately after actual core boot,
+  // BEFORE loading Connected proof hooks or mounting the guarded runtime.
+  const boot=await page.evaluate(()=>({primary:localStorage.getItem('overload_v3'),receipt:localStorage.getItem('swolecat-connected-workspace-review-v1'),lineage:localStorage.getItem('swolecat-connected-lineage-v1')}));
+  assert.deepEqual(boot,expectedBoot,'Core startup must not rewrite the pending primary/receipt/lineage');
+  assert(await page.evaluate(()=>!storageWriteBlocked&&!recoveredFromSnapshot));
+  // Also inspect the actual normalized in-memory workout, not just the
+  // unchanged bytes. Identity, occurrence mapping and recorded sets must
+  // survive normalization before the offline-safe proof hook is installed.
+  const persisted=JSON.parse(expectedBoot.primary).activeWorkout;
+  if(persisted){
+   const memory=await page.evaluate(()=>JSON.parse(JSON.stringify(state.activeWorkout)));
+   assert.equal(memory.id,persisted.id);assert.deepEqual(memory.connectedLocalProof,persisted.connectedLocalProof);
+   assert.deepEqual(memory.exercises.map(e=>({exerciseId:e.exerciseId,occurrence:e.connectedOccurrence,sets:e.sets})),persisted.exercises.map(e=>({exerciseId:e.exerciseId,occurrence:e.connectedOccurrence,sets:e.sets})));
+  }
+ }
  await page.addScriptTag({url:origin+'/scripts/test-runtime-fixture.js'});
  await page.addScriptTag({url:origin+'/dev/connected/core-local-proof.js'});
- await page.evaluate(async({owner,profile,seed})=>{
+ await page.evaluate(async({owner,profile,seed,signedIn})=>{
   closeModal();
   if(seed){state.ui.onboardingDone=true;installRegressionFixturePlan();if(!save())throw Error('Fixture save failed')}
   const {mountGuardedSessionCorePreview}=await import('/dev/connected/guarded-session-core-preview.mjs');
   const rt=window.SwoleCatRuntime,original=rt.getService('cloudSync');
   const providerUrl='https://session-browser.invalid',publishableKey='sb_publishable_fixture',now=1700000000000;
-  let sessionsEnabled=true,actor=owner;
+  let sessionsEnabled=true,actor=signedIn?owner:null;
   const records=['profile','settings','favorites','exercise_preferences','bodyweight','app_state'].map(type=>({type,id:'singleton',hash:original.connectedDigestSerialized(type)}));
   const b64=s=>btoa(s).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
   const token=()=>[b64('{}'),b64(JSON.stringify({sub:actor,iss:providerUrl+'/auth/v1',session_id:'11111111-1111-4111-8111-111111111111',role:'authenticated',aud:'authenticated',is_anonymous:false,exp:now/1000+60})),'fixtureSignature'].join('.');
@@ -127,7 +143,7 @@ async function open(context,i,seed){
    if(answer.lost)throw Error('Lost after commit');return Response.json(answer.result);
   }});
   window.sessionTest={preview,enable(v){sessionsEnabled=v;preview.flagChanged()},signOut(){actor=null;rt.events.dispatchEvent(new Event('identity:changed'))},signIn(){actor=owner;rt.events.dispatchEvent(new Event('identity:changed'))},read(){return JSON.parse(localStorage.getItem('overload_v3'))}};
- },{owner:owners[i],profile:profiles[i],seed});
+ },{owner:owners[i],profile:profiles[i],seed,signedIn});
  return page;
 }
 async function activate(page,{verify=false}={}){
@@ -140,6 +156,7 @@ async function activate(page,{verify=false}={}){
  return hub;
 }
 const read=p=>p.evaluate(()=>sessionTest.read());
+const bootBytes=p=>p.evaluate(()=>({primary:localStorage.getItem('overload_v3'),receipt:localStorage.getItem('swolecat-connected-workspace-review-v1'),lineage:localStorage.getItem('swolecat-connected-lineage-v1')}));
 try{
  browser=await chromium.launch({headless:true});
  for(let i=0;i<2;i++){
@@ -233,7 +250,14 @@ try{
  assert.equal(planEvents.length,1);await assertPrivate();
  assert.deepEqual((await read(a)).activeWorkout.exercises,personal[0].activeWorkout.exercises);
  assert.deepEqual((await read(b)).activeWorkout.exercises,personal[1].activeWorkout.exercises);
- await g.getByRole('button',{name:'Refresh',exact:true}).click();
+ // Destroy the guest document while the accepted edit receipt is lost.
+ // Its real IndexedDB command and primary workout must survive core startup.
+ const guestBeforeRestart=await bootBytes(b),sentBeforeRestart=requests.length;
+ await b.close();b=await open(contexts[1],1,false,{expectedBoot:guestBeforeRestart});
+ assert.equal(requests.length,sentBeforeRestart);
+ assert.equal(await b.evaluate(()=>sessionTest.preview.app.sessions.available()),false);
+ assert.deepEqual((await read(b)).activeWorkout,JSON.parse(guestBeforeRestart.primary).activeWorkout);
+ g=await activate(b);await assertPrivate();
  await g.getByRole('button',{name:'Retry shared edit',exact:true}).click();
  await g.getByText('Shared edit confirmed. Review the shared plan before applying it locally.',{exact:true}).waitFor();
  const targetCalls=requests.filter(x=>x.route==='workout_command'&&x.p.p_kind==='change_targets');
@@ -290,10 +314,45 @@ try{
  const count=requests.length;
  const lineage=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('swolecat-connected-lineage-v1')));
  const roots=[await lineage(a),await lineage(b)];
- for(const [i,p] of [a,b].entries()){
-  await p.evaluate(reps=>{sessionTest.signOut();updateSet(0,1,'reps',reps);toggleSet(0,1);stopRestTimer();if(!save())throw Error('Offline save failed')},i?'8':'11');
+ // Simulate an abrupt interruption between ordinary-save writes, then
+ // close/reopen real Chromium documents using the unchanged storage origin.
+ // Host: marker written but primary write not made.
+ // Guest: primary write made but receipt finalization not acknowledged.
+ for(let i=0;i<2;i++){
+  let p=i?b:a;
+  const prior=await p.evaluate(()=>JSON.parse(localStorage.getItem('swolecat-connected-workspace-review-v1')));
+  await p.evaluate(()=>sessionTest.signOut());
+  if(i)await p.evaluate(()=>{updateSet(0,1,'reps','8');toggleSet(0,1);stopRestTimer();if(!save())throw Error('Offline save failed')});
+  await p.evaluate(({prior,committed})=>{
+   const raw=localStorage.getItem('overload_v3'),hash=SwoleCatRuntime.getService('cloudSync').connectedDigestSerialized;
+   let nextDigest;
+   if(committed)nextDigest=hash(raw);
+   else{const intended=JSON.parse(raw);intended.activeWorkout.exercises[0].sets[1].reps=11;nextDigest=hash(JSON.stringify(intended))}
+   if(nextDigest===prior.snapshotDigest)throw Error('Crash fixture must distinguish the two digests');
+   // Fixture injects exactly the durable state left at the selected boundary;
+   // it does not claim to kill a process in the middle of a JS call.
+   localStorage.setItem('swolecat-connected-workspace-review-v1',JSON.stringify({version:2,status:'pending-ordinary-save',prior,nextDigest}));
+  },{prior,committed:!!i});
+  const before=await bootBytes(p);
+  await p.close();p=await open(contexts[i],i,false,{expectedBoot:before,signedIn:false});
+  if(i){b=p;g=b.locator('#connectedSessionHub')}else{a=p;h=a.locator('#connectedSessionHub')}
   assert.equal(await p.evaluate(()=>sessionTest.preview.app.sessions.available()),false);
-  assert.deepEqual(await lineage(p),roots[i]);
+  assert.deepEqual(await lineage(p),roots[i]);assert.equal(requests.length,count);
+  assert.deepEqual((await read(p)).activeWorkout,JSON.parse(before.primary).activeWorkout);
+  // Ordinary offline save must recover the correct digest boundary without
+  // replaying any previous private write or shared network command.
+  await p.evaluate(committed=>{
+   if(!committed){updateSet(0,1,'reps','11');toggleSet(0,1);stopRestTimer()}
+   if(!save())throw Error('Offline save failed');
+  },!!i);
+  const repaired=await p.evaluate(()=>{
+   const raw=localStorage.getItem('overload_v3'),receipt=JSON.parse(localStorage.getItem('swolecat-connected-workspace-review-v1'));
+   if(receipt.snapshotDigest!==SwoleCatRuntime.getService('cloudSync').connectedDigestSerialized(raw))throw Error('Recovered digest mismatch');
+   return receipt;
+  });
+  assert.equal(repaired.continuity,true);assert.equal(repaired.evidenceId,prior.evidenceId);assert.equal(repaired.lineageId,prior.lineageId);
+  const w=(await read(p)).activeWorkout;
+  assert.equal(w.exercises[0].sets[1].done,true);assert.equal(w.exercises[0].sets[1].reps,i?8:11);
   await p.evaluate(()=>finalizeWorkout(false));
   // Ordinary workout completion presents a recap. Dismiss it using the
   // real UI, never bypass a failed-save or unexpected core modal.
