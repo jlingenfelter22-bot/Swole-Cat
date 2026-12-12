@@ -10,8 +10,8 @@ export function mountGuardedProfilePreview({providerUrl,publishableKey,environme
   confirmOwnership:async()=>window.confirm('Do the saved workouts on this device belong to the cloud account you are currently signed into? Connected will compare existing records without uploading or replacing your workouts.')});
  let ui,hub;
  try{
-  ui=mountConnectedOnboarding({runtime,app,onSignIn:()=>window.openCloudAccount?.(),onSessions:async()=>{
-   if(!await app.sessions?.activate())return false;
+  ui=mountConnectedOnboarding({runtime,app,onSignIn:()=>window.openCloudAccount?.(),onSessions:async(stillCurrent)=>{
+   if(!await app.sessions?.activate()||!stillCurrent())return false;
    hub?.refreshView();return hub?.open()===true;
   }});
   if(app.sessions){
