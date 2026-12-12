@@ -1,6 +1,7 @@
 // Guarded outgoing shared structure edits. No implicit rebasing, local
 // application, network retry or role claims from the user interface.
 import {createSharedEditDraft} from './shared-edit-draft.mjs';
+import {deriveStructureChanges} from './structure-history.mjs';
 const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
 const stable=x=>JSON.stringify(x,(_,v)=>v&&Object.getPrototypeOf(v)===Object.prototype?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 export function createOutgoingStructureRecovery({getIdentity,getWorkoutId,journal,core,read,transport,makeOperationId}){
@@ -28,6 +29,7 @@ export function createOutgoingStructureRecovery({getIdentity,getWorkoutId,journa
   const after=await attached(t,e.operationId);
   if(after.stamp!==before.stamp||stable(after.context)!==stable(c)||after.e.structureCommand||after.e.permissionCommand)throw Error('Shared workout changed');
   if(full.snapshot.planRevision!==a.planRevision)throw Error('Review the latest shared plan first');
+  deriveStructureChanges(a,full.snapshot,full.planEvents,{allowReplacement:true});
   // Only actual built-in exercise semantics are used for replacements.
   const catalog=typeof core.sharedEditCatalog==='function'?core.sharedEditCatalog(t):[];
   const normalized={...full,snapshot:{...full.snapshot,version:1}};
