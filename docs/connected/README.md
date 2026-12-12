@@ -447,5 +447,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D200: Restage D192 interrupted-save implementation and regression on exact D191 recap repair 2e5e4ca (cumulative PASS, provider pending at review). Both foreign-auth and recap browser fixes preserved. Await dual CI before advancement.
 
+- D200: D191 repair 2e5e4ca dual PASS (48931685835, 48931685732), D192 advanced. Restage D195 actual browser restart/crash-marker regression with verified completion recap handling retained. Staged, not validated.
+
 ## Next checkpoint
 Confirm separate local Supabase workflow is registered and runs, verify actual Auth/Data API proof, fix failures. Reconcile hosted schema/migration baseline, verify backups/recovery, prepare permanent additive Connected migrations and old-client compatibility tests (D118); deploy to existing Swole Cat project only after these gates pass, initially tester-restricted. Actual profile transport, Friends/session integration, durable workspace provenance, restore/import and cross-context coordination remain outstanding. Real Google-authenticated legacy first-use Friends flow, full supported catalog, application build integration and physical Android/PWA acceptance mandatory before closed Beta. Shared recaps, persistent shared programs and Crews may follow initial controlled two-person Beta; retain roadmap. No hosted write, billing or Testing/Beta promotion in this checkpoint.
