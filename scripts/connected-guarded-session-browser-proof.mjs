@@ -116,7 +116,10 @@ try{
  assert.equal(await a.locator('#connectedSessionHubEntry').isVisible(),false);
  assert.equal(requests.length,0);
  let h=await activate(a,{verify:true}),g=await activate(b,{verify:true});
- await h.getByLabel('Workout plan').selectOption({label:'Fixture Full Body A'});
+ const planPicker=h.getByRole('combobox',{name:'Workout plan',exact:true});
+ assert.equal(await planPicker.getAttribute('data-app-select-native'),'1');
+ assert.equal(await planPicker.evaluate(n=>n.closest('.app-select-wrap')!==null),false);
+ await planPicker.selectOption({label:'Fixture Full Body A'});
  lose='invite_workout';await h.getByRole('button',{name:'Send invitation',exact:true}).click();
  await h.getByText('Request not confirmed. Refresh before continuing.',{exact:true}).waitFor();
  const sent=requests.find(x=>x.route==='invite_workout');
