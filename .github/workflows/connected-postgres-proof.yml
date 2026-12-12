@@ -177,6 +177,14 @@ jobs:
         run: node scripts/connected-outgoing-edit-ui-stress.mjs
       - name: Test guarded Connected session runtime binding
         run: node scripts/connected-guarded-session-runtime-stress.mjs
+      - name: Verify locked Connected device lab plan and isolation contract
+        run: node scripts/connected-device-lab-preflight-stress.mjs
+      - name: Test offline Lab source transformations without building
+        run: node scripts/connected-offline-lab-source-plan-stress.mjs
+      - name: Rehearse disposable offline Lab web bundle and inspect isolation
+        run: node scripts/connected-offline-lab-web-rehearsal-stress.mjs
+      - name: Rehearse isolated Lab native configuration against disposable fixture
+        run: node scripts/connected-offline-lab-native-config-stress.mjs
       - name: Test offline core saves and saved routine projection
         run: node scripts/connected-offline-core-stress.mjs
       - name: Check explicit guarded session core preview syntax
