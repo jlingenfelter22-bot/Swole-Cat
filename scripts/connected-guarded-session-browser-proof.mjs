@@ -23,7 +23,7 @@ const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const owners=[id(1),id(2)],profiles=[{publicId:id(3),handle:'host_cat',optedIn:true,discoverable:true,revision:1},{publicId:id(4),handle:'guest_cat',optedIn:true,discoverable:true,revision:1}];
 const session=id(5),members=owners.map((ownerId,i)=>({ownerId,participantId:id(6+i),workoutId:id(8+i),role:i?'participant':'host',status:'active',authorityRevision:1}));
 let lobby=null,slots=[],revision=1,sessionStatus='active',lose=null;
-const requests=[],contexts=[],permissionReceipts=new Map();
+const requests=[],contexts=[],permissionReceipts=new Map(),editReceipts=new Map(),planEvents=[],retired=[];
 const peer=i=>({publicId:profiles[1-i].publicId,handle:profiles[1-i].handle});
 const row=i=>({lobbyId:session,revision:lobby.revision,status:lobby.status,direction:i?'incoming':'outgoing',expiresAt:'2026-12-11T23:00:00Z',peer:peer(i)});
 function response(i,route,p){
@@ -46,13 +46,16 @@ function response(i,route,p){
   assert.equal(i,0);assert.equal(p.p_lobby,session);assert.equal(p.p_revision,lobby.revision);assert.equal(lobby.status,'accepted');lobby.status='started';lobby.revision++;result={sessionId:session,status:'started'};
  }else if(route==='structure_snapshot'){
   assert.equal(p.p_session,session);assert.equal(lobby.status,'started');
-  const {ownerId,...viewer}=members[i];result={version:2,snapshot:{sessionId:session,revision,planRevision:1,status:sessionStatus,slots,retired:[],viewer},planEvents:[]};
+  const {ownerId,...viewer}=members[i];result={version:2,snapshot:{sessionId:session,revision,planRevision:planEvents.length+1,status:sessionStatus,slots,retired,viewer},planEvents};
  }else if(route==='participation_snapshot'){
-  assert.equal(p.p_session,session);result={sessionId:session,revision,planRevision:1,status:sessionStatus,selfParticipantId:members[i].participantId,roster:members.map(({participantId,role,status})=>({participantId,role,status})),peerStatus:members[1-i].status};
+  assert.equal(p.p_session,session);result={sessionId:session,revision,planRevision:planEvents.length+1,status:sessionStatus,selfParticipantId:members[i].participantId,roster:members.map(({participantId,role,status})=>({participantId,role,status})),peerStatus:members[1-i].status};
  }else if(route==='workout_command'){
   assert.equal(p.p_session,session);
   if(permissionReceipts.has(p.p_operation)){
    const prior=permissionReceipts.get(p.p_operation);assert.equal(i,0);assert.deepEqual(p,prior.p);return {result:prior.result};
+  }
+  if(editReceipts.has(p.p_operation)){
+   const prior=editReceipts.get(p.p_operation);assert.equal(i,prior.i);assert(['host','editor'].includes(members[i].role));assert.deepEqual(p,prior.p);return {result:prior.result};
   }
   assert.equal(p.p_expected,revision);
   if(['grant_editor','revoke_editor'].includes(p.p_kind)){
@@ -60,15 +63,33 @@ function response(i,route,p){
    assert.deepEqual(p.p_payload,{participantId:members[1].participantId});
    assert.equal(members[1].role,p.p_kind==='grant_editor'?'participant':'editor');
    members[1].role=p.p_kind==='grant_editor'?'editor':'participant';members[1].authorityRevision=revision+1;
-   result={operationId:p.p_operation,acceptedRevision:++revision,planRevision:1,resultCode:'accepted'};
+   result={operationId:p.p_operation,acceptedRevision:++revision,planRevision:planEvents.length+1,resultCode:'accepted'};
    permissionReceipts.set(p.p_operation,{p:structuredClone(p),result});
+   if(lose===route){lose=null;return {lost:true}}
+   return {result};
+  }
+  if(['change_targets','reorder_slots','replace_slot'].includes(p.p_kind)){
+   assert(['host','editor'].includes(members[i].role));assert.equal(members[0].status,'active');assert.equal(members[i].status,'active');
+   const payload=p.p_payload;let before;
+   if(p.p_kind==='change_targets'){
+    const j=slots.findIndex(x=>x.slotId===payload.slotId);assert(j>=0);before=structuredClone(slots[j]);
+    slots[j]={...before,workingSets:payload.workingSets,min:payload.min,max:payload.max};validatePlanSlot(slots[j]);
+   }else if(p.p_kind==='reorder_slots'){
+    before=slots.map(x=>x.slotId);assert.equal(payload.slotIds.length,slots.length);assert.equal(new Set(payload.slotIds).size,slots.length);assert(payload.slotIds.every(k=>before.includes(k)));slots=payload.slotIds.map(k=>slots.find(x=>x.slotId===k));
+   }else{
+    const j=slots.findIndex(x=>x.slotId===payload.oldSlotId);assert(j>=0);before=structuredClone(slots[j]);validatePlanSlot(payload.slot);assert(!slots.some(x=>x.slotId===payload.slot.slotId));slots[j]=structuredClone(payload.slot);
+    retired.push({slot:before,retiredRevision:revision+1,replacedBy:payload.slot.slotId});
+   }
+   revision++;planEvents.push({planRevision:planEvents.length+2,revision,type:p.p_kind,payload:structuredClone(payload),before});
+   result={operationId:p.p_operation,acceptedRevision:revision,planRevision:planEvents.length+1,resultCode:'accepted'};
+   editReceipts.set(p.p_operation,{i,p:structuredClone(p),result});
    if(lose===route){lose=null;return {lost:true}}
    return {result};
   }
   if(p.p_kind==='finish_self'){assert.equal(p.p_payload.workoutId,members[i].workoutId);members[i].status='finished'}
   else if(p.p_kind==='close'){assert.equal(i,0);assert(members.every(m=>m.status==='finished'));sessionStatus='closed'}
   else throw Error('Unexpected command');
-  result={operationId:p.p_operation,acceptedRevision:++revision,planRevision:1,resultCode:'accepted'};
+  result={operationId:p.p_operation,acceptedRevision:++revision,planRevision:planEvents.length+1,resultCode:'accepted'};
  }else throw Error('Unexpected RPC '+route);
  if(lose===route){lose=null;return {lost:true}}
  return {result};
@@ -166,6 +187,7 @@ try{
  await a.locator('#connectedLiveHubEntry').click();await h.getByText('Hosting shared workout',{exact:true}).waitFor();await h.getByText('Partner joined.',{exact:true}).waitFor();
  await b.locator('#connectedLiveHubEntry').click();await g.getByText('Shared workout · Participant',{exact:true}).waitFor();
  assert.equal(await g.getByRole('button',{name:'Allow partner editing',exact:true}).count(),0);
+ assert.equal(await g.getByRole('button',{name:'Edit shared workout',exact:true}).count(),0);
  const beforePermissions=requests.filter(x=>x.route==='workout_command').length;
  lose='workout_command';
  await h.getByRole('button',{name:'Allow partner editing',exact:true}).click();
@@ -181,19 +203,87 @@ try{
  await h.getByRole('button',{name:'Revoke partner editing',exact:true}).waitFor();
  const grantCalls=requests.filter(x=>x.route==='workout_command').slice(beforePermissions);
  assert.equal(grantCalls.length,2);assert.deepEqual(grantCalls[0],grantCalls[1]);assert.equal(permissionReceipts.size,1);
+ // Both users have completed different personal sets before any edit.
+ await h.getByRole('button',{name:'Close',exact:true}).click();await g.getByRole('button',{name:'Close',exact:true}).click();
+ for(const [p,weight,reps] of [[a,'65','9'],[b,'45','8']])await p.evaluate(([weight,reps])=>{updateSet(0,0,'weight',weight);updateSet(0,0,'reps',reps);toggleSet(0,0);stopRestTimer();if(!save())throw Error('Local save failed')},[weight,reps]);
+ const personal=[await read(a),await read(b)],firstSlot=slots[0].slotId;
+ const assertPrivate=async()=>{
+  for(const [i,p] of [a,b].entries()){
+   const current=await read(p),prior=personal[i],old=prior.activeWorkout.exercises[0];
+   const kept=current.activeWorkout.exercises.find(x=>x.connectedOccurrence.id===old.connectedOccurrence.id);
+   assert(kept);assert.deepEqual(kept.sets[0],old.sets[0]);assert.deepEqual(current.routines,prior.routines);assert.deepEqual(current.programs,prior.programs);assert.deepEqual(current.sessions,prior.sessions);
+  }
+ };
+ await a.locator('#connectedLiveHubEntry').click();await b.locator('#connectedLiveHubEntry').click();
+ await h.getByRole('button',{name:'Edit shared workout',exact:true}).waitFor();
+ await g.getByRole('button',{name:'Edit shared workout',exact:true}).waitFor();
+ // Editor submits target change; lost response must recover the same command.
+ await g.getByRole('button',{name:'Edit shared workout',exact:true}).click();
+ await g.getByRole('spinbutton',{name:'Working sets',exact:true}).fill(String(slots[0].workingSets+1));
+ lose='workout_command';await g.getByRole('button',{name:'Send target change',exact:true}).click();
+ await g.getByText('Request not confirmed. Refresh before continuing.',{exact:true}).waitFor();
+ assert.equal(planEvents.length,1);await assertPrivate();
+ assert.deepEqual((await read(a)).activeWorkout.exercises,personal[0].activeWorkout.exercises);
+ assert.deepEqual((await read(b)).activeWorkout.exercises,personal[1].activeWorkout.exercises);
+ await g.getByRole('button',{name:'Refresh',exact:true}).click();
+ await g.getByRole('button',{name:'Retry shared edit',exact:true}).click();
+ await g.getByText('Shared edit confirmed. Review the shared plan before applying it locally.',{exact:true}).waitFor();
+ const targetCalls=requests.filter(x=>x.route==='workout_command'&&x.p.p_kind==='change_targets');
+ assert.equal(targetCalls.length,2);assert.deepEqual(targetCalls[0],targetCalls[1]);assert.equal(editReceipts.size,1);
+ async function reviewBoth(){
+  for(const [p,d] of [[a,h],[b,g]]){
+   await d.getByRole('button',{name:'Refresh',exact:true}).click();
+   await d.getByRole('button',{name:'Review shared plan',exact:true}).click();
+   await d.getByRole('button',{name:'Accept shared changes',exact:true}).click();
+   await d.getByText('Shared changes applied. Personal progress preserved.',{exact:true}).waitFor();
+   const saved=(await read(p)).activeWorkout.connectedLocalProof.association;assert.equal(saved.planRevision,planEvents.length);assert.deepEqual(saved.slots,slots);
+  }
+  await assertPrivate();
+ }
+ await reviewBoth();
+ assert.equal((await read(a)).activeWorkout.exercises[0].sets.length,personal[0].activeWorkout.exercises[0].sets.length+1);
+ assert.equal((await read(b)).activeWorkout.exercises[0].sets.length,personal[1].activeWorkout.exercises[0].sets.length+1);
+ // Host reorders two non-first slots; both explicitly apply the same order.
+ const moved=slots[1].slotId,following=slots[2].slotId;
+ await h.getByRole('button',{name:'Edit shared workout',exact:true}).click();
+ await h.getByRole('combobox',{name:'Exercise to edit',exact:true}).selectOption(moved);
+ await h.getByRole('button',{name:'Move exercise down',exact:true}).click();
+ await h.getByText('Shared edit confirmed. Review the shared plan before applying it locally.',{exact:true}).waitFor();
+ assert.equal(slots[1].slotId,following);assert.equal(slots[2].slotId,moved);await reviewBoth();
+ // Replacement retains original personal occurrence and creates a new one.
+ const last=slots.at(-1),beforeReplace=[await read(a),await read(b)];
+ await g.getByRole('button',{name:'Edit shared workout',exact:true}).click();
+ await g.getByRole('combobox',{name:'Exercise to edit',exact:true}).selectOption(last.slotId);
+ const picker=g.getByRole('combobox',{name:'Replacement exercise',exact:true});
+ const replacement=await picker.locator('option').evaluateAll(options=>options[0].value);
+ await picker.selectOption(replacement);
+ await g.getByRole('button',{name:'Send replacement',exact:true}).click();
+ await g.getByText('Shared edit confirmed. Review the shared plan before applying it locally.',{exact:true}).waitFor();
+ assert.equal(slots.at(-1).exerciseId,replacement);assert.notEqual(slots.at(-1).slotId,last.slotId);await reviewBoth();
+ for(const [i,p] of [a,b].entries()){
+  const w=(await read(p)).activeWorkout,old=beforeReplace[i].activeWorkout;
+  assert.equal(w.exercises.length,old.exercises.length+1);
+  assert(old.exercises.every(e=>w.exercises.some(x=>x.connectedOccurrence.id===e.connectedOccurrence.id)));
+ }
+ // A draft opened by an editor becomes invalid when the host revokes access.
+ await g.getByRole('button',{name:'Edit shared workout',exact:true}).click();
+ await g.getByRole('spinbutton',{name:'Working sets',exact:true}).fill(String(slots[0].workingSets+1));
+ const sentBeforeRevoke=requests.filter(x=>x.route==='workout_command'&&['change_targets','replace_slot','reorder_slots'].includes(x.p.p_kind)).length;
  await h.getByRole('button',{name:'Revoke partner editing',exact:true}).click();
  await h.getByRole('button',{name:'Allow partner editing',exact:true}).waitFor();
+ await g.getByRole('button',{name:'Send target change',exact:true}).click();
+ await g.getByText('Request not confirmed. Refresh before continuing.',{exact:true}).waitFor();
+ assert.equal(requests.filter(x=>x.route==='workout_command'&&['change_targets','replace_slot','reorder_slots'].includes(x.p.p_kind)).length,sentBeforeRevoke);
  await g.getByRole('button',{name:'Refresh',exact:true}).click();
  await g.getByText('Shared workout · Participant',{exact:true}).waitFor();
- assert.equal(permissionReceipts.size,2);
- assert.deepEqual((await read(a)).activeWorkout.exercises,aw.exercises);
- assert.deepEqual((await read(b)).activeWorkout.exercises,bw.exercises);
+ assert.equal(await g.getByRole('button',{name:'Edit shared workout',exact:true}).count(),0);
+ assert.equal(permissionReceipts.size,2);assert.equal(editReceipts.size,3);assert.equal(planEvents.length,3);assert.equal(slots[0].slotId,firstSlot);await assertPrivate();
  await h.getByRole('button',{name:'Close',exact:true}).click();await g.getByRole('button',{name:'Close',exact:true}).click();
  const count=requests.length;
- await a.evaluate(()=>{sessionTest.enable(false);updateSet(0,0,'reps','11');toggleSet(0,0);stopRestTimer();finalizeWorkout(false)});
- await b.evaluate(()=>{sessionTest.enable(false);updateSet(0,0,'reps','8');toggleSet(0,0);stopRestTimer();finalizeWorkout(false)});
+ await a.evaluate(()=>{sessionTest.enable(false);updateSet(0,1,'reps','11');toggleSet(0,1);stopRestTimer();finalizeWorkout(false)});
+ await b.evaluate(()=>{sessionTest.enable(false);updateSet(0,1,'reps','8');toggleSet(0,1);stopRestTimer();finalizeWorkout(false)});
  const ah=(await read(a)).sessions.find(s=>s.id===aw.id),bh=(await read(b)).sessions.find(s=>s.id===bw.id);
- assert(ah?.connectedLocalProof?.finished&&bh?.connectedLocalProof?.finished);assert.equal(ah.exercises[0].sets[0].reps,11);assert.equal(bh.exercises[0].sets[0].reps,8);assert.equal(requests.length,count);
+ assert(ah?.connectedLocalProof?.finished&&bh?.connectedLocalProof?.finished);assert.equal(ah.exercises[0].sets[0].reps,9);assert.equal(bh.exercises[0].sets[0].reps,8);assert.equal(ah.exercises[0].sets[1].reps,11);assert.equal(bh.exercises[0].sets[1].reps,8);assert.equal(requests.length,count);
  // Restore guarded authority, then drive explicit terminal actions via UI.
  for(const p of [a,b])assert(await p.evaluate(async()=>{sessionTest.enable(true);const v=sessionTest.preview;if(!await v.app.sessions.activate())return false;v.hub.refreshView();return v.hub.open()}));
  await h.getByRole('button',{name:'Confirm shared completion',exact:true}).click();
