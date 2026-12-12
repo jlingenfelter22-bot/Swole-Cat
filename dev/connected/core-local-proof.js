@@ -598,5 +598,27 @@ function installConnectedLocalProof(getIdentity,validateSharedSlot=null,encodeSh
   }
   return {status:accepting?'applied':'declined',planRevision:s.planRevision,reordered,addedSets,retainedExtraSets,replacements:lines.filter(l=>l.replaced).length};
  }
- return Object.freeze({prepare,attach,launchGuest,guestEvidence,finishedEvidence,captureGuestCommit,capturePrestartCommit,prestartEvidence,hostIntent,hostEvidence,captureHostCommit,detachHost,clearCancelledHost,clearDepartedAssociation,reviewSharedReplacement,reviewSharedBatch,reviewSharedStructure,inspect(t){return copy(checked(t).connectedLocalProof)}});
+ // Saved standalone routine projection. Shared plans deliberately omit
+ // personal loads, notes, program progression, rest and custom exercises.
+ function readPlans(t){
+  if(!same(t,current())||storageWriteBlocked||typeof encodeSharedSlot!=='function')throw Error('Workspace unavailable');
+  const out=[];
+  for(const r of state.routines){
+   if(r.archivedAt||!validId(r.id)||typeof r.name!=='string'||!r.name.trim()||!Array.isArray(r.exercises)||r.exercises.length<1||r.exercises.length>80)continue;
+   try{
+    const slots=r.exercises.map((e,i)=>{
+     if(e.supersetGroup||e.setStructure||!LIBRARY.some(x=>x.id===e.exerciseId))throw Error('Unsupported shared routine');
+     const measurement=exerciseMeasurementType(e.exerciseId,e),loadType=exerciseLoadType(e.exerciseId,e);
+     if(measurement!==exerciseMeasurementType(e.exerciseId)||loadType!==exerciseLoadType(e.exerciseId))throw Error('Catalog semantics mismatch');
+     const [min,max,valueUnit]=measurement==='reps'?[e.minReps,e.maxReps,'reps']:measurement==='duration'?[e.minDurationSeconds,e.maxDurationSeconds,'s']:[e.minDistanceMeters,e.maxDistanceMeters,'m'];
+     const slotId=r.id+':'+i;if(!validId(slotId)||!validId(e.exerciseId))throw Error('Invalid slot identity');
+     const slot=copy(encodeSharedSlot({slotId,exerciseId:e.exerciseId,measurement,loadType,workingSets:e.sets,min,max,valueUnit}));validateSharedSlot(slot);return slot;
+    });
+    out.push({id:r.id,name:r.name,slots});
+   }catch{} // Unsupported routines remain fully usable in solo training.
+  }
+  return copy(out);
+ }
+ function exerciseName(id){return exById(id)?.name||id}
+ return Object.freeze({readPlans,exerciseName,getWorkoutId:()=>state.activeWorkout?.id??null,hasActiveWorkout:()=>!!state.activeWorkout,prepare,attach,launchGuest,guestEvidence,finishedEvidence,captureGuestCommit,capturePrestartCommit,prestartEvidence,hostIntent,hostEvidence,captureHostCommit,detachHost,clearCancelledHost,clearDepartedAssociation,reviewSharedReplacement,reviewSharedBatch,reviewSharedStructure,inspect(t){return copy(checked(t).connectedLocalProof)}});
 }
