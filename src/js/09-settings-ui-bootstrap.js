@@ -413,7 +413,10 @@ setTimeout(()=>maybeCheckForAppUpdate(),1800);
 if(startupStorageNotice){
  setTimeout(openStartupStorageNotice,180);
 } else if(state.activeWorkout){
- saveActiveWorkout();
+ // Guarded boot must not rewrite the restored primary before the Connected
+ // workspace service can recover its owner-bound receipt. Normal app boot
+ // retains the existing save behavior; actual edits still use the gateway.
+ if(!swoleCatCoreWriterGuard)saveActiveWorkout();
  showToast('Active workout restored');
 } else if(!state.ui?.onboardingDone){
  setTimeout(onboarding,180);
