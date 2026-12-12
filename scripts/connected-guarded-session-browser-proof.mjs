@@ -107,6 +107,15 @@ async function open(context,i,seed,{expectedBoot=null,signedIn=true}={}){
   const boot=await page.evaluate(()=>({primary:localStorage.getItem('overload_v3'),receipt:localStorage.getItem('swolecat-connected-workspace-review-v1'),lineage:localStorage.getItem('swolecat-connected-lineage-v1')}));
   assert.deepEqual(boot,expectedBoot,'Core startup must not rewrite the pending primary/receipt/lineage');
   assert(await page.evaluate(()=>!storageWriteBlocked&&!recoveredFromSnapshot));
+  // Also inspect the actual normalized in-memory workout, not just the
+  // unchanged bytes. Identity, occurrence mapping and recorded sets must
+  // survive normalization before the offline-safe proof hook is installed.
+  const persisted=JSON.parse(expectedBoot.primary).activeWorkout;
+  if(persisted){
+   const memory=await page.evaluate(()=>JSON.parse(JSON.stringify(state.activeWorkout)));
+   assert.equal(memory.id,persisted.id);assert.deepEqual(memory.connectedLocalProof,persisted.connectedLocalProof);
+   assert.deepEqual(memory.exercises.map(e=>({exerciseId:e.exerciseId,occurrence:e.connectedOccurrence,sets:e.sets})),persisted.exercises.map(e=>({exerciseId:e.exerciseId,occurrence:e.connectedOccurrence,sets:e.sets})));
+  }
  }
  await page.addScriptTag({url:origin+'/scripts/test-runtime-fixture.js'});
  await page.addScriptTag({url:origin+'/dev/connected/core-local-proof.js'});
