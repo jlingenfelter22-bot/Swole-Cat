@@ -6,6 +6,7 @@ import {createConnectedWorkspaceLifecycle} from './workspace-lifecycle.mjs';
 import {createLegacyWorkspaceVerifier} from './legacy-workspace-verifier.mjs';
 import {createGuardedSessionRuntime} from './guarded-session-runtime.mjs';
 import {createConnectedRuntimeProfile} from './runtime-profile.mjs';
+import {createSupabaseProfileTransport} from './supabase-profile-transport.mjs';
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
 const fail=()=>Error('Connected setup is unavailable or the workspace changed');
 export function installGuardedConnectedOnboarding({runtime,assertWriter,environmentId,providerUrl,publishableKey,isEnabled=()=>false,isFriendsEnabled=()=>false,sessionAdapters=null,isSessionsEnabled=()=>false,confirmOwnership,fetchImpl,now,makeId=()=>globalThis.crypto.randomUUID(),makeEvent=name=>new Event(name)}){
@@ -30,15 +31,41 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
   if(!x||Object.keys(x).length!==5||x.version!==1||!id(x.ownerId)||!id(x.deviceId)||x.environmentId!==environmentId||!id(x.lineageId))throw fail();
   return x;
  }
- function facts(){
+ function localFacts(){
   if(!enabled())return null;
+  const config=runtime.getService('cloudConfig')?.read?.(),auth=runtime.getService('identity')?.snapshot?.();
+  if(config?.configured!==true||config.provider!=='supabase'||new URL(config.supabaseUrl).origin!==origin||config.supabasePublishableKey!==publishableKey)return null;
   const f=sync.connectedWorkspaceFacts(),r=readLineage(),raw=storage.getItem('overload_v3');
-  if(!f||!r||typeof raw!=='string'||r.ownerId!==actor()||r.ownerId!==f.ownerId||r.deviceId!==f.deviceId)return null;
+  if(!f||!r||typeof raw!=='string'||r.ownerId!==f.ownerId||r.deviceId!==f.deviceId||(auth?.user?.id&&auth.user.id!==r.ownerId))return null;
   return {...f,environmentId,lineageId:r.lineageId,snapshotDigest:sync.connectedDigestSerialized(raw)};
+ }
+ function facts(){const f=localFacts();return f&&f.ownerId===actor()?f:null}
+ // Continuation is never first-use adoption. The durable reviewed root
+ // plus exact ordinary-write digest chain proves local continuity; a
+ // fresh authenticated server read independently proves current authority.
+ async function verifyContinuation(request){
+  const ticket=epoch,ctx={ownerId:request.ownerId,generation:'continuation:'+makeId()};
+  const current=()=>{
+   try{
+    const f=facts();
+    return ticket===epoch&&f&&f.storageHealthy===true&&f.transitioning===false&&f.pausedAfterErase===false&&['ownerId','deviceId','environmentId','lineageId','snapshotDigest'].every(k=>f[k]===request[k])?ctx:null;
+   }catch{return null}
+  };
+  if(request.mode!=='resume'||!id(request.evidenceId)||!current())throw fail();
+  const transport=createSupabaseProfileTransport({providerUrl,publishableKey,getIdentity:current,isEnabled:()=>!!current(),fetchImpl,now,
+   async readSession(){
+    if(!current())throw fail();const loader=runtime.getService('identityProviderLoader');
+    if(loader?.provider!=='supabase'||typeof loader.readConnectedSession!=='function')throw fail();
+    const session=await loader.readConnectedSession({ownerId:ctx.ownerId,providerUrl:origin,publishableKey});
+    if(!current())throw fail();return session;
+   }});
+  const result=await transport.mine(ctx);
+  if(!current()||result.eligible!==true)throw fail();
+  return {verified:true,ownerId:request.ownerId,deviceId:request.deviceId,environmentId,lineageId:request.lineageId,snapshotDigest:request.snapshotDigest,evidenceId:request.evidenceId};
  }
  function clearLineage(){storage.removeItem(lineageKey);if(storage.getItem(lineageKey)!==null)throw fail()}
  const verifier=createLegacyWorkspaceVerifier({runtime,environmentId,providerUrl,publishableKey,assertWriter,confirmOwnership,makeEvidence:makeId});
- const provenance=createDurableWorkspaceProvenance({storage,storageKey:receiptKey,assertWriter,readFacts:facts,readActor:()=>{try{return actor()}catch{return null}},verifySnapshot:verifier,environmentId,events:runtime.events,makeBinding:makeId,makeEvent});
+ const provenance=createDurableWorkspaceProvenance({storage,storageKey:receiptKey,assertWriter,readFacts:facts,readActor:()=>{try{return actor()}catch{return null}},verifySnapshot:verifier,readLocalFacts:localFacts,verifyContinuation,environmentId,events:runtime.events,makeBinding:makeId,makeEvent});
  const lifecycle=createConnectedWorkspaceLifecycle({provenance,digestSerialized:s=>sync.connectedDigestSerialized(s),assertWriter});
  const profile=createConnectedRuntimeProfile({runtime,environmentId,expectedProviderUrl:providerUrl,expectedPublishableKey:publishableKey,readVerifiedWorkspace:()=>lifecycle.read(),isEnabled:enabled,isFriendsEnabled,fetchImpl,now,makeGeneration:makeId});
  // Lineage is stable across receipt refresh/restart but changes before
@@ -60,7 +87,11 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
  let lastActor=null;try{lastActor=actor()}catch{}
  function changed(){
   let next=null;try{next=actor()}catch{}
-  if(next!==lastActor){lastActor=next;epoch++;sessions?.invalidate()}
+  if(next!==lastActor){lastActor=next;epoch++;sessions?.invalidate();
+   // A foreign signed-in actor breaks the original local continuity even
+   // if the account later returns. Ordinary auth loss alone does not.
+   try{const marker=readLineage();if(next&&marker&&marker.ownerId!==next)service.beforeReplacement('foreign-auth')}catch{}
+  }
  }
  runtime.events.addEventListener('identity:changed',changed);
  function status(){
@@ -85,7 +116,13 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
   if(!enabled()||busy)return false;
   busy=true;
   try{
-   const a=actor(),candidate=sync.readConnectedReviewCandidate();
+   const a=actor(),f=facts();
+   // A temporarily unavailable provider must not cause a new lineage or
+   // delete a recoverable pending command. Explicit retry uses same root.
+   try{const prior=JSON.parse(storage.getItem(receiptKey)||'null');if(prior?.continuity===true&&f&&['ownerId','deviceId','lineageId','snapshotDigest','environmentId'].every(k=>prior[k]===f[k])){
+    const ticket=epoch;await lifecycle.resume();if(ticket!==epoch||!enabled()||!profile.getIdentity())return false;return await profile.flow.refresh();
+   }}catch{return false}
+   const candidate=sync.readConnectedReviewCandidate();
    if(!a||candidate?.ownerId!==a||!id(candidate.deviceId))return false;
    // Explicit new review: clear old evidence before allocating lineage.
    service.beforeReplacement('explicit-workspace-review');
