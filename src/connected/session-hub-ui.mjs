@@ -268,7 +268,10 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
     return values;
    };
    const checked=fn=>()=>{try{msg.textContent='';return fn()}catch{msg.textContent='Enter valid targets. Minimum cannot exceed maximum.'}};
-   button(targets,'Send target change',checked(()=>{
+   if(s.measurement!=='reps'){
+    for(const field of [sets,min,max])field.disabled=true;
+    targets.append(el('p','Shared duration and distance targets are read-only for now. Personal targets can still be edited locally.'));
+   }else button(targets,'Send target change',checked(()=>{
     const values=readTargets();
     if(values.workingSets===s.workingSets&&values.min===s.min&&values.max===s.max){msg.textContent='Targets are unchanged.';return}
     return send({type:'targets',slotId:s.slotId,...values},'Update '+label(s)+' to '+values.workingSets+' sets, '+values.min/factor+' to '+values.max/factor+' '+unit);
