@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {rehearseOfflineLabWeb} from '../dev/connected/offline-lab-web-rehearsal.mjs';
+const normal=JSON.parse(await readFile(new URL('../capacitor.config.json',import.meta.url),'utf8'));
+const locked=JSON.parse(await readFile(new URL('../dev/connected/device-lab-plan.json',import.meta.url),'utf8'));
+assert.equal(locked.approvedForDeviceBuild,false);
+assert.equal(locked.providerOrigin,null);
+const report=await rehearseOfflineLabWeb();
+assert.equal(report.applicationId,locked.applicationId);
+assert.notEqual(report.applicationId,normal.appId);
+assert.equal(report.appName,locked.appName);
+assert.match(report.bundleSha256,/^[a-f0-9]{64}$/);
+assert(report.generatedFiles>=7);
+for(const k of ['cloudDisabled','updaterDisabled','serviceWorkerRegistrationDisabled'])assert.equal(report[k],true);
+for(const k of ['connectedMounted','nativeBuilt','artifactRetained'])assert.equal(report[k],false);
+console.log('CONNECTED_OFFLINE_LAB_WEB_REHEARSAL_PASS',JSON.stringify(report));
