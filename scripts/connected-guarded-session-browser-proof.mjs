@@ -123,7 +123,16 @@ async function open(context,i,seed,{expectedBoot=null,signedIn=true}={}){
  await page.addScriptTag({url:origin+'/dev/connected/core-local-proof.js'});
  await page.evaluate(async({owner,profile,seed,signedIn})=>{
   closeModal();
-  if(seed){state.ui.onboardingDone=true;installRegressionFixturePlan();if(!save())throw Error('Fixture save failed')}
+  if(seed){
+   state.ui.onboardingDone=true;installRegressionFixturePlan();
+   // Establish the same canonical shape the actual startup loader uses,
+   // before review evidence or personal-data baselines are captured.
+   // The fixture helper creates routines without archivedAt.
+   state=normalizeState(JSON.parse(JSON.stringify(state)));
+   if(!save())throw Error('Fixture save failed');
+   const persisted=JSON.parse(localStorage.getItem('overload_v3'));
+   if(!persisted.routines.every(r=>Object.hasOwn(r,'archivedAt')&&r.archivedAt===null))throw Error('Fixture routines not normalized');
+  }
   const {mountGuardedSessionCorePreview}=await import('/dev/connected/guarded-session-core-preview.mjs');
   const rt=window.SwoleCatRuntime,original=rt.getService('cloudSync');
   const providerUrl='https://session-browser.invalid',publishableKey='sb_publishable_fixture',now=1700000000000;
