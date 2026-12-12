@@ -297,7 +297,8 @@ try{
   await p.evaluate(()=>finalizeWorkout(false));
   // Ordinary workout completion presents a recap. Dismiss it using the
   // real UI, never bypass a failed-save or unexpected core modal.
-  await p.locator('#modal.open #modalTitle').getByText('Workout complete',{exact:true}).waitFor();
+  await p.locator('#modal.open #modalTitle').waitFor();
+  assert.equal(await p.locator('#modal.open #modalTitle').textContent(),'Workout complete');
   await p.locator('#modal.open .sheet-head button.x').click();
   assert.equal(await p.locator('#modal.open').count(),0);
   assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('swolecat-connected-workspace-review-v1')).continuity),true);
