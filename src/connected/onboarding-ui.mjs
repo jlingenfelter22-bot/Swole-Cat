@@ -125,10 +125,10 @@ export function mountConnectedOnboarding({runtime,app,onSignIn=()=>{},onSessions
     button(body,'Manage friends',()=>{if(allowed()){friendPanel=true;void perform(()=>app.friends.open())}},'btn');
     if(app.sessions&&typeof onSessions==='function')button(body,'Open shared workouts',()=>{
      if(!allowed())return;
-     const openedForSessions=actor();closeView();
-     // The runtime must refresh profile authority and bind the journal
-     // before opening a new view. Never reuse the onboarding render.
-     void onSessions().then(ok=>{if(!ok&&!disposed&&!dialog.open&&actor()===openedForSessions)open()}).catch(()=>{});
+     const openedForSessions=actor();closeView();const ticket=view;
+     const stillCurrent=()=>!disposed&&!dialog.open&&view===ticket&&actor()===openedForSessions;
+     // Never open a delayed session panel over a newer account or view.
+     void Promise.resolve().then(()=>onSessions(stillCurrent)).then(ok=>{if(!ok&&stillCurrent())open()}).catch(()=>{if(stillCurrent())open()});
     },'btn');
     else body.append(el('p','Workout invitations are not enabled in this development build.','mini'));
    }else{
