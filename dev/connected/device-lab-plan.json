@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "channel": "connected-lab",
+  "applicationId": "com.jlingenfelter.swolecat.connectedlab",
+  "appName": "Swole Cat Connected Lab",
+  "authRedirect": "com.jlingenfelter.swolecat.connectedlab://auth/callback",
+  "webViewOrigin": "https://localhost",
+  "providerOrigin": null,
+  "providerPublishableKey": null,
+  "googleWebClientId": null,
+  "approvedMigrationManifestSha256": null,
+  "approvedSourceCommit": null,
+  "approvedProviderOrigin": null,
+  "serverTesterAllowlistVerified": false,
+  "featuresDefaultOff": true,
+  "updaterEnabled": false,
+  "androidBackupEnabled": false,
+  "approvedForDeviceBuild": false
+}
