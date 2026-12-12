@@ -46,14 +46,14 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
  // When invalidation cannot persist, propagate failure to the core.
  const service=Object.freeze({
   writeOrdinary:(raw,commit)=>lifecycle.writeOrdinary(raw,commit),
-  beforeReplacement(reason){sessions?.flagChanged();epoch++;lifecycle.beforeReplacement(reason);clearLineage();return true},
-  suspend(){epoch++;lifecycle.suspend();clearLineage()}
+  beforeReplacement(reason){sessions?.invalidate();epoch++;lifecycle.beforeReplacement(reason);clearLineage();return true},
+  suspend(){sessions?.invalidate();epoch++;lifecycle.suspend();clearLineage()}
  });
  runtime.registerService('connectedWorkspaceLifecycle',service);
  let lastActor=null;try{lastActor=actor()}catch{}
  function changed(){
   let next=null;try{next=actor()}catch{}
-  if(next!==lastActor){lastActor=next;epoch++;sessions?.flagChanged()}
+  if(next!==lastActor){lastActor=next;epoch++;sessions?.invalidate()}
  }
  runtime.events.addEventListener('identity:changed',changed);
  function status(){
