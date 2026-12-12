@@ -117,6 +117,8 @@ jobs:
         run: npm install --no-save --package-lock=false jsdom@24.1.3 fake-indexeddb@6.2.4 playwright@1.56.1
       - name: Test authenticated history to actual core structure review
         run: node scripts/connected-core-structure-review-stress.mjs
+      - name: Test actual metric target review and rollback
+        run: node scripts/connected-metric-target-review-stress.mjs
       - name: Test attached membership structure review and consent fences
         run: node scripts/connected-attached-structure-review-stress.mjs
       - name: Test actual core local association, reload and completion
