@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import {indexedDB} from 'fake-indexeddb';
+import {createGuardedSessionRuntime} from '../src/connected/guarded-session-runtime.mjs';
+import {encodePlanSlot} from '../src/connected/measurement.mjs';
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const origin='https://guarded-session.invalid',now=1700000000000;
+let t={ownerId:id(1),generation:'g1'},enabled=false,writer=true,eligible=true,refreshes=0,requests=[],held=null,loss=true;
+const peer={publicId:id(2),handle:'training_buddy'};
+const profile={getIdentity:()=>t&&({...t}),flow:{getState:()=>({phase:'profile',busy:false,eligible,profile:{optedIn:true}}),async refresh(){refreshes++;if(held)await held;return true}},async readSession(ctx){
+ assert.deepEqual(ctx,t);
+ const token=[Buffer.from('{}').toString('base64url'),Buffer.from(JSON.stringify({sub:ctx.ownerId,iss:origin+'/auth/v1',session_id:id(3),role:'authenticated',aud:'authenticated',is_anonymous:false,exp:now/1000+100})).toString('base64url'),'signature'].join('.');
+ return {user:{id:ctx.ownerId},access_token:token};
+}};
+const slots=[encodePlanSlot({slotId:'bench',exerciseId:'lib_0',loadType:'external',measurement:'reps',workingSets:3,min:8,max:12,valueUnit:'reps'})];
+const options={profile,assertWriter:()=>{if(!writer)throw Error('Writer lost')},isEnabled:()=>enabled,indexedDB,environmentId:'fixture',providerUrl:origin,publishableKey:'sb_publishable_fixture',core:{},getWorkoutId:()=>null,hasActiveWorkout:()=>false,now:()=>now,makeOperationId:()=>id(4),fetchImpl:async(url,o)=>{
+ const route=url.pathname.split('/').at(-1),p=JSON.parse(o.body);requests.push({route,p});
+ if(route==='workout_lobbies')return Response.json([]);
+ if(route==='friends')return Response.json([{requestId:id(5),revision:2,status:'accepted',direction:'outgoing',profile:peer}]);
+ if(route==='invite_workout'){if(loss)throw Error('lost');return Response.json({lobbyId:id(6),revision:1,status:'pending',direction:'outgoing',expiresAt:'2026-12-11T20:00:00Z',peer})}
+ throw Error('Unexpected route');
+}};
+let runtime=createGuardedSessionRuntime(options);
+try{
+ assert.equal(await runtime.activate(),false);assert.equal(refreshes,0);assert.equal(runtime.getIdentity(),null);
+ enabled=true;writer=false;assert.equal(await runtime.activate(),false);assert.equal(requests.length,0);
+ writer=true;eligible=false;assert.equal(await runtime.activate(),false);eligible=true;
+ assert(await runtime.activate());const a=runtime.getIdentity(),flow=runtime.getLifecycle();
+ assert.equal((await flow.prestart.inspect(a)).status,'ready');
+ await assert.rejects(flow.prestart.invite(a,peer.publicId,slots),{code:'UNCONFIRMED'});
+ assert.equal((await flow.prestart.inspect(a)).operationId,id(4));const original=requests.at(-1);
+ runtime.close();t={...t,generation:'g2'};runtime=createGuardedSessionRuntime(options);
+ assert(await runtime.activate());const b=runtime.getIdentity(),next=runtime.getLifecycle();
+ assert.notEqual(a.generation,b.generation);assert.equal((await next.prestart.inspect(b)).status,'invite-unconfirmed');
+ loss=false;await next.prestart.retryInvite(b,id(4));assert.deepEqual(requests.at(-1),original);
+ t={ownerId:id(7),generation:'g3'};runtime.invalidate();assert.equal(runtime.getLifecycle(),null);
+ assert(await runtime.activate());const c=runtime.getIdentity();assert.equal((await runtime.getLifecycle().prestart.inspect(c)).status,'ready');
+ await assert.rejects(next.prestart.list(b));
+ runtime.invalidate();let release;held=new Promise(r=>release=r);const delayed=runtime.activate();runtime.invalidate();release();held=null;
+ assert.equal(await delayed,false);assert.equal(runtime.getIdentity(),null);
+ assert(await runtime.activate());enabled=false;runtime.flagChanged();assert.equal(runtime.getIdentity(),null);
+ console.log('CONNECTED_GUARDED_SESSION_RUNTIME_PASS');
+}finally{runtime.close()}
