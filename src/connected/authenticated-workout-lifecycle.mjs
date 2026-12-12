@@ -1,7 +1,7 @@
 // Developer-only composition. Caller supplies verified owner workspace,
 // exclusive core writer, bound durable journal and the actual core adapter.
 // No boot-time mutations, auto retries, or registration in the normal bundle.
-import {createSupabaseWorkoutLifecycleTransport,createSupabaseWorkoutCommandTransport,createSupabaseFriendsTransport} from './supabase-profile-transport.mjs';
+import {createSupabaseWorkoutLifecycleTransport,createSupabaseWorkoutCommandTransport,createSupabaseFriendsTransport,createSupabaseSessionReadTransport} from './supabase-profile-transport.mjs';
 import {createHostRecovery} from './host-recovery.mjs';
 import {createGuestRecovery} from './guest-recovery.mjs';
 import {createHostInvitation} from './host-invitation.mjs';
@@ -12,6 +12,7 @@ import {createFinishRecovery} from './finish-recovery.mjs';
 import {createSessionClose} from './session-close.mjs';
 import {createPrestartHandoff} from './prestart-handoff.mjs';
 import {createPrestartLobby} from './prestart-lobby.mjs';
+import {createAttachedStructureReview} from './attached-structure-review.mjs';
 import {createLiveWorkoutView} from './live-workout-view.mjs';
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 export function createAuthenticatedWorkoutLifecycle({getIdentity,canUse=()=>false,assertWriter,journal,core,getWorkoutId,hasActiveWorkout,makeOperationId=()=>globalThis.crypto.randomUUID(),providerUrl,publishableKey,readSession,fetchImpl,now}){
@@ -44,6 +45,8 @@ export function createAuthenticatedWorkoutLifecycle({getIdentity,canUse=()=>fals
  const d=createDepartureRecovery({getIdentity:identity,journal,core,transport:wire});
  const command=createSupabaseWorkoutCommandTransport({providerUrl,publishableKey,getIdentity:identity,readSession,isEnabled:available,fetchImpl,now});
  const live=createLiveWorkoutView({getIdentity:identity,getWorkoutId,journal,core,transport:command});
+ const read=createSupabaseSessionReadTransport({providerUrl,publishableKey,getIdentity:identity,readSession,isEnabled:available,fetchImpl,now});
+ const review=createAttachedStructureReview({getIdentity:identity,getWorkoutId,journal,core,transport:read});
  const finish=createFinishRecovery({getIdentity:identity,journal,core,transport:command,makeOperationId:next});
  const close=createSessionClose({getIdentity:identity,journal,core,transport:command,makeOperationId:next});
  // Serialize mutations across all lifecycle coordinators within this instance.
@@ -56,6 +59,7 @@ export function createAuthenticatedWorkoutLifecycle({getIdentity,canUse=()=>fals
  };
  return Object.freeze({
   live,
+  review:Object.freeze({observe:exclusive(review.observe),decide:exclusive(review.decide),invalidate:review.invalidate}),
   prestart:Object.freeze({list:lobby.list,inspect:lobby.inspect,candidates:lobby.candidates,preview:lobby.preview,invite:exclusive(lobby.invite),retryInvite:exclusive(lobby.retryInvite),cancelUnconfirmed:exclusive(lobby.cancelUnconfirmed),respond:exclusive(lobby.respond),start:exclusive(lobby.start),attach:exclusive(prestart.attach)}),
   host:Object.freeze({inspect:h.inspect,invite:exclusive(h.invite),retry:exclusive(h.retry)}),
   guest:Object.freeze({inspect:g.inspect,list:g.list,join:exclusive(g.join),retry:exclusive(g.retry),release:exclusive(g.release),decline:exclusive(g.decline)}),
