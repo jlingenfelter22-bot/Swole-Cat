@@ -192,6 +192,7 @@ function importBackup(file,input=null){
    }
    const oldState=state,oldBlocked=storageWriteBlocked;
    try{
+     connectedWorkspaceBeforeReplacement('local-import');
      state=candidate;
      storageWriteBlocked=false;
      recoverySnapshotWritten=false;
@@ -209,6 +210,7 @@ function importBackup(file,input=null){
  r.readAsText(file);
 }
 function resetAll(){closeModal();confirmAction('Erase all local data?','This permanently removes every workout, routine, custom exercise, favorite, bodyweight entry, setting, recovery snapshot, and pre-import snapshot stored by Swole Cat on this device.',()=>{
+ try{connectedWorkspaceBeforeReplacement('erase-local')}catch(error){alert(error?.message||String(error));return}
  try{swoleCatStorage.removeItem(LSKEY);swoleCatStorage.removeItem(RECOVERYKEY);swoleCatStorage.removeItem(IMPORTSNAPSHOTKEY)}catch(e){}
  SwoleCatRuntime.getService('cloudSync')?.resetLocalMetadata?.();
  storageWriteBlocked=false;recoveredFromSnapshot=false;startupStorageNotice='';lastStorageError='';recoverySnapshotWritten=false;
@@ -245,7 +247,7 @@ function syncAppSelect(select){
 }
 function enhanceAppSelect(select){
  const doc=select?.ownerDocument;
- if(!select||!doc?.createElement||!select.isConnected||select.dataset.appSelectReady==='1')return;
+ if(!select||!doc?.createElement||!select.isConnected||select.dataset.appSelectReady==='1'||select.dataset.appSelectNative==='1')return;
  select.dataset.appSelectReady='1';
  const wrap=doc.createElement('div');
  wrap.className='app-select-wrap'+(select.classList.contains('set-type-select')?' app-select-compact':'');
@@ -372,14 +374,19 @@ function uid(){return 'id_'+Date.now().toString(36)+Math.random().toString(36).s
 function esc(s){return String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function escAttr(s){return esc(s)}
 
+// The guarded document may close before its recovery adapter mounts.
+// Do not manufacture a fresh timestamp-only save in that interval. A
+// genuinely pending local edit still flushes; ordinary builds are unchanged.
+function flushWorkoutOnDocumentExit(){
+ if(pendingStateSave)flushPendingStateSave();
+ else if(state.activeWorkout&&(!swoleCatCoreWriterGuard||SwoleCatRuntime.getService('connectedWorkspaceLifecycle')))saveActiveWorkout();
+}
 document.addEventListener('visibilitychange',()=>{
- if(document.visibilityState==='hidden'){
-   if(pendingStateSave)flushPendingStateSave();
-   else if(state.activeWorkout)saveActiveWorkout();
- }else if(state.activeWorkout)requestWakeLock();
+ if(document.visibilityState==='hidden')flushWorkoutOnDocumentExit();
+ else if(state.activeWorkout)requestWakeLock();
 });
-window.addEventListener('pagehide',()=>{if(pendingStateSave)flushPendingStateSave();else if(state.activeWorkout)saveActiveWorkout()});
-window.addEventListener('beforeunload',()=>{if(pendingStateSave)flushPendingStateSave();else if(state.activeWorkout)saveActiveWorkout()});
+window.addEventListener('pagehide',flushWorkoutOnDocumentExit);
+window.addEventListener('beforeunload',flushWorkoutOnDocumentExit);
 const sourceRuntimeMode=!!document.querySelector('script[src^="./src/"]');
 if('serviceWorker' in navigator&&!isNativeApp()&&!sourceRuntimeMode){
  let swRefreshing=false;
@@ -411,7 +418,10 @@ setTimeout(()=>maybeCheckForAppUpdate(),1800);
 if(startupStorageNotice){
  setTimeout(openStartupStorageNotice,180);
 } else if(state.activeWorkout){
- saveActiveWorkout();
+ // Guarded boot must not rewrite the restored primary before the Connected
+ // workspace service can recover its owner-bound receipt. Normal app boot
+ // retains the existing save behavior; actual edits still use the gateway.
+ if(!swoleCatCoreWriterGuard)saveActiveWorkout();
  showToast('Active workout restored');
 } else if(!state.ui?.onboardingDone){
  setTimeout(onboarding,180);

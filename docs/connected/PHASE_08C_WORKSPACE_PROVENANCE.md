@@ -1,0 +1,39 @@
+# Phase 08c durable workspace provenance (D140)
+
+The existing-account reader and composition steps passed in active 48174492158 at inspection; overall CI and provider validation still running. Stage this independently to avoid canceling active validation.
+
+Implemented unbundled durable exact-snapshot review receipt. No workout history, tokens, email, display name or raw snapshot stored. Receipt is bound to independently supplied snapshot SHA-256, owner, device, environment, lineage and review evidence ID. On reload no access until trusted verifier reconfirms the receipt against current snapshot. Synchronous writer guard required throughout; account changes, stale review completions, replacement, malformed receipt, storage failures and invalidation fail closed. Explicit invalidate must succeed before destructive/foreign workspace mutation; event notification alone is NOT sufficient. Receipt is a local safety contract, not tamper-proof authentication or server authority.
+
+This deliberately does not yet trust normal sync metadata, auto-adopt legacy local data, or allow ordinary private edits to silently extend snapshot evidence. Exact digest changes close the gate until re-reviewed. Before app integration implement trusted snapshot digest and lineage sources, a safe reviewed legacy adoption flow and atomic continuity of ordinary core saves, coordinated exclusive writer across all core contexts, and synchronous pre-restore/import/erase/account-transition invalidation (including failure propagation). Do not treat this prototype as a production verifier. New mocked storage/lifecycle test not executed; integrate with cumulative suite after active runs finish. No production changes or releases. 
+
+## D141 ordinary-save continuity
+
+Integrated staged provenance boundary after exact 9914957 provider and cumulative CI passed. Added synchronous saveOrdinary(nextSnapshotDigest,write) for a trusted ordinary writer only. Pending marker in receipt key is durable before the core callback; callback runs once, returns true only on confirmed write; final exact digest, account/device/environment/lineage and epoch checks precede confirmed receipt replacement. Binding and evidence ID preserved for same-lineage saves. No async callback or automatic write replay. Uncertain saves close Connected; pending cannot be resumed, explicit invalidation and independent review required. Startup verifier must confirm evolved lineage/evidence, not simply accept receipt. The helper is not a substitute for a real coordinated writer; before actual integration define how regular private save still succeeds when provenance unavailable, how ambiguous post-write outcomes are communicated without duplicate core actions, and how restore/import/erase cannot enter this ordinary path. Current core save is synchronous localStorage, no hook enabled. Tests added for marker/write/finalization faults, restart, identity A/B/A and digest mismatch, no repeated review on ordinary save. CI pending. No private data or production modifications.
+
+## D142 core boundary
+
+D141 full CI passed. Actual core save now delegates to an optional lifecycle service when present, with exactly-once private callback and distinction between committed write and optional bookkeeping error. Destructive replacements use synchronous beforeReplacement confirmation, not event-only invalidation. No default service registration; no live activation. VM boundary tests pending. The future trusted service must implement synchronous suspend that closes in-memory access and attempts persistent invalidation, plus shared writer coordination, digest and lineage sourcing, independent restart/legacy adoption review. Incoming cloud changes conservatively invalidate rather than silently extend ownership. No claim of comprehensive real-device verification; further audit of every writer and startup recovery required.
+
+## D143 lifecycle composition
+
+Provider suite green; cumulative failure at legacy test expecting implicit return of Connected authority after refused sign-out. Explicit invalidation requires independent fresh review, private state unchanged. Updated regression accordingly. Added optional lifecycle service composing provenance with exact synchronous digest and writer assertion, explicit review/resume only, no automatic adoption. Test uses actual core gateway extracted into VM and real module with simulated storage/evidence. No default registration. Production verifier, writer lease and legacy adoption remain incomplete. CI pending.
+
+## D144 first-use corroboration
+
+D143 full CI passed. Existing synchronous SHA and private sync projection reused. Actual sync service exposes read-only candidate and owner-scoped fingerprint pages, no new login, no mutation or syncNow. Unbundled verifier requires explicit confirmation and exact complete local/cloud live record fingerprint match under writer guard. No automatic upload to establish ownership. Strict existing-account subset only: already synchronized, no active draft, pending write, conflict, queue or recovery. A historical account mismatch cannot be proved absent merely by equal current cloud records; independent user confirmation remains essential. Offline private training unchanged; no promise of seamless re-attestation for active/unsynced state yet. Tests pending; actual runtime/real browser reader proof, trusted lineage creation/continuity and common writer lease remain outstanding.
+
+## D145 guarded core preboot
+
+D144 complete CI passed. Reuse Web Locks for common primary workspace writer before any guarded core starts. Guarded development shell only, real core storage checks captured lease on writes/removes. Occupied or unavailable lock never loads core; no release while core can still run, including background/pagehide. New real Chromium test pending. Normal build unchanged in activation, older unguarded tabs cannot be fenced by cooperative locks, production rollout/cache/native support and all direct writers still require audit. No verified lineage source or live onboarding activation yet.
+
+## D146 guarded onboarding composition
+
+D145 complete CI passed. Added explicit unbundled installer for guarded runtime; composes existing read-only review, provenance, persistent lineage, lifecycle and runtime profile. No profile call before workspace corroboration, no new login, no automatic adoption. Explicit user confirmation required for fresh review; resume independently rechecks current cloud records. Core replacements remove receipt and lineage. Simulated runtime integration test pending. No actual UI mounted or hosted request verified by this test. Active/unsynced workspaces still excluded, older unguarded versions/native readiness and real provider acceptance outstanding.
+
+## D147 onboarding interface
+
+D146 full CI passed. Actual guarded Friends entry opens onboarding dialog with explicit ownership confirmation and existing controller, username opt-in, privacy and participation, discovery only; no friendship requests until actual transport. Explicit mount from guarded dev shell only. Extended Chromium integration uses real guarded core/storage and composed onboarding, synthetic authenticated backend adapters, no real provider traffic. New CI pending; actual Google/device/provider acceptance and production rollout still outstanding.
+
+## D148 reopening and acceptance correction
+
+Provider tests passed; browser failed waiting for manual verification on A/B/A reopen. Existing receipt may be resumed only with fresh independent cloud comparison. Reopening during an older in-flight action now automatically requests fresh app.open after settlement for the new view. Browser regression holds old lookup until new dialog opens, asserts review and profile read both advance and stale search is absent. New validation pending. No change to server authority, no hosted installation.

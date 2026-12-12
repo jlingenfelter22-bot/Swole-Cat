@@ -1,0 +1,25 @@
+# Phase 01b | Isolated profile experience
+Validated 2026-12-04. [Combined CI run 47433128317](https://github.com/jlingenfelter22-bot/Swole-Cat/actions/runs/47433128317), exact code/workflow head 1ae3bc7336a40b73562f99738cedada04aa8c755, 20 successful workflow steps. No app or live service integration.
+
+## Implementation
+- src/connected/profile-flow.mjs (91df6268/f2e655e8): owner+generation-bound controller for signed-out, idle, create, active profile, disabled, unavailable and refresh-required states. Strict server response projection; explicit consent input; revision bound to current loaded profile. Busy state prevents simultaneous local submissions. Captured owner and request sequence checked before and after async transport calls. An uncertain commit, stale revision or server denial clears unconfirmed profile and requires explicit refresh; no blind replay. Mutation result is confirmed by a separate authoritative mine read. A write accepted for original owner may still commit before identity changes; later callback cannot populate current account. Actual transport must bind the authenticated request itself to captured owner/generation; controller fencing alone cannot guarantee remote authorization.
+- src/connected/mock-identity-transport.mjs (88dc9cb3): synthetic in-memory accounts, unique handles, separate entitlement map, revisioned updates and private re-enable. No network, auth credentials or persistent browser storage.
+- dev/connected/profile-preview.html (fbe0437a/9efac4c2): standalone developer preview with labeled form fields, explicit opt-in, discovery unchecked by default, status/error regions, keyboard focus style, disabled busy controls and synthetic account/access selector. Run from repository root with a local static HTTP server (e.g. python -m http.server 8000, then /dev/connected/profile-preview.html); reload resets fixture data. Render user strings through textContent/value, no HTML injection. Profile handle immutable in this slice. Not final visual design or a live account screen. Source inspected, actual browser/accessibility/device interaction not yet tested.
+- scripts/connected-profile-flow-stress.mjs (1c9ec6e4), CI 1ae3bc73. Build-web explicit source/static asset lists exclude Connected modules and dev preview; no app runtime changes.
+
+## Observed tests
+CONNECTED_PROFILE_CREATE_RECOVERY_PASS: explicit opt-in, normalized username, private default, edit, disable/re-enable, unavailable username, response lost after creation, refresh recovers original profile.
+CONNECTED_PROFILE_ENTITLEMENT_PASS: revoked access stops profile changes, permits own disable, re-enable requires eligibility.
+CONNECTED_PROFILE_STALE_READ_PASS: old read delayed across account switch and A/B/A, sign-out hides profile.
+CONNECTED_PROFILE_STALE_WRITE_PASS: duplicate submit blocked, delayed successful create cannot populate new owner, mock transport rejects old owner generation, competing profile edit requires refresh, unexpected private response fields rejected.
+CONNECTED_PROFILE_FLOW_PASS and preceding database and foundation tests passed. These are controller/mock tests, not browser automation, actual Google authentication or deployed security evidence.
+
+## Next checkpoint
+Phase 02a friendships and invitations: private accepted relationships, recipient-bound requests, unique unordered pair, accept/decline/cancel/remove/block, minimal projections, concurrency and authorization tests. Integrate identity fixture graph/eligibility in isolated environment; preserve existing discovery and privacy behavior. Phase 01 remains incomplete for live rollout: actual existing identity provider adapter, verified request actor binding, real Supabase/API authorization, unified access graph, browser/device testing, durable core integration, legacy sync/measurement cutover and production security still required. No pricing, billing, production account/provider changes, or Testing/Beta promotion.
+
+## Superseding onboarding decision (2026-12-07)
+Create one username, explicit participation consent and optional discovery. No separate display name; profile editing changes privacy only. Friends and invitation surfaces use the same @username. The historical Phase 01 implementation description is retained for provenance; it does not authorize a two-name UI or API. Existing Google authentication is separate; never derive a public username from Google metadata.
+
+## Phase 08a (D137)
+
+Real Data API profile adapter added, unbundled and default-disabled. Fixed HTTPS origin/publishable key, captured existing session reader and identity generation, narrow five RPCs including exact username lookup, strict response projection, no raw provider errors, PT409 mapped to existing stale-edit behavior, no automatic retry. Client token claim sanity checks are not signature verification. New mocked transport/controller regression tests pending CI. Runtime session reader, independently verified workspace binding, actual Google-auth provider test and app build integration remain gates. No second identity or display name.
