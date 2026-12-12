@@ -247,7 +247,7 @@ function syncAppSelect(select){
 }
 function enhanceAppSelect(select){
  const doc=select?.ownerDocument;
- if(!select||!doc?.createElement||!select.isConnected||select.dataset.appSelectReady==='1')return;
+ if(!select||!doc?.createElement||!select.isConnected||select.dataset.appSelectReady==='1'||select.dataset.appSelectNative==='1')return;
  select.dataset.appSelectReady='1';
  const wrap=doc.createElement('div');
  wrap.className='app-select-wrap'+(select.classList.contains('set-type-select')?' app-select-compact':'');
