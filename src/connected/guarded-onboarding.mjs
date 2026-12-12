@@ -4,10 +4,11 @@
 import {createDurableWorkspaceProvenance} from './durable-workspace-provenance.mjs';
 import {createConnectedWorkspaceLifecycle} from './workspace-lifecycle.mjs';
 import {createLegacyWorkspaceVerifier} from './legacy-workspace-verifier.mjs';
+import {createGuardedSessionRuntime} from './guarded-session-runtime.mjs';
 import {createConnectedRuntimeProfile} from './runtime-profile.mjs';
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
 const fail=()=>Error('Connected setup is unavailable or the workspace changed');
-export function installGuardedConnectedOnboarding({runtime,assertWriter,environmentId,providerUrl,publishableKey,isEnabled=()=>false,isFriendsEnabled=()=>false,confirmOwnership,fetchImpl,now,makeId=()=>globalThis.crypto.randomUUID(),makeEvent=name=>new Event(name)}){
+export function installGuardedConnectedOnboarding({runtime,assertWriter,environmentId,providerUrl,publishableKey,isEnabled=()=>false,isFriendsEnabled=()=>false,sessionAdapters=null,isSessionsEnabled=()=>false,confirmOwnership,fetchImpl,now,makeId=()=>globalThis.crypto.randomUUID(),makeEvent=name=>new Event(name)}){
  if(!runtime?.getService||!runtime?.registerService||typeof assertWriter!=='function'||typeof isEnabled!=='function'||typeof confirmOwnership!=='function'||!id(environmentId)||typeof makeId!=='function')throw fail();
  assertWriter();
  if(runtime.getService('connectedWorkspaceLifecycle'))throw fail();
@@ -40,18 +41,19 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
  const provenance=createDurableWorkspaceProvenance({storage,storageKey:receiptKey,assertWriter,readFacts:facts,readActor:()=>{try{return actor()}catch{return null}},verifySnapshot:verifier,environmentId,events:runtime.events,makeBinding:makeId,makeEvent});
  const lifecycle=createConnectedWorkspaceLifecycle({provenance,digestSerialized:s=>sync.connectedDigestSerialized(s),assertWriter});
  const profile=createConnectedRuntimeProfile({runtime,environmentId,expectedProviderUrl:providerUrl,expectedPublishableKey:publishableKey,readVerifiedWorkspace:()=>lifecycle.read(),isEnabled:enabled,isFriendsEnabled,fetchImpl,now,makeGeneration:makeId});
+ const sessions=sessionAdapters?createGuardedSessionRuntime({...sessionAdapters,profile,assertWriter,environmentId,providerUrl,publishableKey,fetchImpl,now,isEnabled:()=>enabled()&&isSessionsEnabled()===true}):null;
  // A replacement invalidates both receipt and lineage before core mutation.
  // When invalidation cannot persist, propagate failure to the core.
  const service=Object.freeze({
   writeOrdinary:(raw,commit)=>lifecycle.writeOrdinary(raw,commit),
-  beforeReplacement(reason){epoch++;lifecycle.beforeReplacement(reason);clearLineage();return true},
+  beforeReplacement(reason){sessions?.flagChanged();epoch++;lifecycle.beforeReplacement(reason);clearLineage();return true},
   suspend(){epoch++;lifecycle.suspend();clearLineage()}
  });
  runtime.registerService('connectedWorkspaceLifecycle',service);
  let lastActor=null;try{lastActor=actor()}catch{}
  function changed(){
   let next=null;try{next=actor()}catch{}
-  if(next!==lastActor){lastActor=next;epoch++}
+  if(next!==lastActor){lastActor=next;epoch++;sessions?.flagChanged()}
  }
  runtime.events.addEventListener('identity:changed',changed);
  function status(){
@@ -91,7 +93,7 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
   finally{busy=false}
  }
  return Object.freeze({
-  status,open,verify,friends:profile.friends,
+  status,open,verify,friends:profile.friends,sessions,
   viewContext(){const t=profile.getIdentity();return String(epoch)+':'+(t?.generation??'unverified')},
   create:input=>profile.flow.create(input),
   privacy:discoverable=>profile.flow.update({discoverable}),
@@ -101,7 +103,7 @@ export function installGuardedConnectedOnboarding({runtime,assertWriter,environm
    if(current.phase!=='profile'||!current.eligible||!current.profile?.optedIn)throw fail();
    return profile.find(handle)
   },
-  flagChanged(){epoch++;if(!enabled())try{service.suspend()}catch{}profile.flagChanged()},
-  close(){if(closed)return;closed=true;epoch++;runtime.events.removeEventListener('identity:changed',changed);profile.close();lifecycle.close();if(runtime.getService('connectedWorkspaceLifecycle')===service)runtime.registerService('connectedWorkspaceLifecycle',null)}
+  flagChanged(){sessions?.flagChanged();epoch++;if(!enabled())try{service.suspend()}catch{}profile.flagChanged()},
+  close(){if(closed)return;closed=true;epoch++;runtime.events.removeEventListener('identity:changed',changed);sessions?.close();profile.close();lifecycle.close();if(runtime.getService('connectedWorkspaceLifecycle')===service)runtime.registerService('connectedWorkspaceLifecycle',null)}
  });
 }
