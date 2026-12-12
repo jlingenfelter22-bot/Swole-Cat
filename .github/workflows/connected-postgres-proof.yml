@@ -171,6 +171,8 @@ jobs:
         run: node scripts/connected-prestart-terminal-journal-stress.mjs
       - name: Test guarded Connected session hub UI
         run: node scripts/connected-session-hub-ui-stress.mjs
+      - name: Test guarded outgoing shared edit UI
+        run: node scripts/connected-outgoing-edit-ui-stress.mjs
       - name: Test guarded Connected session runtime binding
         run: node scripts/connected-guarded-session-runtime-stress.mjs
       - name: Test offline core saves and saved routine projection
