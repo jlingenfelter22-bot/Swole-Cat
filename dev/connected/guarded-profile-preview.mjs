@@ -16,7 +16,9 @@ export function mountGuardedProfilePreview({providerUrl,publishableKey,environme
   }});
   if(app.sessions){
    const events=['identity:changed','connectedWorkspace:changed','connectedWorkspace:invalidated','state:saved'];
-   hub=mountConnectedSessionHub({document,entryParent:document.getElementById('home'),getIdentity:app.sessions.getIdentity,getLifecycle:app.sessions.getLifecycle,canUse:app.sessions.available,hasActiveWorkout:sessionAdapters.hasActiveWorkout,readPlans:sessionAdapters.readPlans,exerciseName:sessionAdapters.exerciseName,
+   const pause=document.getElementById('resumeWorkoutBtn'),settings=document.querySelector('.settings-header-control');
+   const workoutHeader=pause&&settings&&pause.parentElement===settings.parentElement?{parent:pause.parentElement,before:settings}:null;
+   hub=mountConnectedSessionHub({document,entryParent:document.getElementById('home'),workoutHeader,getIdentity:app.sessions.getIdentity,getLifecycle:app.sessions.getLifecycle,canUse:app.sessions.available,hasActiveWorkout:sessionAdapters.hasActiveWorkout,readPlans:sessionAdapters.readPlans,exerciseName:sessionAdapters.exerciseName,
     subscribe(fn){for(const e of events)runtime.events.addEventListener(e,fn);return()=>{for(const e of events)runtime.events.removeEventListener(e,fn)}},onFriends:()=>ui.open()});
   }
  }catch(error){hub?.close();ui?.close();app.close();throw error}
