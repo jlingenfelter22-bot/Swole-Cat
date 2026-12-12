@@ -441,5 +441,7 @@ Baseline: installed v0.95.0 Testing candidate, Android 149, source f509820fbdc7e
 
 - D194: Restage D191 same-account continuity, original regression and auth-loss two-browser proof with exact D188 weight-entry repair retained. Staged, not validated.
 
+- D194: Restage D192 interrupted-save recovery and original startup audit over repaired D191. All D189-D192 checkpoints now carry validated D188 ancestry. Actual startup regression and native device testing remain outstanding. No hosted writes or release.
+
 ## Next checkpoint
 Confirm separate local Supabase workflow is registered and runs, verify actual Auth/Data API proof, fix failures. Reconcile hosted schema/migration baseline, verify backups/recovery, prepare permanent additive Connected migrations and old-client compatibility tests (D118); deploy to existing Swole Cat project only after these gates pass, initially tester-restricted. Actual profile transport, Friends/session integration, durable workspace provenance, restore/import and cross-context coordination remain outstanding. Real Google-authenticated legacy first-use Friends flow, full supported catalog, application build integration and physical Android/PWA acceptance mandatory before closed Beta. Shared recaps, persistent shared programs and Crews may follow initial controlled two-person Beta; retain roadmap. No hosted write, billing or Testing/Beta promotion in this checkpoint.
