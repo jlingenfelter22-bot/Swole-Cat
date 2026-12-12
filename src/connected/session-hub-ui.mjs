@@ -25,7 +25,8 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
  #connectedSessionHub section section{border-top:1px solid #314258;padding:14px 0}
  #connectedSessionHub button{min-height:44px;margin:4px 6px 4px 0;max-width:100%;white-space:normal}
  #connectedSessionHub label{display:block;margin:8px 0}
- #connectedSessionHub select{display:block;min-height:44px;width:100%;box-sizing:border-box}
+ #connectedSessionHub select,#connectedSessionHub input{display:block;min-height:44px;width:100%;box-sizing:border-box}
+ #connectedSessionHub fieldset{min-width:0;border:1px solid #314258;border-radius:8px;padding:10px;margin:12px 0}
  #connectedSessionHub p,#connectedSessionHub li{overflow-wrap:anywhere;line-height:1.45}
  #connectedSessionHub :focus-visible{outline:2px solid currentColor;outline-offset:3px}
  #connectedSessionHubEntry[hidden],#connectedLiveHubEntry[hidden]{display:none!important}
@@ -36,7 +37,7 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
  const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
  function context(){try{if(canUse()!==true)return null;const t=getIdentity(),flow=getLifecycle();return t&&flow?{t:{...t},flow}:null}catch{return null}}
  function valid(n){const c=context();return !disposed&&dialog.open&&n===epoch&&c&&opened&&same(c.t,opened.t)&&c.flow===opened.flow}
- function closeView(){opened?.flow.review?.invalidate();epoch++;rendered++;opened=null;renderedActive=null;body.replaceChildren();error.textContent='';status.textContent='';entry.setAttribute('aria-expanded','false');header?.setAttribute('aria-expanded','false');notice='';if(dialog.open)dialog.close()}
+ function closeView(){opened?.flow.review?.invalidate();opened?.flow.edits?.invalidate();epoch++;rendered++;opened=null;renderedActive=null;body.replaceChildren();error.textContent='';status.textContent='';entry.setAttribute('aria-expanded','false');header?.setAttribute('aria-expanded','false');notice='';if(dialog.open)dialog.close()}
  function changed(){const c=context();entry.hidden=!c;if(header)header.hidden=!c||hasActiveWorkout()!==true;if(dialog.open&&!valid(epoch)){closeView();return}if(dialog.open&&!busy&&renderedActive!==null&&renderedActive!==(hasActiveWorkout()===true))void refresh(epoch)}
  function button(parent,label,fn,n,v,primary=false){
   const b=el('button',label,primary?'btn':'btn secondary');b.type='button';
@@ -48,12 +49,13 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
   for(const item of items){const o=el('option',item.label);o.value=item.value;n.append(o)}
   l.append(n);parent.append(l);return n;
  }
- async function perform(n,fn,{preview=false,review=false}={}){
+ async function perform(n,fn,{preview=false,review=false,editDraft=false}={}){
   if(!valid(n)||busy)return;
   busy=true;rendered++;body.replaceChildren();error.textContent='';status.textContent='Checking Connected…';
   try{
    const result=await fn();
    if(!valid(n))return;
+   if(editDraft){renderEditDraft(n,result);return}
    if(review&&result?.status==='review-required'){
     const v=++rendered;status.textContent='Review shared changes';const p=section('Proposed shared exercise plan');
     p.append(el('p','Review the new targets and order. Completed sets and personal history are preserved.'));
@@ -74,7 +76,7 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
     p.append(list);button(p,'Back to invitations',()=>refresh(n),n,v);return;
    }
    if(!valid(n))return;
-   notice=({'permission-confirmed':'Permission request confirmed. Current access is shown below.',applied:'Shared changes applied. Personal progress preserved.',declined:'Shared changes declined. Your personal plan was kept.',current:'Your shared plan is current.',finished:'Your shared completion is confirmed.',closed:'Shared session closed.',departed:'You left the shared session. Personal training remains available.',cancelled:'Invitation cancelled.',released:'Unresolved join released.', 'partner-active':'Your partner is still training. Close the session after they finish.', 'refresh-required':'Session changed. Review and retry explicitly.', 'not-cancelled':'Invitation could not be cancelled. Refresh to check the session.', 'review-required':'Local membership requires review.'})[result?.status]||'';
+   notice=({'shared-edit-confirmed':'Shared edit confirmed. Review the shared plan before applying it locally.','permission-confirmed':'Permission request confirmed. Current access is shown below.',applied:'Shared changes applied. Personal progress preserved.',declined:'Shared changes declined. Your personal plan was kept.',current:'Your shared plan is current.',finished:'Your shared completion is confirmed.',closed:'Shared session closed.',departed:'You left the shared session. Personal training remains available.',cancelled:'Invitation cancelled.',released:'Unresolved join released.', 'partner-active':'Your partner is still training. Close the session after they finish.', 'refresh-required':'Session changed. Review and retry explicitly.', 'not-cancelled':'Invitation could not be cancelled. Refresh to check the session.', 'review-required':'Local membership requires review.'})[result?.status]||'';
    await load(n);
   }catch{
    if(valid(n)){status.textContent='Request not confirmed. Refresh before continuing.';error.textContent='Check your current workout and refresh before retrying.';const v=++rendered;button(body,'Refresh',()=>refresh(n),n,v)}
@@ -99,6 +101,11 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
   let permissions=null,permissionUnavailable=false;
   if(flow.permissions&&live?.workoutId&&live.recovery?.status==='attached'&&(live.session?.role==='host'||live.session?.status==='unconfirmed')){
    try{permissions=await flow.permissions.inspect(t)}catch{permissionUnavailable=true}
+   if(!valid(n))return;
+  }
+  let editPending=[],editUnavailable=false;
+  if(flow.edits&&live?.workoutId&&live.recovery?.status==='attached'){
+   try{editPending=await flow.edits.pending(t);if(!Array.isArray(editPending))throw Error('Invalid pending edits')}catch{editUnavailable=true}
    if(!valid(n))return;
   }
   let peers=[],plans=[];
@@ -139,13 +146,26 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
     const partner=select(current,'Invite workout partner',peers.map(p=>({value:p.publicId,label:'@'+p.handle})));
     button(current,'Invite to current workout',run(()=>flow.host.invite(t,live.workoutId,partner.value)),n,v,true);
    }else if(active)current.append(el('p','Personal workout stays available.'));
+   if(flow.edits&&live.workoutId&&live.recovery?.status==='attached'){
+    const panel=section('Shared workout editing');
+    if(editUnavailable)panel.append(el('p','Shared edit status not confirmed. Refresh to check.'));
+    else if(editPending.length){
+     panel.append(el('p','A previous shared edit is unresolved. Retry the original request before making another edit.'));
+     for(const e of editPending)button(panel,'Retry shared edit',run(()=>flow.edits.retry(t,e.operationId)),n,v);
+    }else if(permissions?.status==='pending')panel.append(el('p','Resolve the pending permission request first.'));
+    else if(s?.status==='confirmed'&&['host','editor'].includes(s.role)&&s.sessionStatus==='active'){
+     if(s.changesAvailable||s.needsReview)panel.append(el('p','Review the current shared plan before editing.'));
+     else button(panel,'Edit shared workout',run(()=>flow.edits.observe(t),{editDraft:true}),n,v,true);
+    }else panel.append(el('p','Shared editing requires active host or editor access.'));
+   }
    if(permissions||permissionUnavailable){
     const panel=section('Partner editing permissions');
     if(permissionUnavailable)panel.append(el('p','Permissions not confirmed. Refresh to check.'));
     else if(permissions.status==='pending'){
      panel.append(el('p','A previous permission request is unresolved. Retry that request before changing permissions again.'));
      button(panel,'Retry permission request',run(()=>flow.permissions.retry(t,permissions.operationId)),n,v);
-    }else if(permissions.status==='ready'){
+    }else if(editPending.length||editUnavailable)panel.append(el('p','Resolve shared edit status before changing permissions.'));
+    else if(permissions.status==='ready'){
      const allow=permissions.role==='participant';
      panel.append(el('p',allow?'Your partner can track their own workout. Only you can edit the shared plan.':'Your partner can edit the shared workout plan.'));
      button(panel,allow?'Allow partner editing':'Revoke partner editing',async()=>{
@@ -209,7 +229,76 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
    }
   }
  }
- function refresh(n=epoch){return perform(n,async()=>{})}
+ function renderEditDraft(n,draft){
+  if(!draft?.draftId||!Array.isArray(draft.slots)||!draft.slots.length||!Array.isArray(draft.catalog))throw Error('Shared edit draft unavailable');
+  const {t,flow}=opened,v=++rendered;
+  status.textContent='Edit shared workout';
+  const p=section('Choose one shared change');
+  p.append(el('p','Changes update the shared plan, not anyone’s personal sets or weights. Review the plan again after sending.'));
+  const label=s=>exerciseName(s.exerciseId);
+  const chosen=select(p,'Exercise to edit',draft.slots.map((s,i)=>({value:s.slotId,label:(i+1)+'. '+label(s)})));
+  const controls=el('div');p.append(controls);
+  const msg=el('p');msg.setAttribute('role','alert');p.append(msg);
+  const selected=()=>draft.slots.find(s=>s.slotId===chosen.value);
+  const integer=(input,factor=1)=>{
+   if(!input.value.trim()||!input.checkValidity())throw Error('Enter a valid target');
+   const x=Number(input.value)*factor,y=Math.round(x);
+   if(!Number.isSafeInteger(y)||y<1||Math.abs(x-y)>1e-6)throw Error('Enter a valid target');
+   return y;
+  };
+  function numeric(parent,name,value,min,max,step){
+   const l=el('label',name),input=el('input');input.type='number';input.required=true;input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(value);input.setAttribute('aria-label',name);l.append(input);parent.append(l);return input;
+  }
+  function send(change,summary){
+   if(!valid(n)||rendered!==v||busy)return;
+   if(document.defaultView?.confirm(summary+'? Send this change to the shared plan?')!==true)return;
+   if(!valid(n)||rendered!==v||busy)return;
+   return perform(n,()=>flow.edits.submit(t,draft.draftId,change));
+  }
+  function rebuild(){
+   controls.replaceChildren();msg.textContent='';const s=selected();if(!s)return;
+   const index=draft.slots.indexOf(s),factor=s.measurement==='reps'?1:1000,unit=s.measurement==='reps'?'reps':s.measurement==='duration'?'seconds':'meters';
+   const maximum=s.measurement==='reps'?10000:s.measurement==='duration'?86400:1000000;
+   controls.append(el('p',label(s)+' · '+s.workingSets+' sets · '+s.min/factor+' to '+s.max/factor+' '+unit));
+   const targets=el('fieldset');targets.append(el('legend','Shared targets'));controls.append(targets);
+   const sets=numeric(targets,'Working sets',s.workingSets,1,20,1),min=numeric(targets,'Minimum '+unit,s.min/factor,1/factor,maximum,1/factor),max=numeric(targets,'Maximum '+unit,s.max/factor,1/factor,maximum,1/factor);
+   const readTargets=()=>{
+    const values={workingSets:integer(sets),min:integer(min,factor),max:integer(max,factor)};
+    if(values.min>values.max)throw Error('Minimum must not exceed maximum');
+    return values;
+   };
+   const checked=fn=>()=>{try{msg.textContent='';return fn()}catch{msg.textContent='Enter valid targets. Minimum cannot exceed maximum.'}};
+   button(targets,'Send target change',checked(()=>{
+    const values=readTargets();
+    if(values.workingSets===s.workingSets&&values.min===s.min&&values.max===s.max){msg.textContent='Targets are unchanged.';return}
+    return send({type:'targets',slotId:s.slotId,...values},'Update '+label(s)+' to '+values.workingSets+' sets, '+values.min/factor+' to '+values.max/factor+' '+unit);
+   }),n,v);
+   const order=el('fieldset');order.append(el('legend','Exercise order'));controls.append(order);
+   const move=delta=>{
+    const ids=draft.slots.map(x=>x.slotId),to=index+delta;
+    if(to<0||to>=ids.length)return;
+    [ids[index],ids[to]]=[ids[to],ids[index]];
+    return send({type:'reorder',slotIds:ids},'Move '+label(s)+' to position '+(to+1));
+   };
+   button(order,'Move exercise up',()=>move(-1),n,v).disabled=index===0;
+   button(order,'Move exercise down',()=>move(1),n,v).disabled=index===draft.slots.length-1;
+   if(s.measurement==='reps'){
+    const options=draft.catalog.filter(x=>x.measurement==='reps'&&x.exerciseId!==s.exerciseId).map(x=>({value:x.exerciseId,label:exerciseName(x.exerciseId)})).sort((a,b)=>a.label.localeCompare(b.label));
+    if(options.length){
+     const replace=el('fieldset');replace.append(el('legend','Replacement exercise'));controls.append(replace);
+     const picker=select(replace,'Replacement exercise',options);
+     replace.append(el('p','Replacement uses the targets above. Previous completed sets remain in your personal workout.'));
+     button(replace,'Send replacement',checked(()=>{
+      const values=readTargets(),id=document.defaultView.crypto.randomUUID();
+      return send({type:'replace',slotId:s.slotId,newSlotId:id,exerciseId:picker.value,...values},'Replace '+label(s)+' with '+exerciseName(picker.value));
+     }),n,v);
+    }
+   }
+  }
+  chosen.addEventListener('change',()=>{if(valid(n)&&rendered===v&&!busy)rebuild()});rebuild();
+  button(p,'Back without sending',()=>{flow.edits.invalidate();return refresh(n)},n,v);
+ }
+ function refresh(n=epoch){opened?.flow.edits?.invalidate();return perform(n,async()=>{})}
  function open(){if(disposed||dialog.open||busy)return false;const c=context();if(!c)return false;opened=c;epoch++;entry.setAttribute('aria-expanded','true');header?.setAttribute('aria-expanded','true');dialog.showModal();void refresh(epoch);return true}
  entry.addEventListener('click',open);header?.addEventListener('click',open);close.addEventListener('click',closeView);dialog.addEventListener('cancel',e=>{e.preventDefault();closeView()});
  dialog.addEventListener('close',()=>{if(!dialog.open&&opened)closeView()});
