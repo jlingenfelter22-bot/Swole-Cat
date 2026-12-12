@@ -74,7 +74,7 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
     p.append(list);button(p,'Back to invitations',()=>refresh(n),n,v);return;
    }
    if(!valid(n))return;
-   notice=({applied:'Shared changes applied. Personal progress preserved.',declined:'Shared changes declined. Your personal plan was kept.',current:'Your shared plan is current.',finished:'Your shared completion is confirmed.',closed:'Shared session closed.',departed:'You left the shared session. Personal training remains available.',cancelled:'Invitation cancelled.',released:'Unresolved join released.', 'partner-active':'Your partner is still training. Close the session after they finish.', 'refresh-required':'Session changed. Review and retry explicitly.', 'not-cancelled':'Invitation could not be cancelled. Refresh to check the session.', 'review-required':'Local membership requires review.'})[result?.status]||'';
+   notice=({'permission-confirmed':'Permission request confirmed. Current access is shown below.',applied:'Shared changes applied. Personal progress preserved.',declined:'Shared changes declined. Your personal plan was kept.',current:'Your shared plan is current.',finished:'Your shared completion is confirmed.',closed:'Shared session closed.',departed:'You left the shared session. Personal training remains available.',cancelled:'Invitation cancelled.',released:'Unresolved join released.', 'partner-active':'Your partner is still training. Close the session after they finish.', 'refresh-required':'Session changed. Review and retry explicitly.', 'not-cancelled':'Invitation could not be cancelled. Refresh to check the session.', 'review-required':'Local membership requires review.'})[result?.status]||'';
    await load(n);
   }catch{
    if(valid(n)){status.textContent='Request not confirmed. Refresh before continuing.';error.textContent='Check your current workout and refresh before retrying.';const v=++rendered;button(body,'Refresh',()=>refresh(n),n,v)}
@@ -95,6 +95,11 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
    if(!valid(n))return;
    terminals=reads.map(x=>x.status==='fulfilled'?x.value:[]);
    unavailable=reads.some(x=>x.status==='rejected');
+  }
+  let permissions=null,permissionUnavailable=false;
+  if(flow.permissions&&live?.workoutId&&live.recovery?.status==='attached'&&(live.session?.role==='host'||live.session?.status==='unconfirmed')){
+   try{permissions=await flow.permissions.inspect(t)}catch{permissionUnavailable=true}
+   if(!valid(n))return;
   }
   let peers=[],plans=[];
   if((!active||live?.workoutId&&!live.recovery)&&pending.status==='ready'&&!lobbies.length&&guest.status==='ready'&&!dropins.length){
@@ -134,6 +139,22 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
     const partner=select(current,'Invite workout partner',peers.map(p=>({value:p.publicId,label:'@'+p.handle})));
     button(current,'Invite to current workout',run(()=>flow.host.invite(t,live.workoutId,partner.value)),n,v,true);
    }else if(active)current.append(el('p','Personal workout stays available.'));
+   if(permissions||permissionUnavailable){
+    const panel=section('Partner editing permissions');
+    if(permissionUnavailable)panel.append(el('p','Permissions not confirmed. Refresh to check.'));
+    else if(permissions.status==='pending'){
+     panel.append(el('p','A previous permission request is unresolved. Retry that request before changing permissions again.'));
+     button(panel,'Retry permission request',run(()=>flow.permissions.retry(t,permissions.operationId)),n,v);
+    }else if(permissions.status==='ready'){
+     const allow=permissions.role==='participant';
+     panel.append(el('p',allow?'Your partner can track their own workout. Only you can edit the shared plan.':'Your partner can edit the shared workout plan.'));
+     button(panel,allow?'Allow partner editing':'Revoke partner editing',async()=>{
+      const message=allow?'Allow your partner to edit the shared workout plan?':'Return shared plan editing control to the host only?';
+      if(document.defaultView?.confirm(message)!==true||!valid(n)||rendered!==v)return;
+      await perform(n,()=>flow.permissions.change(t,{operationId:permissions.operationId,revision:permissions.revision,participantId:permissions.participantId,allow}));
+     },n,v);
+    }else panel.append(el('p','An active partner is required to change editing permissions.'));
+   }
    const e=live.recovery;
    if(e?.kind==='promote'&&e.workoutId===live.workoutId&&['prepared','sending','received','committing'].includes(e.status))button(current,'Recover host invitation',run(()=>flow.host.retry(t,e.workoutId,e.operationId)),n,v);
    if(e?.kind==='prestart'&&e.status==='committing')button(current,'Recover shared launch',run(()=>flow.prestart.attach(t,e.lobbyId)),n,v);
