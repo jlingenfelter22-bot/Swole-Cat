@@ -89,7 +89,7 @@ export function createConnectedRuntimeProfile({runtime,environmentId,expectedPro
   block:friendsFlow.block,unblock:friendsFlow.unblock
  });
  return Object.freeze({
-  flow,getIdentity,friends,
+  flow,getIdentity,friends,readSession,
   // Call synchronously when the trusted local enablement gate changes.
   flagChanged:notify,
   async find(handle){const t=getIdentity();if(!t)throw fail('42501');const value=await transport.find(t,handle);guard(t);return value},
