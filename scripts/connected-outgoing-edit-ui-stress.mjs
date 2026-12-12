@@ -43,14 +43,15 @@ try{
  input('Working sets').value='4';btn('Send target change').click();assert.equal(calls.length,0);
  const oldButton=btn('Send target change');choose('Exercise to edit','hold');assert(!btn('Send replacement'));assert.equal(input('Minimum seconds').value,'12.5');
  confirm=true;oldButton.click();assert.equal(calls.length,0);
- input('Minimum seconds').value='13.125';lose=true;
+ assert(input('Minimum seconds').disabled);assert(!btn('Send target change'));
+ choose('Exercise to edit','bench');input('Working sets').value='4';lose=true;
  await click('Send target change',()=>dialog.textContent.includes('Request not confirmed.'));
- assert.deepEqual(calls[0].change,{type:'targets',slotId:'hold',workingSets:3,min:13125,max:30000});
+ assert.deepEqual(calls[0].change,{type:'targets',slotId:'bench',workingSets:4,min:8,max:12});
  await click('Refresh',()=>btn('Retry shared edit'));assert(!btn('Edit shared workout'));assert(!btn('Allow partner editing'));
  await click('Retry shared edit',()=>dialog.textContent.includes('Shared edit confirmed.'));
  assert.deepEqual(calls[1],{retry:'op'});assert(!btn('Edit shared workout'));
  changes=false;role='editor';await click('Refresh',()=>btn('Edit shared workout'));assert(!btn('Allow partner editing'));
- await click('Edit shared workout',()=>btn('Move exercise down'));choose('Exercise to edit','carry');assert(btn('Move exercise down').disabled);assert.equal(input('Minimum meters').value,'2.5');
+ await click('Edit shared workout',()=>btn('Move exercise down'));choose('Exercise to edit','carry');assert(btn('Move exercise down').disabled);assert.equal(input('Minimum meters').value,'2.5');assert(input('Minimum meters').disabled);assert(!btn('Send target change'));
  await click('Move exercise up',()=>dialog.textContent.includes('Shared edit confirmed.'));
  assert.deepEqual(calls[2].change,{type:'reorder',slotIds:['bench','carry','hold']});
  changes=false;await click('Refresh',()=>btn('Edit shared workout'));await click('Edit shared workout',()=>btn('Send replacement'));
