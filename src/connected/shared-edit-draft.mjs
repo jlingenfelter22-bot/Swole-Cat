@@ -30,6 +30,7 @@ export function createSharedEditDraft({context,full,roster,catalog}){
   }else if(change?.type==='targets'){
    if(!exact(change,['type','slotId','workingSets','min','max']))fail('Invalid target draft');
    const old=slotFor(change.slotId),{workingSets,min,max}=change;
+   if(old.measurement!=='reps')fail('Shared target measurement unsupported');
    validatePlanSlot({...old,workingSets,min,max});
    if(old.workingSets===workingSets&&old.min===min&&old.max===max)fail('Targets unchanged');
    type='change_targets';payload={slotId:old.slotId,workingSets,min,max};
