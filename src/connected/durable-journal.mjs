@@ -175,6 +175,28 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
     p.localWorkoutId=e.localWorkoutId;p.status='attached';return p;
    });
   },
+  // Permission commands are scoped to an attached original host membership.
+  // An uncertain permission edit never blocks personal completion or exit;
+  // after a terminal reservation it is retained for audit, not replayed.
+  reservePermission:(t,op,command)=>{
+   const c=clone(command);
+   return transact(t,row=>{
+    const p=operation(row,op);
+    if(p.status!=='attached'||!hostIntent(p.intent)||p.cancelRequested||p.departureRequested||!p.localWorkoutId||!p.receipt||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||!['grant_editor','revoke_editor'].includes(c.type)||c.sessionId!==p.receipt.sessionId||!uuid(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<1||c.expectedRevision>=Number.MAX_SAFE_INTEGER-1||!exact(c.payload,['participantId'])||!uuid(c.payload.participantId)||c.payload.participantId===p.receipt.participantId)fail('Invalid permission reservation');
+    if(p.permissionCommand&&stable(p.permissionCommand)!==stable(c))fail('Permission command already reserved');
+    p.permissionCommand=c;return p;
+   });
+  },
+  confirmPermission:(t,op,command,receipt)=>transact(t,row=>{
+   const p=operation(row,op),c=p.permissionCommand;
+   if(p.status!=='attached'||p.cancelRequested||p.departureRequested||!c||stable(c)!==stable(command)||!exact(receipt,['operationId','acceptedRevision','planRevision','resultCode'])||receipt.operationId!==c.operationId||receipt.acceptedRevision!==c.expectedRevision+1||!Number.isSafeInteger(receipt.planRevision)||receipt.planRevision<0||receipt.planRevision>=receipt.acceptedRevision||receipt.resultCode!=='accepted')fail('Permission receipt mismatch');
+   delete p.permissionCommand;return p;
+  }),
+  rejectStalePermission:(t,op,command)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.status!=='attached'||p.cancelRequested||p.departureRequested||!p.permissionCommand||stable(p.permissionCommand)!==stable(command))fail('Permission reservation changed');
+   delete p.permissionCommand;return p;
+  }),
   // Completion is separate from promotion/join. Persist exact finish
   // command before sending; only authenticated terminal evidence closes it.
   async reserveFinish(t,op,command){
