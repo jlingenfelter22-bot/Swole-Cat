@@ -63,7 +63,6 @@ let browser;
 async function open(context,i,seed){
  const page=await context.newPage();page.on('dialog',d=>d.accept());
  // Initialize the disposable fixture BEFORE app boot schedules onboarding.
- // Do not force clicks through the real application's modal.
  if(seed)await page.addInitScript(()=>{if(localStorage.getItem('overload_v3')===null)localStorage.setItem('overload_v3',JSON.stringify({ui:{onboardingDone:true,haptics:false,keepAwake:false}}))});
  await page.exposeFunction('connectedFixtureRpc',(route,p)=>response(i,route,p));
  await page.goto(origin+'/www/session-browser.html');await page.waitForFunction(()=>window.guardedCoreStatus==='ready');
@@ -150,17 +149,24 @@ try{
  assert.equal(aw.connectedLocalProof.association.role,'host');assert.equal(bw.connectedLocalProof.association.role,'participant');
  assert.notEqual(aw.connectedLocalProof.association.remoteWorkoutId,bw.connectedLocalProof.association.remoteWorkoutId);
  await h.getByRole('button',{name:'Close',exact:true}).click();await g.getByRole('button',{name:'Close',exact:true}).click();
+ await a.locator('#connectedLiveHubEntry').click();await h.getByText('Hosting shared workout',{exact:true}).waitFor();await h.getByText('Partner joined.',{exact:true}).waitFor();
+ await b.locator('#connectedLiveHubEntry').click();await g.getByText('Shared workout · Participant',{exact:true}).waitFor();
+ await h.getByRole('button',{name:'Close',exact:true}).click();await g.getByRole('button',{name:'Close',exact:true}).click();
  const count=requests.length;
  await a.evaluate(()=>{sessionTest.enable(false);updateSet(0,0,'reps','11');toggleSet(0,0);stopRestTimer();finalizeWorkout(false)});
  await b.evaluate(()=>{sessionTest.enable(false);updateSet(0,0,'reps','8');toggleSet(0,0);stopRestTimer();finalizeWorkout(false)});
  const ah=(await read(a)).sessions.find(s=>s.id===aw.id),bh=(await read(b)).sessions.find(s=>s.id===bw.id);
  assert(ah?.connectedLocalProof?.finished&&bh?.connectedLocalProof?.finished);assert.equal(ah.exercises[0].sets[0].reps,11);assert.equal(bh.exercises[0].sets[0].reps,8);assert.equal(requests.length,count);
- // Terminal controls not yet mounted in UI: use actual guarded lifecycle.
- for(const p of [a,b])assert(await p.evaluate(async()=>{sessionTest.enable(true);return sessionTest.preview.app.sessions.activate()}));
- const finish=p=>p.evaluate(async sid=>{const s=sessionTest.preview.app.sessions;return s.getLifecycle().finish.reconcile(s.getIdentity(),sid)},session);
- const close=p=>p.evaluate(async sid=>{const s=sessionTest.preview.app.sessions;return s.getLifecycle().close.reconcile(s.getIdentity(),sid)},session);
- assert.equal((await finish(a)).status,'finished');assert.equal((await close(a)).status,'partner-active');
- assert.equal((await finish(b)).status,'finished');assert.equal((await close(a)).status,'closed');
+ // Restore guarded authority, then drive explicit terminal actions via UI.
+ for(const p of [a,b])assert(await p.evaluate(async()=>{sessionTest.enable(true);const v=sessionTest.preview;if(!await v.app.sessions.activate())return false;v.hub.refreshView();return v.hub.open()}));
+ await h.getByRole('button',{name:'Confirm shared completion',exact:true}).click();
+ await h.getByRole('button',{name:'Close shared session',exact:true}).click();
+ await h.getByText('Your partner is still training. Close the session after they finish.',{exact:true}).waitFor();
+ await g.getByRole('button',{name:'Confirm shared completion',exact:true}).click();
+ await g.getByText('Your shared completion is confirmed.',{exact:true}).waitFor();
+ await h.getByRole('button',{name:'Close shared session',exact:true}).click();
+ await h.getByText('Shared session closed.',{exact:true}).waitFor();
+ assert.equal(sessionStatus,'closed');
  assert.deepEqual((await read(a)).sessions.find(s=>s.id===aw.id),ah);assert.deepEqual((await read(b)).sessions.find(s=>s.id===bw.id),bh);
  console.log('CONNECTED_GUARDED_TWO_BROWSER_SESSION_PASS');
 }finally{for(const c of contexts)await c.close().catch(()=>{});await browser?.close().catch(()=>{});await new Promise(r=>server.close(r))}
