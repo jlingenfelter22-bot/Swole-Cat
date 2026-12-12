@@ -48,9 +48,14 @@ export function mountConnectedSessionHub({document,entryParent,getIdentity,getLi
    if(!valid(n))return;
    if(preview){
     busy=false;const v=++rendered;status.textContent='Workout preview';const p=section('Shared exercise plan'),list=el('ul');
-    for(const s of result.slots)list.append(el('li',exerciseName(s.exerciseId)+' · '+s.workingSets+' sets · '+s.min+' to '+s.max+' '+(s.measurement==='reps'?'reps':'target units')));
+    for(const s of result.slots){
+     const factor=s.measurement==='duration'?1000:s.measurement==='distance'?1000:1;
+     const unit=s.measurement==='duration'?'seconds':s.measurement==='distance'?'meters':'reps';
+     list.append(el('li',exerciseName(s.exerciseId)+' · '+s.workingSets+' sets · '+s.min/factor+' to '+s.max/factor+' '+unit));
+    }
     p.append(list);button(p,'Back to invitations',()=>refresh(n),n,v);return;
    }
+   if(!valid(n))return;
    await load(n);
   }catch{
    if(valid(n)){status.textContent='Request not confirmed. Refresh before continuing.';error.textContent='Check your current workout and refresh before retrying.';const v=++rendered;button(body,'Refresh',()=>refresh(n),n,v)}
