@@ -1,10 +1,16 @@
 // Development-only session hub. No auth, network, storage or normal boot.
 // Caller must supply an already guarded lifecycle bound to verified workspace.
 // A view never grants authority; every action rechecks the captured context.
-export function mountConnectedSessionHub({document,entryParent,getIdentity,getLifecycle,canUse=()=>false,hasActiveWorkout,subscribe=()=>()=>{},readPlans=()=>[],exerciseName=id=>id,onFriends=null}){
+export function mountConnectedSessionHub({document,entryParent,workoutHeader=null,getIdentity,getLifecycle,canUse=()=>false,hasActiveWorkout,subscribe=()=>()=>{},readPlans=()=>[],exerciseName=id=>id,onFriends=null}){
  if(!document||!entryParent||![getIdentity,getLifecycle,canUse,hasActiveWorkout,subscribe,readPlans,exerciseName].every(f=>typeof f==='function')||document.getElementById('connectedSessionHub'))throw Error('Hub adapters required');
  const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n};
  const entry=el('button','Connected','btn secondary');entry.type='button';entry.id='connectedSessionHubEntry';entry.setAttribute('aria-haspopup','dialog');entry.setAttribute('aria-expanded','false');entryParent.append(entry);
+ const header=workoutHeader?el('button','','pill header-control connected-header-control'):null;
+ if(header){
+  header.id='connectedLiveHubEntry';header.type='button';header.title='Connected';header.setAttribute('aria-label','Connected workout');header.setAttribute('aria-haspopup','dialog');header.setAttribute('aria-expanded','false');
+  header.innerHTML='<svg class="header-control-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 20v-3a6 6 0 0 1 12 0v3M16 4a3 3 0 0 1 0 6M17 12a5 5 0 0 1 4 5v3"/></svg>';
+  workoutHeader.parent.insertBefore(header,workoutHeader.before);
+ }
  const dialog=el('dialog');dialog.id='connectedSessionHub';dialog.setAttribute('aria-labelledby','connectedSessionHubTitle');
  const title=el('h2','Connected');title.id='connectedSessionHubTitle';
  const head=el('header');const close=el('button','Close','btn secondary');close.type='button';head.append(title,close);
@@ -22,14 +28,16 @@ export function mountConnectedSessionHub({document,entryParent,getIdentity,getLi
  #connectedSessionHub select{display:block;min-height:44px;width:100%;box-sizing:border-box}
  #connectedSessionHub p,#connectedSessionHub li{overflow-wrap:anywhere;line-height:1.45}
  #connectedSessionHub :focus-visible{outline:2px solid currentColor;outline-offset:3px}
- #connectedSessionHubEntry[hidden]{display:none!important}
+ #connectedSessionHubEntry[hidden],#connectedLiveHubEntry[hidden]{display:none!important}
+ #connectedLiveHubEntry{width:40px;min-width:40px;height:40px;padding:0;flex:none}
+ #connectedLiveHubEntry svg{width:21px;height:21px}
  `;document.head.append(style);
- let disposed=false,epoch=0,opened=null,busy=false,rendered=0,renderedActive=null;
+ let disposed=false,epoch=0,opened=null,busy=false,rendered=0,renderedActive=null,notice='';
  const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
  function context(){try{if(canUse()!==true)return null;const t=getIdentity(),flow=getLifecycle();return t&&flow?{t:{...t},flow}:null}catch{return null}}
  function valid(n){const c=context();return !disposed&&dialog.open&&n===epoch&&c&&opened&&same(c.t,opened.t)&&c.flow===opened.flow}
- function closeView(){epoch++;rendered++;opened=null;renderedActive=null;body.replaceChildren();error.textContent='';status.textContent='';entry.setAttribute('aria-expanded','false');if(dialog.open)dialog.close()}
- function changed(){const c=context();entry.hidden=!c;if(dialog.open&&!valid(epoch)){closeView();return}if(dialog.open&&!busy&&renderedActive!==null&&renderedActive!==(hasActiveWorkout()===true))void refresh(epoch)}
+ function closeView(){epoch++;rendered++;opened=null;renderedActive=null;body.replaceChildren();error.textContent='';status.textContent='';entry.setAttribute('aria-expanded','false');header?.setAttribute('aria-expanded','false');notice='';if(dialog.open)dialog.close()}
+ function changed(){const c=context();entry.hidden=!c;if(header)header.hidden=!c||hasActiveWorkout()!==true;if(dialog.open&&!valid(epoch)){closeView();return}if(dialog.open&&!busy&&renderedActive!==null&&renderedActive!==(hasActiveWorkout()===true))void refresh(epoch)}
  function button(parent,label,fn,n,v,primary=false){
   const b=el('button',label,primary?'btn':'btn secondary');b.type='button';
   b.addEventListener('click',()=>{if(valid(n)&&rendered===v&&!busy)void fn()});parent.append(b);return b;
@@ -56,6 +64,7 @@ export function mountConnectedSessionHub({document,entryParent,getIdentity,getLi
     p.append(list);button(p,'Back to invitations',()=>refresh(n),n,v);return;
    }
    if(!valid(n))return;
+   notice=({finished:'Your shared completion is confirmed.',closed:'Shared session closed.',departed:'You left the shared session. Personal training remains available.',cancelled:'Invitation cancelled.',released:'Unresolved join released.', 'partner-active':'Your partner is still training. Close the session after they finish.', 'refresh-required':'Session changed. Review and retry explicitly.', 'not-cancelled':'Invitation could not be cancelled. Refresh to check the session.', 'review-required':'Local membership requires review.'})[result?.status]||'';
    await load(n);
   }catch{
    if(valid(n)){status.textContent='Request not confirmed. Refresh before continuing.';error.textContent='Check your current workout and refresh before retrying.';const v=++rendered;button(body,'Refresh',()=>refresh(n),n,v)}
@@ -66,14 +75,26 @@ export function mountConnectedSessionHub({document,entryParent,getIdentity,getLi
   const [pending,lobbies,guest,dropins]=await Promise.all([flow.prestart.inspect(t),flow.prestart.list(t),flow.guest.inspect(t),flow.guest.list(t)]);
   if(!valid(n))return;
   const active=hasActiveWorkout()===true;renderedActive=active;
+  const live=flow.live?await flow.live.inspect(t):null;
+  if(!valid(n))return;
+  // Independent terminal lists: an inaccessible membership must not hide
+  // an unrelated saved completion or cause an automatic retry.
+  let terminals=[],unavailable=false;
+  if(flow.live){
+   const reads=await Promise.allSettled([flow.finish.pending(t),flow.close.pending(t),flow.departure.pending(t),flow.cancellation.inspect(t)]);
+   if(!valid(n))return;
+   terminals=reads.map(x=>x.status==='fulfilled'?x.value:[]);
+   unavailable=reads.some(x=>x.status==='rejected');
+  }
   let peers=[],plans=[];
-  if(!active&&pending.status==='ready'&&!lobbies.length&&guest.status==='ready'&&!dropins.length){
+  if((!active||live?.workoutId&&!live.recovery)&&pending.status==='ready'&&!lobbies.length&&guest.status==='ready'&&!dropins.length){
    peers=await flow.prestart.candidates(t);if(!valid(n))return;
    plans=readPlans(t);if(!Array.isArray(plans))throw Error('Plans unavailable');
   }
   if(!valid(n))return;
   body.replaceChildren();const v=++rendered;
   status.textContent=active?'Your personal workout is active.':'Train together, at your own pace.';
+  if(notice)body.append(el('p',notice));
   button(body,'Refresh',()=>refresh(n),n,v);
   if(onFriends)button(body,'Friends',()=>{closeView();onFriends()},n,v);
   const recovery=section('Pending recovery');
@@ -90,6 +111,35 @@ export function mountConnectedSessionHub({document,entryParent,getIdentity,getLi
    if(!active&&guest.status!=='join-release-pending')button(recovery,'Recover join',run(()=>flow.guest.retry(t,guest.operationId)),n,v);
    if(['prepared','sending','join-release-pending'].includes(guest.status))button(recovery,'Release unresolved join',run(()=>flow.guest.release(t,guest.operationId)),n,v);
   }else recovery.append(el('p',guest.status==='review-required'?'An existing shared operation needs review.':'No unresolved invitation or join.'));
+  if(live){
+   const current=section('Live workout');
+   const s=live.session;
+   if(s?.status==='confirmed'){
+    current.append(el('p',s.role==='host'?'Hosting shared workout':s.role==='editor'?'Shared workout · Editor':'Shared workout · Participant'));
+    current.append(el('p',({active:'Partner joined.',finished:'Partner finished.',left:'Partner left.',pending:'Invitation pending.',declined:'Invitation declined.',expired:'Invitation expired.',ended:'Invitation ended.'})[s.peerStatus]||'Partner status unknown.'));
+    if(s.changesAvailable||s.needsReview)current.append(el('p','Shared changes require review. Your personal progress stays local.'));
+   }else if(s?.status==='unconfirmed')current.append(el('p','Partner status not confirmed. Refresh to check.'));
+   else if(active&&!live.recovery&&pending.status==='ready'&&guest.status==='ready'&&!lobbies.length&&!dropins.length&&peers.length){
+    const partner=select(current,'Invite workout partner',peers.map(p=>({value:p.publicId,label:'@'+p.handle})));
+    button(current,'Invite to current workout',run(()=>flow.host.invite(t,live.workoutId,partner.value)),n,v,true);
+   }else if(active)current.append(el('p','Personal workout stays available.'));
+   const e=live.recovery;
+   if(e?.kind==='promote'&&e.workoutId===live.workoutId&&['prepared','sending','received','committing'].includes(e.status))button(current,'Recover host invitation',run(()=>flow.host.retry(t,e.workoutId,e.operationId)),n,v);
+   if(e?.kind==='prestart'&&e.status==='committing')button(current,'Recover shared launch',run(()=>flow.prestart.attach(t,e.lobbyId)),n,v);
+   if(e?.kind==='join'&&e.status==='committing'&&active)button(current,'Recover joined workout',run(()=>flow.guest.retry(t,e.operationId)),n,v);
+   const [finishes=[],closes=[],departures=[],cancels=[]]=terminals;
+   const completion=section('Shared session recovery');
+   if(unavailable)completion.append(el('p','Some recovery actions are unavailable. Refresh to check.'));
+   if(!finishes.length&&!closes.length&&!departures.length&&!cancels.length)completion.append(el('p','No pending session actions.'));
+   for(const e of finishes)button(completion,'Confirm shared completion',run(()=>flow.finish.reconcile(t,e.operationId)),n,v,true);
+   for(const e of closes)button(completion,'Close shared session',run(()=>flow.close.reconcile(t,e.operationId)),n,v,true);
+   for(const e of departures)button(completion,e.status==='departing'?'Retry departure':'Leave shared session',async()=>{
+    if(document.defaultView?.confirm('Leave the shared session? Your personal training is kept.')===true&&valid(n)&&rendered===v)await perform(n,()=>flow.departure.leave(t,e.operationId));
+   },n,v);
+   for(const e of cancels)button(completion,e.status==='cancel-pending'?'Retry host cancellation':'Cancel host invitation',async()=>{
+    if(document.defaultView?.confirm('Cancel this invitation?')===true&&valid(n)&&rendered===v)await perform(n,()=>flow.cancellation.cancel(t,e.operationId));
+   },n,v);
+  }
   const invites=section('Workout invitations');
   if(!lobbies.length&&!dropins.length)invites.append(el('p','No current invitations.'));
   for(const l of lobbies){
@@ -128,9 +178,9 @@ export function mountConnectedSessionHub({document,entryParent,getIdentity,getLi
   }
  }
  function refresh(n=epoch){return perform(n,async()=>{})}
- function open(){if(disposed||dialog.open||busy)return false;const c=context();if(!c)return false;opened=c;epoch++;entry.setAttribute('aria-expanded','true');dialog.showModal();void refresh(epoch);return true}
- entry.addEventListener('click',open);close.addEventListener('click',closeView);dialog.addEventListener('cancel',e=>{e.preventDefault();closeView()});
+ function open(){if(disposed||dialog.open||busy)return false;const c=context();if(!c)return false;opened=c;epoch++;entry.setAttribute('aria-expanded','true');header?.setAttribute('aria-expanded','true');dialog.showModal();void refresh(epoch);return true}
+ entry.addEventListener('click',open);header?.addEventListener('click',open);close.addEventListener('click',closeView);dialog.addEventListener('cancel',e=>{e.preventDefault();closeView()});
  dialog.addEventListener('close',()=>{if(!dialog.open&&opened)closeView()});
  const unsubscribe=subscribe(changed);changed();
- return Object.freeze({open,refreshView:changed,close(){if(disposed)return;closeView();disposed=true;unsubscribe();entry.remove();dialog.remove();style.remove()}});
+ return Object.freeze({open,refreshView:changed,close(){if(disposed)return;closeView();disposed=true;unsubscribe();entry.remove();header?.remove();dialog.remove();style.remove()}});
 }
