@@ -1,6 +1,6 @@
 // Guarded development UI; Friends only when explicitly enabled. No live-session controls.
 // Profile/workspace authority belongs to the controller, not the DOM.
-export function mountConnectedOnboarding({runtime,app,onSignIn=()=>{}}){
+export function mountConnectedOnboarding({runtime,app,onSignIn=()=>{},onSessions=null}){
  if(!runtime?.events||!app?.status||typeof app.viewContext!=='function')throw Error('Onboarding controller required');
  const home=document.getElementById('home');
  if(!home||document.getElementById('connectedOnboardingEntry'))throw Error('Connected entry unavailable');
@@ -123,7 +123,14 @@ export function mountConnectedOnboarding({runtime,app,onSignIn=()=>{}}){
    button(body,'Disable Connected',()=>run(()=>app.participation(false)));
    if(app.friends?.available()){
     button(body,'Manage friends',()=>{if(allowed()){friendPanel=true;void perform(()=>app.friends.open())}},'btn');
-    body.append(el('p','Workout invitations are not enabled in this development build.','mini'));
+    if(app.sessions&&typeof onSessions==='function')button(body,'Open shared workouts',()=>{
+     if(!allowed())return;
+     const openedForSessions=actor();closeView();
+     // The runtime must refresh profile authority and bind the journal
+     // before opening a new view. Never reuse the onboarding render.
+     void onSessions().then(ok=>{if(!ok&&!disposed&&!dialog.open&&actor()===openedForSessions)open()}).catch(()=>{});
+    },'btn');
+    else body.append(el('p','Workout invitations are not enabled in this development build.','mini'));
    }else{
    const search=el('form');search.append(el('h3','Find people'));
    const username=field(search,'Find by username','connectedLookupUsername');
