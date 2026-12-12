@@ -27,5 +27,20 @@ export function prepareOfflineLabSources({capacitor,cloud,auth,updater,native}){
  // environment rather than accidentally reusing existing credentials.
  native=replace(native,"const signingEnabled = process.env.SWOLE_CAT_ENABLE_SIGNING === '1';","if(Object.keys(process.env).some(k=>k.startsWith('SWOLE_CAT_SIGNING_')&&process.env[k])||process.env.SWOLE_CAT_ENABLE_SIGNING==='1')throw Error('Normal signing forbidden in offline Lab rehearsal');\nconst signingEnabled=false;");
  native=replace(native,"let manifest=await readFile(manifestUrl,'utf8');\nif(!manifest.includes(`android:scheme=\"${ANDROID_AUTH_SCHEME}\"`)){","let manifest=await readFile(manifestUrl,'utf8');\nif(manifest.includes('REQUEST_INSTALL_PACKAGES')||manifest.includes('SwoleCatUpdateReceiver')||manifest.includes('"+NORMAL+"'))throw Error('Fresh isolated Android tree required');\nif(/android:allowBackup=\"[^\"]*\"/.test(manifest))manifest=manifest.replace(/android:allowBackup=\"[^\"]*\"/g,'android:allowBackup=\"false\"');else manifest=manifest.replace('<application','<application android:allowBackup=\"false\"');\nif(!manifest.includes(`android:scheme=\"${ANDROID_AUTH_SCHEME}\"`)){");
+ // Refuse a mismatched native project before the normal configurator
+ // writes Gradle, manifest, or generated Java files.
+ native=replace(native,"let gradle = await readFile(gradleUrl, 'utf8');",`let gradle = await readFile(gradleUrl, 'utf8');
+for(const key of ['namespace','applicationId']){
+ const values=[...gradle.matchAll(new RegExp('\\\\b'+key+'\\\\s+["\\\']([^"\\\']+)["\\\']','g'))].map(m=>m[1]);
+ if(values.length!==1||values[0]!=='${LAB}')throw Error('Unexpected Lab native package');
+}
+if(gradle.includes('signingConfigs')||gradle.includes('applicationIdSuffix'))throw Error('Fresh unsigned Lab Gradle project required');
+const initialManifest=await readFile(manifestUrl,'utf8');
+if(initialManifest.includes('REQUEST_INSTALL_PACKAGES')||initialManifest.includes('SwoleCatUpdateReceiver')||initialManifest.includes('${NORMAL}'))throw Error('Fresh isolated Android tree required');
+const javaRoot=new URL('../android/app/src/main/java/',import.meta.url);
+const activityUrl=await findFileRecursive(javaRoot,'MainActivity.java');
+if(!activityUrl)throw Error('Missing Lab activity');
+const initialActivity=await readFile(activityUrl,'utf8');
+if(!initialActivity.includes('package ${LAB};')||initialActivity.includes('SwoleCatUpdater')||await findFileRecursive(javaRoot,'SwoleCatUpdaterPlugin.java')||await findFileRecursive(javaRoot,'SwoleCatUpdateReceiver.java'))throw Error('Fresh isolated Lab activity required');`);
  return {capacitor:config,cloud,auth,updater,native};
 }
