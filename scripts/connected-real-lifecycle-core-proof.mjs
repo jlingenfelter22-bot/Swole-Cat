@@ -229,8 +229,38 @@ async function prestartProof(actorG,actorH){
  assert.equal(ar.connectedLocalProof.association.role,'host');assert.equal(br.connectedLocalProof.association.role,'participant');
  assert.notEqual(ar.connectedLocalProof.association.remoteWorkoutId,br.connectedLocalProof.association.remoteWorkoutId);
  assert.equal((await h.prestart.attach(t,started.lobbyId)).workoutId,ar.id);
+ stage='prestart durable editing';
+ // Exercise actual provider grant, edit, receipt replay and revoke through
+ // the same guarded lifecycle used by the application. No raw SQL writes.
+ const permission=await h.permissions.inspect(t);assert.equal(permission.role,'participant');
+ const command={operationId:permission.operationId,revision:permission.revision,participantId:permission.participantId,allow:true};
+ lostRoute='workout_command';await assert.rejects(h.permissions.change(t,command),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
+ const grantSent=requests.at(-1);
+ await a.reopen();h=a.flow();t=a.identity();
+ assert.equal((await h.permissions.retry(t,started.lobbyId)).status,'permission-confirmed');assert.deepEqual(requests.at(-1),grantSent);
+ for(const [dev,reps] of [[a,'9'],[b,'8']]){dev.w.updateSet(0,0,'reps',reps);dev.w.toggleSet(0,0);dev.w.stopRestTimer()}
+ const personal=[read(a.w),read(b.w)];
+ const draft=await g.edits.observe(u),change={type:'targets',slotId:slots[0].slotId,workingSets:4,min:8,max:12};
+ lostRoute='workout_command';await assert.rejects(g.edits.submit(u,draft.draftId,change),{code:'UNCONFIRMED'});assert.equal(lostRoute,null);
+ const editSent=requests.at(-1);
+ await b.reopen();g=b.flow();u=b.identity();
+ assert.equal((await g.edits.retry(u,started.lobbyId)).status,'shared-edit-confirmed');assert.deepEqual(requests.at(-1),editSent);
+ for(const [i,dev,flow,actor] of [[0,a,h,t],[1,b,g,u]]){
+  assert.deepEqual(read(dev.w).activeWorkout.exercises,personal[i].activeWorkout.exercises);
+  const p=await flow.review.observe(actor);assert.equal(p.status,'review-required');
+  assert.equal((await flow.review.decide(actor,p.reviewId,'accept')).status,'applied');
+  const after=read(dev.w);assert.equal(after.activeWorkout.exercises[0].sets.length,personal[i].activeWorkout.exercises[0].sets.length+1);
+  assert.deepEqual(after.activeWorkout.exercises[0].sets.slice(0,-1),personal[i].activeWorkout.exercises[0].sets);
+  assert.deepEqual(after.sessions,personal[i].sessions);assert.deepEqual(after.routines,personal[i].routines);
+ }
+ const openDraft=await g.edits.observe(u),revoke=await h.permissions.inspect(t);assert.equal(revoke.role,'editor');
+ assert.equal((await h.permissions.change(t,{operationId:revoke.operationId,revision:revoke.revision,participantId:revoke.participantId,allow:false})).status,'permission-confirmed');
+ const beforeDenied=requests.filter(x=>x.route==='workout_command').length;
+ await assert.rejects(g.edits.submit(u,openDraft.draftId,{...change,workingSets:5}),/Shared editing unavailable/);
+ assert.equal(requests.filter(x=>x.route==='workout_command').length,beforeDenied);
+ console.log('CONNECTED_REAL_JS_DURABLE_EDITING_PASS');
  stage='prestart completion';
- for(const dev of [a,b]){dev.w.toggleSet(0,0);dev.w.stopRestTimer();dev.w.finalizeWorkout(false)}
+ for(const dev of [a,b]){dev.w.stopRestTimer();dev.w.finalizeWorkout(false)}
  assert.equal((await h.finish.reconcile(t,started.lobbyId)).status,'finished');
  assert.equal((await h.close.reconcile(t,started.lobbyId)).status,'partner-active');
  assert.equal((await g.finish.reconcile(u,started.lobbyId)).status,'finished');
