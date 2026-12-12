@@ -22,6 +22,7 @@ for(const change of [
  {...replacement,newSlotId:'s2'},{...replacement,exerciseId:'unknown'},{...replacement,exerciseId:'hold'},{...replacement,notes:'private'},
  {type:'grant_editor',participantId:'member-b'}
 ])assert.throws(()=>draft.build(change,'op'));
+const timed=structuredClone(input);timed.full.snapshot.slots[0]={...slot('s1','hold'),measurement:'duration',loadType:'bodyweight',min:10000,max:20000};assert.throws(()=>createSharedEditDraft(timed).build({type:'targets',slotId:'s1',workingSets:4,min:10000,max:20000},'op'),/measurement unsupported/);
 const stale=structuredClone(input);stale.roster.revision=8;assert.throws(()=>createSharedEditDraft(stale),/Refresh/);
 const foreign=structuredClone(input);foreign.context.remoteWorkoutId='other';assert.throws(()=>createSharedEditDraft(foreign),/unavailable/);
 const guest=structuredClone(input);guest.full.snapshot.viewer.role='participant';guest.roster.roster[0].role='participant';assert.throws(()=>createSharedEditDraft(guest),/unavailable/);
