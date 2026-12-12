@@ -36,7 +36,7 @@ export function mountConnectedSessionHub({document,entryParent,getIdentity,getLi
  }
  function section(label){const s=el('section');s.append(el('h3',label));body.append(s);return s}
  function select(parent,label,items){
-  const l=el('label',label),n=el('select');n.setAttribute('aria-label',label);
+  const l=el('label',label),n=el('select');n.setAttribute('aria-label',label);n.dataset.appSelectNative='1';
   for(const item of items){const o=el('option',item.label);o.value=item.value;n.append(o)}
   l.append(n);parent.append(l);return n;
  }
