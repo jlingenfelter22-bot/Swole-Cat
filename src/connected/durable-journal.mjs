@@ -2,6 +2,7 @@
 // integration. Durable records are owner scoped; one selected workspace
 // per installation. All writes serialize in a single readwrite transaction.
 import {validatePlanSlot} from './measurement.mjs';
+import {validateCommand} from './command-contract.mjs';
 const clone=structuredClone;
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_:-]{1,180}$/.test(x);
 const exact=(o,ks)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===ks.length&&ks.every(k=>Object.hasOwn(o,k));
@@ -183,6 +184,7 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    return transact(t,row=>{
     const p=operation(row,op);
     if(p.status!=='attached'||!hostIntent(p.intent)||p.cancelRequested||p.departureRequested||!p.localWorkoutId||!p.receipt||!exact(c,['version','sessionId','operationId','expectedRevision','type','payload'])||c.version!==1||!['grant_editor','revoke_editor'].includes(c.type)||c.sessionId!==p.receipt.sessionId||!uuid(c.operationId)||!Number.isSafeInteger(c.expectedRevision)||c.expectedRevision<1||c.expectedRevision>=Number.MAX_SAFE_INTEGER-1||!exact(c.payload,['participantId'])||!uuid(c.payload.participantId)||c.payload.participantId===p.receipt.participantId)fail('Invalid permission reservation');
+    if(p.structureCommand)fail('Recover existing shared edit first');
     if(p.permissionCommand&&stable(p.permissionCommand)!==stable(c))fail('Permission command already reserved');
     p.permissionCommand=c;return p;
    });
@@ -196,6 +198,31 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    const p=operation(row,op);
    if(p.status!=='attached'||p.cancelRequested||p.departureRequested||!p.permissionCommand||stable(p.permissionCommand)!==stable(command))fail('Permission reservation changed');
    delete p.permissionCommand;return p;
+  }),
+  // Durable outgoing shared structure commands. Role authorization belongs
+  // to fresh authenticated reads and server transaction, not journal claims.
+  // A pending structure or permission edit blocks a second shared edit,
+  // but never blocks ordinary local save, completion, cancellation or exit.
+  reserveStructure:(t,op,command)=>{
+   const c=clone(command);
+   validateCommand(c);
+   return transact(t,row=>{
+    const p=operation(row,op);
+    if(p.status!=='attached'||p.cancelRequested||p.departureRequested||p.joinCancelRequested||!p.localWorkoutId||!p.receipt||!['replace_slot','reorder_slots','change_targets'].includes(c.type)||c.sessionId!==p.receipt.sessionId||!uuid(c.operationId)||c.expectedRevision<1||c.expectedRevision>=Number.MAX_SAFE_INTEGER-1)fail('Invalid shared edit reservation');
+    if(p.permissionCommand)fail('Recover existing permission command first');
+    if(p.structureCommand&&stable(p.structureCommand)!==stable(c))fail('Shared edit already reserved');
+    p.structureCommand=c;return p;
+   });
+  },
+  confirmStructure:(t,op,command,receipt)=>transact(t,row=>{
+   const p=operation(row,op),c=p.structureCommand;
+   if(p.status!=='attached'||p.cancelRequested||p.departureRequested||p.joinCancelRequested||!c||stable(c)!==stable(command)||!exact(receipt,['operationId','acceptedRevision','planRevision','resultCode'])||receipt.operationId!==c.operationId||receipt.acceptedRevision!==c.expectedRevision+1||!Number.isSafeInteger(receipt.planRevision)||receipt.planRevision<1||receipt.planRevision>=receipt.acceptedRevision||receipt.resultCode!=='accepted')fail('Shared edit receipt mismatch');
+   delete p.structureCommand;return p;
+  }),
+  rejectStaleStructure:(t,op,command)=>transact(t,row=>{
+   const p=operation(row,op);
+   if(p.status!=='attached'||p.cancelRequested||p.departureRequested||p.joinCancelRequested||!p.structureCommand||stable(p.structureCommand)!==stable(command))fail('Shared edit reservation changed');
+   delete p.structureCommand;return p;
   }),
   // Completion is separate from promotion/join. Persist exact finish
   // command before sending; only authenticated terminal evidence closes it.
