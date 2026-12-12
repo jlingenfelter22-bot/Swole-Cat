@@ -13,13 +13,16 @@ const fail=m=>{throw Error(m)};
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const hostIntent=p=>p.kind==='promote'||(p.kind==='prestart'&&p.role==='host');
 function request(r){return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
-export async function openConnectedJournal({indexedDB,name='swolecat-connected-proof-v1',getIdentity}){
+export async function openConnectedJournal({indexedDB,name='swolecat-connected-proof-v1',getIdentity,workspace=null}){
  if(!indexedDB||typeof getIdentity!=='function')fail('Storage and identity required');
+ const scope=workspace===null?null:clone(workspace);
+ const validScope=x=>exact(x,['ownerId','deviceId','lineageId'])&&Object.values(x).every(id);
+ if(scope!==null&&!validScope(scope))fail('Invalid workspace lineage');
  const opening=indexedDB.open(name,1);
  opening.onupgradeneeded=()=>opening.result.createObjectStore('journal');
  const db=await request(opening);
  db.onversionchange=()=>db.close();
- const guard=t=>{if(!valid(t)||!same(t,getIdentity()))fail('Stale owner context')};
+ const guard=t=>{if(!valid(t)||!same(t,getIdentity())||scope&&scope.ownerId!==t.ownerId)fail('Stale owner context')};
  // All reads and writes use the same transaction scope. Selection changes
  // fence other connections, including A/B/A. No await external work inside.
  async function transact(t,fn,{bind=false,expectedSelection=null}={}){
@@ -37,9 +40,21 @@ export async function openConnectedJournal({indexedDB,name='swolecat-connected-p
    const row=await request(store.get(key))||{ownerId:t.ownerId,revision:0,operations:[]};
    guard(t);
    if(row.ownerId!==t.ownerId||!Array.isArray(row.operations)||!Number.isSafeInteger(row.revision)||row.revision<0||row.revision>=Number.MAX_SAFE_INTEGER)fail('Invalid journal');
+   const priorScope=row.workspace??null;
+   if(priorScope!==null&&(!validScope(priorScope)||priorScope.ownerId!==t.ownerId))fail('Invalid journal workspace lineage');
+   if(!scope&&priorScope)fail('Verified workspace lineage required');
+   if(scope&&stable(priorScope)!==stable(scope)){
+    if(!bind)fail('Journal workspace lineage changed');
+    // Never adopt unresolved operations from a replaced workspace, even
+    // for the same authenticated owner. Preserve all old evidence.
+    if(row.prestartInvite||row.prestartCancelRequested||row.operations.some(e=>e.status!=='closed'))fail('Previous workspace has unresolved shared operations');
+   }
    if(bind){
     if(!same(t,selected)&&!(selected==null&&expectedSelection===null)&&!same(selected,expectedSelection))fail('Workspace binding conflict');
     // Explicit user/account lifecycle bind. Never automatic on retry.
+    if(scope&&stable(priorScope)!==stable(scope)){
+     row.workspace=clone(scope);row.revision++;guard(t);await request(store.put(row,key));
+    }
     await request(store.put(t,'selection'));result=clone(row);
    }else{
     const before=stable(row);result=fn(row);
