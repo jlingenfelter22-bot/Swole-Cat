@@ -19,13 +19,13 @@ export function createGuardedSessionRuntime({profile,assertWriter,isEnabled=()=>
  function current(){const t=identity();if(!same(bound,t)){if(bound)invalidate();return null}return t}
  async function activate(){
   if(closed||busy)return false;
-  busy=true;let candidate=null;
+  busy=true;let candidate=null;const ticket=epoch;
   try{
    // Explicit activation must refresh server profile authority first.
    const before=profile.getIdentity();
    if(!before||isEnabled()!==true)return false;
    assertWriter();
-   if(!await profile.flow.refresh()||!same(before,profile.getIdentity()))return false;
+   if(!await profile.flow.refresh()||ticket!==epoch||!same(before,profile.getIdentity()))return false;
    const t=identity();if(!t)return false;
    if(same(bound,t)&&flow)return true;
    if(bound)invalidate();
