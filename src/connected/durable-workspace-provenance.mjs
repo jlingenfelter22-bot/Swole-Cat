@@ -62,10 +62,28 @@ export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-c
    return {ownerId:r.ownerId,bindingId:r.bindingId,environmentId,verified:true,transitioning:false};
   }catch{drop();return null}
  }
+ // A new-format interrupted ordinary write contains the already-reviewed
+ // root and both possible committed digests. Never replay the private write.
+ // Recover metadata only, and never activate a binding here.
+ function recoverInterruptedSave(){
+  if(closed||blocked||reviewing||saving)return false;
+  try{
+   assertWriter();const raw=storage.getItem(storageKey);if(raw===null)return false;
+   const pending=JSON.parse(raw);
+   if(!exact(pending,['version','status','prior','nextDigest'])||pending.version!==2||pending.status!=='pending-ordinary-save'||!valid(pending.prior)||!digest(pending.nextDigest))return false;
+   const f=localFacts(),prior=pending.prior;
+   if(!f||!['ownerId','deviceId','environmentId','lineageId'].every(k=>f[k]===prior[k])||![prior.snapshotDigest,pending.nextDigest].includes(f.snapshotDigest))return false;
+   drop();const ticket=epoch,next={...prior,snapshotDigest:f.snapshotDigest,continuity:true};
+   if(storage.getItem(storageKey)!==raw||ticket!==epoch||!same(f,localFacts()))return false;
+   storage.setItem(storageKey,JSON.stringify(next));
+   return ticket===epoch&&same(f,localFacts())&&JSON.stringify(stored())===JSON.stringify(next);
+  }catch{return false}
+ }
  // Startup restore is explicit and independently rechecks persisted
  // evidence; a matching receipt alone cannot open the gate.
  async function confirm(mode){
   if(closed||blocked||reviewing||saving)throw unavailable();
+  if(mode==='resume')recoverInterruptedSave();
   const f=facts();if(!f)throw unavailable();
   drop();const ticket=epoch;reviewing=true;signal();
   try{
@@ -97,7 +115,7 @@ export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-c
  // startup resume blocked until independently reviewed again.
  function canContinueOrdinary(){
   if(closed||blocked||reviewing||saving)return false;
-  try{const f=localFacts(),r=stored();return !!f&&!!r&&same(f,r)}catch{return false}
+  try{recoverInterruptedSave();const f=localFacts(),r=stored();return !!f&&!!r&&same(f,r)}catch{return false}
  }
  function saveOrdinary(nextSnapshotDigest,write){
   if(!digest(nextSnapshotDigest)||typeof write!=='function'||saving||reviewing)throw unavailable();
@@ -107,7 +125,7 @@ export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-c
   const before=getFacts(),prior=stored(),ticket=epoch;
   if(!before||!same(before,prior))throw unavailable();
   const next={...prior,snapshotDigest:nextSnapshotDigest,...(continuing?{continuity:true}:{})};
-  const pending=JSON.stringify({version:1,status:'pending-ordinary-save',bindingId:prior.bindingId,previousDigest:prior.snapshotDigest,nextDigest:nextSnapshotDigest});
+  const pending=JSON.stringify(continuing?{version:2,status:'pending-ordinary-save',prior,nextDigest:nextSnapshotDigest}:{version:1,status:'pending-ordinary-save',bindingId:prior.bindingId,previousDigest:prior.snapshotDigest,nextDigest:nextSnapshotDigest});
   saving=true;
   try{
    assertWriter();
@@ -149,7 +167,7 @@ export function createDurableWorkspaceProvenance({storage,storageKey='swolecat-c
  events.addEventListener('connectedWorkspace:invalidated',invalidate);
  events.addEventListener('connectedWorkspace:transition',transitionChanged);
  return Object.freeze({
-  read,review:()=>confirm('review'),resume:()=>confirm('resume'),invalidate,canContinueOrdinary,saveOrdinary,
+  read,review:()=>confirm('review'),resume:()=>confirm('resume'),invalidate,recoverInterruptedSave,canContinueOrdinary,saveOrdinary,
   close(){if(closed)return;closed=true;drop();events.removeEventListener('identity:changed',identityChanged);events.removeEventListener('connectedWorkspace:invalidated',invalidate);events.removeEventListener('connectedWorkspace:transition',transitionChanged);signal()}
  });
 }
