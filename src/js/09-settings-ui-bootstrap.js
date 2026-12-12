@@ -374,14 +374,19 @@ function uid(){return 'id_'+Date.now().toString(36)+Math.random().toString(36).s
 function esc(s){return String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function escAttr(s){return esc(s)}
 
+// The guarded document may close before its recovery adapter mounts.
+// Do not manufacture a fresh timestamp-only save in that interval. A
+// genuinely pending local edit still flushes; ordinary builds are unchanged.
+function flushWorkoutOnDocumentExit(){
+ if(pendingStateSave)flushPendingStateSave();
+ else if(state.activeWorkout&&(!swoleCatCoreWriterGuard||SwoleCatRuntime.getService('connectedWorkspaceLifecycle')))saveActiveWorkout();
+}
 document.addEventListener('visibilitychange',()=>{
- if(document.visibilityState==='hidden'){
-   if(pendingStateSave)flushPendingStateSave();
-   else if(state.activeWorkout)saveActiveWorkout();
- }else if(state.activeWorkout)requestWakeLock();
+ if(document.visibilityState==='hidden')flushWorkoutOnDocumentExit();
+ else if(state.activeWorkout)requestWakeLock();
 });
-window.addEventListener('pagehide',()=>{if(pendingStateSave)flushPendingStateSave();else if(state.activeWorkout)saveActiveWorkout()});
-window.addEventListener('beforeunload',()=>{if(pendingStateSave)flushPendingStateSave();else if(state.activeWorkout)saveActiveWorkout()});
+window.addEventListener('pagehide',flushWorkoutOnDocumentExit);
+window.addEventListener('beforeunload',flushWorkoutOnDocumentExit);
 const sourceRuntimeMode=!!document.querySelector('script[src^="./src/"]');
 if('serviceWorker' in navigator&&!isNativeApp()&&!sourceRuntimeMode){
  let swRefreshing=false;
