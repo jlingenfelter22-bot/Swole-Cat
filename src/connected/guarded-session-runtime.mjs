@@ -45,7 +45,7 @@ export function createGuardedSessionRuntime({profile,assertWriter,isEnabled=()=>
  }
  return Object.freeze({
   activate,getIdentity:current,getLifecycle(){return current()?flow:null},available:()=>!!current(),
-  flagChanged(){if(!identity()||!same(bound,identity()))invalidate()},
+  invalidate,flagChanged(){if(!identity()||!same(bound,identity()))invalidate()},
   close(){if(closed)return;closed=true;invalidate()}
  });
 }
