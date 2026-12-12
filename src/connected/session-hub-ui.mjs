@@ -36,7 +36,7 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
  const same=(a,b)=>!!a&&!!b&&a.ownerId===b.ownerId&&a.generation===b.generation;
  function context(){try{if(canUse()!==true)return null;const t=getIdentity(),flow=getLifecycle();return t&&flow?{t:{...t},flow}:null}catch{return null}}
  function valid(n){const c=context();return !disposed&&dialog.open&&n===epoch&&c&&opened&&same(c.t,opened.t)&&c.flow===opened.flow}
- function closeView(){epoch++;rendered++;opened=null;renderedActive=null;body.replaceChildren();error.textContent='';status.textContent='';entry.setAttribute('aria-expanded','false');header?.setAttribute('aria-expanded','false');notice='';if(dialog.open)dialog.close()}
+ function closeView(){opened?.flow.review?.invalidate();epoch++;rendered++;opened=null;renderedActive=null;body.replaceChildren();error.textContent='';status.textContent='';entry.setAttribute('aria-expanded','false');header?.setAttribute('aria-expanded','false');notice='';if(dialog.open)dialog.close()}
  function changed(){const c=context();entry.hidden=!c;if(header)header.hidden=!c||hasActiveWorkout()!==true;if(dialog.open&&!valid(epoch)){closeView();return}if(dialog.open&&!busy&&renderedActive!==null&&renderedActive!==(hasActiveWorkout()===true))void refresh(epoch)}
  function button(parent,label,fn,n,v,primary=false){
   const b=el('button',label,primary?'btn':'btn secondary');b.type='button';
@@ -48,12 +48,22 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
   for(const item of items){const o=el('option',item.label);o.value=item.value;n.append(o)}
   l.append(n);parent.append(l);return n;
  }
- async function perform(n,fn,{preview=false}={}){
+ async function perform(n,fn,{preview=false,review=false}={}){
   if(!valid(n)||busy)return;
   busy=true;rendered++;body.replaceChildren();error.textContent='';status.textContent='Checking Connected…';
   try{
    const result=await fn();
    if(!valid(n))return;
+   if(review&&result?.status==='review-required'){
+    const v=++rendered;status.textContent='Review shared changes';const p=section('Proposed shared exercise plan');
+    p.append(el('p','Review the new targets and order. Completed sets and personal history are preserved.'));
+    const list=el('ul');
+    for(const s of result.slots){const factor=s.measurement==='reps'?1:1000,unit=s.measurement==='reps'?'reps':s.measurement==='duration'?'seconds':'meters';list.append(el('li',exerciseName(s.exerciseId)+' · '+s.workingSets+' sets · '+s.min/factor+' to '+s.max/factor+' '+unit))}
+    p.append(list);const {t,flow}=opened;
+    button(p,'Accept shared changes',()=>perform(n,()=>flow.review.decide(t,result.reviewId,'accept')),n,v,true);
+    button(p,'Keep my personal plan',()=>perform(n,()=>flow.review.decide(t,result.reviewId,'decline')),n,v);
+    button(p,'Back without deciding',()=>{flow.review.invalidate();return refresh(n)},n,v);return;
+   }
    if(preview){
     busy=false;const v=++rendered;status.textContent='Workout preview';const p=section('Shared exercise plan'),list=el('ul');
     for(const s of result.slots){
@@ -64,7 +74,7 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
     p.append(list);button(p,'Back to invitations',()=>refresh(n),n,v);return;
    }
    if(!valid(n))return;
-   notice=({finished:'Your shared completion is confirmed.',closed:'Shared session closed.',departed:'You left the shared session. Personal training remains available.',cancelled:'Invitation cancelled.',released:'Unresolved join released.', 'partner-active':'Your partner is still training. Close the session after they finish.', 'refresh-required':'Session changed. Review and retry explicitly.', 'not-cancelled':'Invitation could not be cancelled. Refresh to check the session.', 'review-required':'Local membership requires review.'})[result?.status]||'';
+   notice=({applied:'Shared changes applied. Personal progress preserved.',declined:'Shared changes declined. Your personal plan was kept.',current:'Your shared plan is current.',finished:'Your shared completion is confirmed.',closed:'Shared session closed.',departed:'You left the shared session. Personal training remains available.',cancelled:'Invitation cancelled.',released:'Unresolved join released.', 'partner-active':'Your partner is still training. Close the session after they finish.', 'refresh-required':'Session changed. Review and retry explicitly.', 'not-cancelled':'Invitation could not be cancelled. Refresh to check the session.', 'review-required':'Local membership requires review.'})[result?.status]||'';
    await load(n);
   }catch{
    if(valid(n)){status.textContent='Request not confirmed. Refresh before continuing.';error.textContent='Check your current workout and refresh before retrying.';const v=++rendered;button(body,'Refresh',()=>refresh(n),n,v)}
@@ -118,6 +128,7 @@ export function mountConnectedSessionHub({document,entryParent,workoutHeader=nul
     current.append(el('p',s.role==='host'?'Hosting shared workout':s.role==='editor'?'Shared workout · Editor':'Shared workout · Participant'));
     current.append(el('p',({active:'Partner joined.',finished:'Partner finished.',left:'Partner left.',pending:'Invitation pending.',declined:'Invitation declined.',expired:'Invitation expired.',ended:'Invitation ended.'})[s.peerStatus]||'Partner status unknown.'));
     if(s.changesAvailable||s.needsReview)current.append(el('p','Shared changes require review. Your personal progress stays local.'));
+    if(flow.review&&s.sessionStatus==='active'&&!s.needsReview&&live.recovery?.status==='attached')button(current,'Review shared plan',run(()=>flow.review.observe(t),{review:true}),n,v);
    }else if(s?.status==='unconfirmed')current.append(el('p','Partner status not confirmed. Refresh to check.'));
    else if(active&&!live.recovery&&pending.status==='ready'&&guest.status==='ready'&&!lobbies.length&&!dropins.length&&peers.length){
     const partner=select(current,'Invite workout partner',peers.map(p=>({value:p.publicId,label:'@'+p.handle})));
