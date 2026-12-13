@@ -205,3 +205,51 @@ jobs:
         run: node scripts/connected-guarded-session-browser-proof.mjs
       - name: Test credential-bound HTTP and two-browser core integration
         run: python scripts/connected-http-transport-proof.py
+
+  native-lock-candidate:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact Connected head without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+      - name: Test candidate inspector
+        run: node scripts/connected-native-lock-inspection-stress.mjs
+      - name: Resolve candidate without installing packages or running lifecycle scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d "$RUNNER_TEMP/connected-lock.XXXXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/home"
+          cp package.json "$stage/package.json"
+          npm_bin="$(command -v npm)"
+          node_bin="$(command -v node)"
+          source_sha="$(git rev-parse HEAD)"
+          (
+            cd "$stage"
+            env -i PATH="$PATH" HOME="$stage/home" CI=true \
+              "$npm_bin" install --package-lock-only --ignore-scripts --no-audit --no-fund \
+              --registry=https://registry.npmjs.org --userconfig=/dev/null --globalconfig=/dev/null
+            test ! -e node_modules
+          )
+          cmp package.json "$stage/package.json"
+          test ! -e package-lock.json
+          "$node_bin" dev/connected/native-lock-inspection.mjs "$stage/package.json" "$stage/package-lock.json" "$stage/report.json" "$source_sha"
+          out="$RUNNER_TEMP/connected-native-lock-review"
+          mkdir "$out"
+          cp "$stage/package-lock.json" "$stage/report.json" "$out/"
+      - name: Upload unapproved dependency lock candidate for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-native-lock-review
+          path: ${{ runner.temp }}/connected-native-lock-review/
+          if-no-files-found: error
+          retention-days: 14
