@@ -118,9 +118,29 @@ export async function rehearseNativeGeneration(evidenceDir){
   const copied=await regularTree(path(app+'/src/main/assets/public'));
   for(const [name,hash] of Object.entries(assets))if(copied[name]!==hash)throw Error('Native web asset digest mismatch');
   if(!isDeepStrictEqual(await regularTree(path('www')),assets))throw Error('Web inputs changed during native generation');
+  // Record the actual generated Gradle/JDK/SDK requirements before any
+  // compilation is authorized. Read files only; do not launch the wrapper.
+  const wrapper=await text('android/gradle/wrapper/gradle-wrapper.properties');
+  const distribution=wrapper.split(/\r?\n/).filter(line=>line.startsWith('distributionUrl='));
+  if(distribution.length!==1)throw Error('Unexpected Gradle distribution declaration');
+  const distributionUrl=distribution[0].slice('distributionUrl='.length).replaceAll('\\:',':');
+  if(!/^https:\/\/services\.gradle\.org\/distributions\/gradle-[0-9]+(?:\.[0-9]+){1,2}-(?:bin|all)\.zip$/.test(distributionUrl))throw Error('Unexpected Gradle distribution URL');
+  const wrapperChecksum=wrapper.split(/\r?\n/).filter(line=>line.startsWith('distributionSha256Sum='));
+  if(wrapperChecksum.length>1||wrapperChecksum.some(line=>!/^distributionSha256Sum=[a-f0-9]{64}$/.test(line)))throw Error('Invalid Gradle distribution checksum declaration');
+  const variables=await text('android/variables.gradle');
+  const sdk={};
+  for(const field of ['minSdkVersion','compileSdkVersion','targetSdkVersion']){
+   const matches=[...variables.matchAll(new RegExp('^\\s*'+field+'\\s*=\\s*([0-9]+)\\s*$','gm'))];
+   if(matches.length!==1)throw Error('Unexpected SDK requirement: '+field);
+   sdk[field]=Number(matches[0][1]);
+  }
+  const buildGradle=await text('android/build.gradle');
+  const agp=[...buildGradle.matchAll(/com\.android\.tools\.build:gradle:([0-9]+(?:\.[0-9]+){1,2})['"]/g)];
+  if(agp.length!==1)throw Error('Unexpected Android Gradle plugin declaration');
+  const toolchain=Object.freeze({distributionUrl,distributionSha256Sum:wrapperChecksum[0]?.split('=')[1]??null,wrapperJarSha256:digest(await readFile(path('android/gradle/wrapper/gradle-wrapper.jar'))),wrapperScriptSha256:digest(await readFile(path('android/gradlew'))),androidGradlePlugin:agp[0][1],...sdk,rootBuildSha256:digest(buildGradle),appBuildSha256:digest(gradle),variablesSha256:digest(variables),compileAuthorized:false});
   const nativeConfig=JSON.parse(await text(app+'/src/main/assets/capacitor.config.json'));
   if(nativeConfig.appId!==id||nativeConfig.server?.url||nativeConfig.server?.hostname!=='localhost'||nativeConfig.server?.androidScheme!=='https')throw Error('Native packaged config mismatch');
-  return Object.freeze({applicationId:id,lockSha256:verified.lockSha256,bundleSha256:web.bundleSha256,verifiedAssets:Object.keys(assets).length,capacitorVersion:cli.version,nativeProjectGenerated:true,gradleCompiled:false,apkBuilt:false,artifactRetained:false,connectedMounted:false});
+  return Object.freeze({applicationId:id,lockSha256:verified.lockSha256,bundleSha256:web.bundleSha256,verifiedAssets:Object.keys(assets).length,capacitorVersion:cli.version,toolchain,nativeProjectGenerated:true,gradleCompiled:false,apkBuilt:false,artifactRetained:false,connectedMounted:false});
  });
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
