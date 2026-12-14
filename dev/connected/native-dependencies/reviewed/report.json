@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "sourceCommit": "8725e149c0d168b9d7b7f87ed54bbe2dd54efff2",
+  "packageSha256": "ab91e28a6f1b4e59205b4139c41b242acbbbcdbc664e504cb0813fa4b74f4052",
+  "lockSha256": "bb25346730b81618e502a2f5dedd685d97451e7e646f29ba2aaa85edcacdb066",
+  "directDependencies": 10,
+  "lockedPackages": 100,
+  "optionalPackages": 0,
+  "legacyIntegrity": 0,
+  "packagesWithInstallScripts": 0,
+  "reviewRequired": true,
+  "installed": false,
+  "artifactApproved": false
+}
