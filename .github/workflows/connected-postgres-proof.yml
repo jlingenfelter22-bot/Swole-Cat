@@ -193,6 +193,8 @@ jobs:
         run: node scripts/connected-unsigned-compile-gate-stress.mjs
       - name: Test locked retained Lab approval without creating an APK
         run: node scripts/connected-retained-lab-gate-stress.mjs
+      - name: Test retained Lab CI evidence reader without network or credentials
+        run: python3 scripts/connected-retained-lab-ci-evidence-stress.py
       - name: Test read-only Maven artifact inventory
         run: node scripts/connected-android-maven-inventory-stress.mjs
       - name: Test offline core saves and saved routine projection
