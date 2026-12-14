@@ -62,6 +62,9 @@ try{
  assert.equal(complete.metadata.deviceApproved,false);
  assert.deepEqual((await readdir(p.output)).sort(),['SwoleCat-Connected-Lab.apk','retained-lab-report.json'].sort());
  assert.deepEqual(JSON.parse(await readFile(complete.report,'utf8')),complete.metadata);
+ await assert.rejects(()=>finalizeVerifiedLabArtifact(p),/report already exists/);
+ assert.deepEqual(await readFile(complete.apk),bytes);
+ assert.deepEqual(JSON.parse(await readFile(complete.report,'utf8')),complete.metadata);
  const locked=await dirs('locked');
  await assert.rejects(()=>exportVerifiedLabArtifact({...fixture,...locked,approval:{...fixture.approval,approvedForArtifactRetention:false}}),/authorization locked/);
  await absent(join(locked.outputParent,'connected-lab-retained'));
@@ -94,7 +97,7 @@ try{
  const identity=await dirs('identity');
  await assert.rejects(()=>exportVerifiedLabArtifact({...fixture,...identity,buildIdentity:{...fixture.buildIdentity,sourceCommit:fixture.approval.reviewedCommit}}),/build identity differs/);
  await absent(join(identity.outputParent,'connected-lab-retained'));
- console.log('CONNECTED_RETAINED_LAB_EXPORT_FIXTURES_PASS synthetic=true cases=9');
+ console.log('CONNECTED_RETAINED_LAB_EXPORT_FIXTURES_PASS synthetic=true cases=10');
 }finally{await rm(sandbox,{recursive:true,force:true});}
 const {rehearseNativeGeneration}=await import('../dev/connected/offline-native-generation.mjs');
 await assert.rejects(()=>rehearseNativeGeneration('/nonexistent-evidence',{compile:true,sign:true,collectMaven:true,verificationMetadata:'/nonexistent-xml',retainLabArtifact:{outputParent:'/nonexistent-output',reviewedRun}}),/Retained Lab build locked/);
