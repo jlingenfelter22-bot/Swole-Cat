@@ -1,0 +1,38 @@
+# D233 Retained Connected Lab APK acceptance
+
+Status: candidate preparation only. No retained build, install or device approval is authorized by this document.
+
+## First artifact scope
+
+- Separate package: com.jlingenfelter.swolecat.connectedlab; label: Swole Cat Connected Lab.
+- Offline-only bootstrap; provider origin, publishable key and Google client ID remain null. Connected remains unmounted and disabled.
+- No updater, backup, production app signing key, hosted migration or release channel.
+- First retained artifact is a disposable-signer smoke APK, not an update-compatible release. The private key is discarded. A later APK signed with another key cannot update it. Do not migrate test data into it; remove only the exact Lab package after confirming that any Lab-only data may be lost.
+- Retain only signed APK plus minimal verification report, in an access-controlled Actions artifact with short retention. No keystore, passwords, raw environment, Gradle cache or ordinary application package. Never publish through the normal updater or release system.
+- Use a separate explicit retention gate after repaired D231 and D232 dual CI success. The build must repeat the strict compile/sign pipeline, confirm exact reviewed unsigned APK and inventory, verify signed package/callback/backup/updater isolation, nine assets, alignment and v2/v3 signatures, then copy the APK while still inside the disposable stage. Verify copied bytes against the report and clean the stage. No implicit device approval.
+
+## Evidence required before first installation
+
+Record the exact source commit and CI run/job, SHA-256 and byte count of the retained signed APK, certificate SHA-256, strict verification success, pinned inventory and unsigned APK digests, package identity and all signed-content checks. Independently download the retained artifact and compare its bytes, signer and manifest to the evidence. If any check differs, stop. Separate human authorization is required before installation.
+
+## Physical device smoke sequence (after explicit approval)
+
+| Test | Expected result |
+| --- | --- |
+| Existing app safety | Testing and Beta remain installed and unchanged. Never uninstall, clear or update those packages. |
+| Install Lab | Exact Lab package installs alongside existing app, unique label visible. Stop if Android reports a package conflict. |
+| Cold launch offline | Launch succeeds in airplane mode, no login required, Connected disabled. |
+| Ordinary workout | Create a disposable routine, log sets, finish workout and verify history. |
+| Restart persistence | Close and relaunch, confirm the same Lab-only history and no changes to ordinary app data. |
+| Isolation | No normal updater prompt, no hosted credentials, no cloud sync or Connected session. |
+| Rollback | With tester consent, uninstall only the Lab package; existing apps and their data remain intact. |
+
+Record Android version, device model (optional), exact artifact digest, test outcomes and any reproducible failure. Do not include account credentials or personal workout data in the report. Offline smoke success does not approve live OAuth, Connected sessions, a persistent signing key, or Beta deployment.
+
+## Following gate
+
+Only after the offline device acceptance is reviewed: provision an independently isolated provider, review its schema and policies and tester allowlist, configure exact Lab callback, then prove OAuth and two-device session behavior. Persistent Lab signing and update continuity are separate decisions. No production provider writes or release approval.
+
+## D232 observed combined-signing evidence and D233 local fixtures
+
+D232 exact b9d6f5f1a747977464e425ac582d580549ec0b67: provider run 49409778052 PASS, cumulative run 49409778045 initial strict job 152083467610 PASS on attempt 1, permanent four-file evidence PASS, exact inventory and unsigned APK digest reproduced. Signed APK 3699017 bytes, SHA-256 a1de5e9237e9585aa88358959f87b6c982c10c7979f7a7505f2e024dbbe83e85; certificate SHA-256 287a48fa5b08abf3fc4f2bdeb461ec5cf6773de77cf1a759ce35c4fd4c66a4dc. v2/v3, alignment, content and nine assets verified; key and APK discarded, no device approval. Combined report gate PASS. Fresh upstream job 152083467560 failed 870/871; downloaded artifact 16816529687 identifies kotlin-compiler-embeddable-2.2.20.jar HTTP 301, no checksum mismatch established. Targeted rerun requested, no redirects enabled. D233 local Node fixtures executed successfully: one synthetic positive and 41 rejected cases, with exact Git blobs 798039c7bdc7216845698762d451fe788b1126dd and f6a282f5d233b6026202de2e83c2f1aeae895f5b. This is a structural authorization gate only, not proof of actual CI authenticity or retention; real approval, trusted CI evidence retrieval, and byte-copy implementation remain separate. D233 stays isolated until D232 exact dual green.
