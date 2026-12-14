@@ -59,7 +59,7 @@ export async function rehearseNativeGeneration(evidenceDir){
   // output or source text. This preserves fail-closed behavior and avoids
   // printing inherited settings, credentials or generated source.
   const knownErrors=[
-   'Unexpected Lab native package','Fresh unsigned Lab Gradle project required',
+   'Unexpected Lab native package','Unexpected Lab native version declaration','Fresh unsigned Lab Gradle project required',
    'Fresh isolated Android tree required','Missing Lab activity',
    'Fresh isolated Lab activity required','Normal signing forbidden in offline Lab rehearsal',
    'Could not find versionCode in android/app/build.gradle',
@@ -97,6 +97,14 @@ export async function rehearseNativeGeneration(evidenceDir){
    const lines=beforeGradle.split(/\\r?\\n/).filter(line=>new RegExp('^\\\\s*'+key+'\\\\b').test(line));
    return [key,{count:lines.length,assignment:lines.some(line=>line.includes('='))}];
   }));
+  const tokens=Object.fromEntries(['namespace','applicationId','versionCode','versionName'].map(key=>{
+   const matches=[...beforeGradle.matchAll(new RegExp('\\b'+key+'\\b','g'))];
+   return [key,matches.map(m=>{
+    const after=beforeGradle.slice(m.index+key.length).trimStart();
+    return {literal: /^["'0-9]/.test(after),assignment:after.startsWith('='),method:after.startsWith('('),labLiteral:after.slice(0,100).includes(plan.applicationId)};
+   })];
+  }));
+  console.log('CONNECTED_NATIVE_TEMPLATE_TOKENS',JSON.stringify({length:beforeGradle.length,lines:beforeGradle.split(/\r?\n/).length,tokens}));
   const beforeManifest=await text('android/app/src/main/AndroidManifest.xml');
   console.log('CONNECTED_NATIVE_TEMPLATE_SHAPE',JSON.stringify({fields,signingConfigs:beforeGradle.includes('signingConfigs'),applicationIdSuffix:beforeGradle.includes('applicationIdSuffix'),activityClosingTag:beforeManifest.includes('</activity>'),legacyUpdaterPermission:beforeManifest.includes('REQUEST_INSTALL_PACKAGES')}));
   run(process.execPath,['scripts/configure-android.mjs'],'Lab Android configuration');
