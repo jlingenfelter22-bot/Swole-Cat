@@ -37,6 +37,7 @@ const sandbox=await mkdtemp(join(await realpath(tmpdir()),'connected-export-fixt
 const bytes=Buffer.from('synthetic signed APK bytes');
 const digest=createHash('sha256').update(bytes).digest('hex');
 const fixture=structuredClone(evidence);
+fixture.buildIdentity={sourceCommit:'e'.repeat(40),runId:555,runAttempt:1,job:'retain-offline-lab'};
 fixture.report.compilation.signing.signedApkSha256=digest;
 fixture.report.compilation.signing.signedApkBytes=bytes.length;
 async function dirs(label){
@@ -56,6 +57,7 @@ try{
  await rm(positive.stage,{recursive:true});
  const complete=await finalizeVerifiedLabArtifact(p);
  assert.equal(complete.metadata.stageCleanupVerified,true);
+ assert.deepEqual(complete.metadata.buildIdentity,fixture.buildIdentity);
  assert.equal(complete.metadata.keyExported,false);
  assert.equal(complete.metadata.deviceApproved,false);
  assert.deepEqual((await readdir(p.output)).sort(),['SwoleCat-Connected-Lab.apk','retained-lab-report.json'].sort());
@@ -89,7 +91,10 @@ try{
  await writeFile(changedExport.apk,Buffer.alloc(bytes.length));
  await assert.rejects(()=>finalizeVerifiedLabArtifact(changedExport),/bytes differ/);
  await absent(changedExport.output);
- console.log('CONNECTED_RETAINED_LAB_EXPORT_FIXTURES_PASS synthetic=true cases=8');
+ const identity=await dirs('identity');
+ await assert.rejects(()=>exportVerifiedLabArtifact({...fixture,...identity,buildIdentity:{...fixture.buildIdentity,sourceCommit:fixture.approval.reviewedCommit}}),/build identity differs/);
+ await absent(join(identity.outputParent,'connected-lab-retained'));
+ console.log('CONNECTED_RETAINED_LAB_EXPORT_FIXTURES_PASS synthetic=true cases=9');
 }finally{await rm(sandbox,{recursive:true,force:true});}
 const {rehearseNativeGeneration}=await import('../dev/connected/offline-native-generation.mjs');
 await assert.rejects(()=>rehearseNativeGeneration('/nonexistent-evidence',{compile:true,sign:true,collectMaven:true,verificationMetadata:'/nonexistent-xml',retainLabArtifact:{outputParent:'/nonexistent-output',reviewedRun}}),/Retained Lab build locked/);
