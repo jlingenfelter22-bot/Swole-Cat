@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "sourceCommit": "33c49116f9eb3f66d62072cac2e7d2f4d48d76e2",
+  "sourceRun": 49318710799,
+  "inventorySha256": "08ef58ef6c3731a93ee798cab76329a60de2cecccbdf34933d64318036c99078",
+  "artifactsMatched": 871,
+  "publisherApproval": false,
+  "releaseApproved": false,
+  "strictBuildValidated": false,
+  "files": {
+    "candidate.json": "a4b154d59382c92083dc1bcf1ab46ebd1a6740284d8f9dd29709e2f5b72d402b",
+    "review.json": "be5e9dbc4307509ed7f3bcea0a05bb9da0f2b6714f79f299a48cc5af7370f23d",
+    "verification-metadata.xml": "14a73df5ef2b6808a64efc33abe3f7c5f17d0bd39e12ce4c9f5db28db41dca8d"
+  }
+}
