@@ -55,16 +55,51 @@ export async function rehearseNativeGeneration(evidenceDir){
   // POSIX isolated CI only. No ambient credentials, npm config or signing.
   if(process.platform!=='linux')throw Error('Native generation rehearsal requires Linux CI');
   const env={PATH:dirname(process.execPath)+':/usr/bin:/bin',HOME:path('home'),CI:'true',npm_config_cache:path('npm-cache'),npm_config_userconfig:path('user.npmrc'),npm_config_globalconfig:path('global.npmrc'),npm_config_registry:'https://registry.npmjs.org',npm_config_ignore_scripts:'true'};
-  const run=(command,args)=>{const result=spawnSync(command,args,{cwd:stage,env,encoding:'utf8',timeout:180000,maxBuffer:4*1024*1024});if(result.error||result.status!==0)throw Error('Native rehearsal subprocess failed: '+args[0]);};
-  run('npm',['ci','--ignore-scripts','--no-audit','--no-fund']);
+  // Report fixed configurator error categories, never arbitrary subprocess
+  // output or source text. This preserves fail-closed behavior and avoids
+  // printing inherited settings, credentials or generated source.
+  const knownErrors=[
+   'Unexpected Lab native package','Fresh unsigned Lab Gradle project required',
+   'Fresh isolated Android tree required','Missing Lab activity',
+   'Fresh isolated Lab activity required','Normal signing forbidden in offline Lab rehearsal',
+   'Could not find versionCode in android/app/build.gradle',
+   'Could not find versionName in android/app/build.gradle',
+   'package.json is missing version','package.json swoleCat.androidVersionCode must be a positive integer',
+   'Could not find MainActivity closing tag in AndroidManifest.xml',
+   'Could not find generated MainActivity.java',
+   'Could not determine Android package from MainActivity.java',
+   'Could not safely register SwoleCatSecureStoragePlugin in MainActivity'
+  ];
+  const run=(command,args,label)=>{
+   const result=spawnSync(command,args,{cwd:stage,env,encoding:'utf8',timeout:180000,maxBuffer:4*1024*1024});
+   if(result.error||result.status!==0){
+    const diagnostic=String(result.stderr||'');
+    const known=knownErrors.find(e=>diagnostic.includes('Error: '+e));
+    const type=diagnostic.match(/(?:^|\\n)(SyntaxError|ReferenceError|TypeError|RangeError|Error):/);
+    const fsCode=diagnostic.match(/code: '(ENOENT|EACCES|ENOTDIR|EISDIR)'/);
+    const detail=known||type?.[1]||fsCode?.[1]||'unclassified';
+    throw Error('Native rehearsal subprocess failed: '+label+'; status='+String(result.status)+'; diagnostic='+detail);
+   }
+   console.log('CONNECTED_NATIVE_STEP_PASS',label);
+  };
+  run('npm',['ci','--ignore-scripts','--no-audit','--no-fund'],'locked npm install');
   if(digest(await readFile(path('package-lock.json')))!==verified.lockSha256)throw Error('Installed lock changed');
   const cli=JSON.parse(await text('node_modules/@capacitor/cli/package.json'));
   if(cli.version!=='8.7.1'||cli.bin?.cap!=='./bin/capacitor'&&cli.bin?.cap!=='bin/capacitor')throw Error('Unexpected installed Capacitor CLI');
   const entry=path('node_modules/@capacitor/cli/bin/capacitor');
   const assets=await regularTree(path('www'));
-  run(process.execPath,[entry,'add','android']);
-  run(process.execPath,[entry,'sync','android']);
-  run(process.execPath,['scripts/configure-android.mjs']);
+  run(process.execPath,[entry,'add','android'],'Capacitor Android add');
+  run(process.execPath,[entry,'sync','android'],'Capacitor Android sync');
+  // Inspect only structural flags of the real generated template. Do
+  // not infer a package identifier from a partial text match.
+  const beforeGradle=await text('android/app/build.gradle');
+  const fields=Object.fromEntries(['namespace','applicationId','versionCode','versionName'].map(key=>{
+   const lines=beforeGradle.split(/\\r?\\n/).filter(line=>new RegExp('^\\\\s*'+key+'\\\\b').test(line));
+   return [key,{count:lines.length,assignment:lines.some(line=>line.includes('='))}];
+  }));
+  const beforeManifest=await text('android/app/src/main/AndroidManifest.xml');
+  console.log('CONNECTED_NATIVE_TEMPLATE_SHAPE',JSON.stringify({fields,signingConfigs:beforeGradle.includes('signingConfigs'),applicationIdSuffix:beforeGradle.includes('applicationIdSuffix'),activityClosingTag:beforeManifest.includes('</activity>'),legacyUpdaterPermission:beforeManifest.includes('REQUEST_INSTALL_PACKAGES')}));
+  run(process.execPath,['scripts/configure-android.mjs'],'Lab Android configuration');
   const app='android/app',id=plan.applicationId;
   const gradle=await text(app+'/build.gradle'),manifest=await text(app+'/src/main/AndroidManifest.xml'),strings=await text(app+'/src/main/res/values/strings.xml');
   const java=app+'/src/main/java/'+id.replaceAll('.','/');
