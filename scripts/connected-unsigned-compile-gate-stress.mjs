@@ -1,7 +1,7 @@
 // Test the actual compile gate, not a Gradle invocation or device approval.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {verifyCompileGate,compileDisposableUnsignedLab} from '../dev/connected/offline-android-compile.mjs';
+import {verifyCompileGate,compileDisposableUnsignedLab,inspectApkBadging} from '../dev/connected/offline-android-compile.mjs';
 const read=async p=>JSON.parse(await readFile(new URL('../dev/connected/'+p,import.meta.url),'utf8'));
 const approval=await read('android-compile-approval.json'),plan=await read('device-lab-plan.json');
 const fields=['distributionUrl','wrapperJarSha256','wrapperScriptSha256','rootBuildSha256','appBuildSha256','variablesSha256','androidGradlePlugin','minSdkVersion','compileSdkVersion','targetSdkVersion'];
@@ -34,3 +34,20 @@ for(const override of [
 await assert.rejects(()=>compileDisposableUnsignedLab({...evidence,javaHome:null,androidSdk:null}),/Explicit Java and Android SDK required/);
 await assert.rejects(()=>compileDisposableUnsignedLab({...evidence,plan:{...plan,approvedForDeviceBuild:true}}),/gate locked/);
 console.log('CONNECTED_UNSIGNED_COMPILE_GATE_PASS (synthetic evidence only)');
+
+// Actual AAPT2 field names, including legacy SDK output.
+const modern=["package: name='"+plan.applicationId+"' versionCode='149'","minSdkVersion:'24'","targetSdkVersion:'36'","application-label:'"+plan.appName+"'"].join('\n');
+const legacy=modern.replace('minSdkVersion:','sdkVersion:');
+for(const text of [modern,legacy])assert(Object.values(inspectApkBadging(text,plan,approval).checks).every(Boolean));
+for(const text of [
+ modern.replace("minSdkVersion:'24'","minSdkVersion:'23'"),
+ modern.replace("minSdkVersion:'24'",''),
+ modern+"\nsdkVersion:'24'",
+ modern+"\nminSdkVersion:'25'",
+ modern.replace("minSdkVersion:'24'","minSdkVersion:'24' junk"),
+ modern.replace("minSdkVersion:'24'","minSdkVersion:'240'"),
+ modern.replace(plan.applicationId,'com.jlingenfelter.swolecat.testing'),
+ modern.replace(plan.appName,'Swole Cat Testing'),
+ modern+"\nuses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'"
+])assert(Object.values(inspectApkBadging(text,plan,approval).checks).some(v=>!v));
+console.log('CONNECTED_APK_BADGING_PARSER_PASS (fixture only)');
