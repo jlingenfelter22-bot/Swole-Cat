@@ -40,7 +40,7 @@ async function regularTree(dir,base=dir){
  }
  return out;
 }
-export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=false,javaHome,androidSdk}={}){
+export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=false,javaHome,androidSdk,collectMaven=false}={}){
  const read=p=>readFile(join(root,p));
  const approval=JSON.parse(await read('dev/connected/native-generation-approval.json'));
  if(approval.approvedForOfflineGeneration!==true)throw Error('Native generation approval locked');
@@ -133,7 +133,7 @@ export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=f
   const {compileDisposableUnsignedLab}=await import('./offline-android-compile.mjs');
   const compileApproval=JSON.parse(await read('dev/connected/android-compile-approval.json'));
   const signingApproval=sign?JSON.parse(await read('dev/connected/android-signing-rehearsal-approval.json')):null;
- const compilation=await compileDisposableUnsignedLab({stage,generation,approval:compileApproval,plan,javaHome,androidSdk,assets,env,signingApproval});
+ const compilation=await compileDisposableUnsignedLab({stage,generation,approval:compileApproval,plan,javaHome,androidSdk,assets,env,signingApproval,collectMaven});
   return Object.freeze({...generation,gradleCompiled:true,apkBuilt:true,compilation});
 
  });
@@ -143,6 +143,15 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
  if(!evidenceDir)throw Error('Expected reviewed evidence directory');
  const mode=process.argv[3];
  if(mode!==undefined&&mode!=='--compile-unsigned'&&mode!=='--rehearse-signing')throw Error('Unexpected native mode');
- const report=await rehearseNativeGeneration(resolve(evidenceDir),{compile:mode!==undefined,sign:mode==='--rehearse-signing',javaHome:process.env.JAVA_HOME,androidSdk:process.env.ANDROID_HOME});
- console.log(mode==='--rehearse-signing'?'CONNECTED_DISPOSABLE_SIGNING_REHEARSAL_PASS':mode?'CONNECTED_UNSIGNED_COMPILE_REHEARSAL_PASS':'CONNECTED_NATIVE_GENERATION_REHEARSAL_PASS',JSON.stringify(report));
+ const inventoryPath=process.argv[4];
+ if(inventoryPath&&!mode)throw Error('Maven inventory requires compile mode');
+ const report=await rehearseNativeGeneration(resolve(evidenceDir),{compile:mode!==undefined,sign:mode==='--rehearse-signing',javaHome:process.env.JAVA_HOME,androidSdk:process.env.ANDROID_HOME,collectMaven:!!inventoryPath});
+ let summary=report;
+ if(inventoryPath){
+  const {maven,...compilation}=report.compilation;
+  if(!maven)throw Error('Expected Maven inventory missing');
+  await writeFile(resolve(inventoryPath),JSON.stringify(maven,null,2)+'\n',{flag:'wx',mode:0o600});
+  summary={...report,compilation:{...compilation,maven:{artifactCount:maven.artifactCount,inventorySha256:maven.inventorySha256,independentlyVerified:false}}};
+ }
+ console.log(mode==='--rehearse-signing'?'CONNECTED_DISPOSABLE_SIGNING_REHEARSAL_PASS':mode?'CONNECTED_UNSIGNED_COMPILE_REHEARSAL_PASS':'CONNECTED_NATIVE_GENERATION_REHEARSAL_PASS',JSON.stringify(summary));
 }
