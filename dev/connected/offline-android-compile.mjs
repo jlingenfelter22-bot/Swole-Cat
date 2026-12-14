@@ -76,7 +76,7 @@ export function inspectMergedManifest(tree,plan){
  const checks={package:!!root&&literal(root.attrs.filter(a=>a.name==='package'),plan.applicationId),backupDisabled,callback:callbacks.length===1,legacyExcluded:!/REQUEST_INSTALL_PACKAGES|SwoleCatUpdateReceiver|com\.jlingenfelter\.swolecat\.testing/.test(tree)};
  return {checks,observed:{applicationCount:apps.length,backupCount:backups.length,backupFormat:backups.length!==1?'missing-or-duplicate':backupDisabled?'explicit-false':/^(?:true|\(type 0x12\)0x[fF]{8})$/.test(backups[0].value)?'explicit-true':'unrecognized',mainActivityCount:activities.length,callbackCount:callbacks.length,elementCount:nodes.length}};
 }
-export async function compileDisposableUnsignedLab({stage,generation,approval,plan,javaHome,androidSdk,assets,env}){
+export async function compileDisposableUnsignedLab({stage,generation,approval,plan,javaHome,androidSdk,assets,env,signingApproval=null}){
  verifyCompileGate({approval,generation,plan});
  if(!javaHome||!androidSdk||!isAbsolute(javaHome)||!isAbsolute(androidSdk))throw Error('Explicit Java and Android SDK required');
  const android=join(stage,'android'),sdk=join(androidSdk,'build-tools',approval.buildTools);
@@ -129,5 +129,14 @@ export async function compileDisposableUnsignedLab({stage,generation,approval,pl
   const bytes=run('/usr/bin/unzip',['-p',apk,'assets/public/'+name],{binary:true}).stdout;
   if(sha(bytes)!==digest)throw Error('Packaged asset mismatch');
  }
- return Object.freeze({apkSha256:sha(await readFile(apk)),apkBytes:(await lstat(apk)).size,applicationId:plan.applicationId,javaVersion,mergedManifestVerified:true,assetHashesVerified:Object.keys(assets).length,signatureVerificationRejected:true,artifactRetained:false,deviceApproved:false});
+ const compilation=Object.freeze({apkSha256:sha(await readFile(apk)),apkBytes:(await lstat(apk)).size,applicationId:plan.applicationId,javaVersion,mergedManifestVerified:true,assetHashesVerified:Object.keys(assets).length,signatureVerificationRejected:true,artifactRetained:false,deviceApproved:false});
+ if(signingApproval===null)return compilation;
+ const {rehearseDisposableSigning}=await import('./offline-android-signing.mjs');
+ const signing=await rehearseDisposableSigning({approval:signingApproval,plan,generation,compilation,stage,apk,javaHome,sdk,env:cleanEnv,verifySignedContent:async signed=>{
+  const badging=inspectApkBadging(run(join(sdk,'aapt2'),['dump','badging',signed]).stdout,plan,approval);
+  const manifest=inspectMergedManifest(run(join(sdk,'aapt2'),['dump','xmltree',signed,'--file','AndroidManifest.xml']).stdout,plan);
+  if([...Object.values(badging.checks),...Object.values(manifest.checks)].some(v=>!v))throw Error('Signed APK isolation verification failed');
+  for(const [name,digest] of Object.entries(assets))if(sha(run('/usr/bin/unzip',['-p',signed,'assets/public/'+name],{binary:true}).stdout)!==digest)throw Error('Signed APK asset mismatch');
+ }});
+ return Object.freeze({...compilation,signing});
 }
