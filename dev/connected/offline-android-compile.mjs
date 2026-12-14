@@ -11,6 +11,24 @@ export function verifyCompileGate({approval:a,generation:g,plan:p}){
  if(g.toolchain.distributionSha256Sum!==null&&g.toolchain.distributionSha256Sum!==a.distributionSha256)throw Error('Existing distribution checksum differs');
  return true;
 }
+// AAPT2 changed the minimum SDK field name. Both exact labels are valid,
+// but absence, malformed values, duplicates, or conflicting aliases fail.
+export function inspectApkBadging(badging,plan,approval){
+ const fields=badging.split(/\r?\n/);
+ const read=(prefix,pattern)=>{
+  const lines=fields.filter(line=>prefix.test(line));
+  if(lines.length!==1)return null;
+  return lines[0].match(pattern)?.[1]??null;
+ };
+ const observed={
+  package:read(/^package:/,/^package:\s+name='([a-zA-Z0-9._]{1,200})'(?:\s|$)/),
+  minSdk:read(/^(?:minSdkVersion|sdkVersion):/,/^(?:minSdkVersion|sdkVersion):\s*'([0-9]{1,3})'\s*$/),
+  targetSdk:read(/^targetSdkVersion:/,/^targetSdkVersion:\s*'([0-9]{1,3})'\s*$/),
+  label:read(/^application-label:/,/^application-label:\s*'([a-zA-Z0-9 ._-]{1,100})'\s*$/)
+ };
+ const checks={package:observed.package===plan.applicationId,minSdk:observed.minSdk===String(approval.minSdkVersion),targetSdk:observed.targetSdk===String(approval.targetSdkVersion),label:observed.label===plan.appName,noUpdaterPermission:!badging.includes('REQUEST_INSTALL_PACKAGES')};
+ return {checks,observed};
+}
 export async function compileDisposableUnsignedLab({stage,generation,approval,plan,javaHome,androidSdk,assets,env}){
  verifyCompileGate({approval,generation,plan});
  if(!javaHome||!androidSdk||!isAbsolute(javaHome)||!isAbsolute(androidSdk))throw Error('Explicit Java and Android SDK required');
@@ -44,15 +62,7 @@ export async function compileDisposableUnsignedLab({stage,generation,approval,pl
  if(!(await lstat(apk)).isFile())throw Error('Expected unsigned release APK missing');
  console.log('CONNECTED_UNSIGNED_APK_COMPILED',JSON.stringify({apkBytes:(await lstat(apk)).size,apkSha256:sha(await readFile(apk)),approved:false}));
  const badging=run(join(sdk,'aapt2'),['dump','badging',apk]).stdout;
- const checks={
-  package:badging.includes("package: name='"+plan.applicationId+"'"),
-  minSdk:badging.includes("sdkVersion:'"+approval.minSdkVersion+"'"),
-  targetSdk:badging.includes("targetSdkVersion:'"+approval.targetSdkVersion+"'"),
-  label:badging.includes("application-label:'"+plan.appName+"'"),
-  noUpdaterPermission:!badging.includes('REQUEST_INSTALL_PACKAGES')
- };
- // Report only constrained fields, never arbitrary aapt2 output.
- const observed={package:badging.match(/^package:\s+name='([a-zA-Z0-9._]{1,200})'/m)?.[1]??null,minSdk:badging.match(/^sdkVersion:\s*'([0-9]{1,3})'/m)?.[1]??null,targetSdk:badging.match(/^targetSdkVersion:\s*'([0-9]{1,3})'/m)?.[1]??null,label:badging.match(/^application-label:\s*'([a-zA-Z0-9 ._-]{1,100})'/m)?.[1]??null};
+ const {checks,observed}=inspectApkBadging(badging,plan,approval);
  console.log('CONNECTED_APK_BADGING_CHECKS',JSON.stringify({checks,observed}));
  if(Object.values(checks).some(v=>!v))throw Error('APK badging isolation failed: '+Object.keys(checks).filter(k=>!checks[k]).join(','));
  const manifest=run(join(sdk,'aapt2'),['dump','xmltree',apk,'--file','AndroidManifest.xml']).stdout;
