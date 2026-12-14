@@ -16,5 +16,7 @@
   "compileSdkVersion": 36,
   "targetSdkVersion": 36,
   "javaMajor": 21,
-  "buildTools": "35.0.0"
+  "buildTools": "35.0.0",
+  "javaVersion": "21.0.13",
+  "javaBuild": 9
 }
