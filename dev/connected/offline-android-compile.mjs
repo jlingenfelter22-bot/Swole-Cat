@@ -29,6 +29,18 @@ export function inspectApkBadging(badging,plan,approval){
  const checks={package:observed.package===plan.applicationId,minSdk:observed.minSdk===String(approval.minSdkVersion),targetSdk:observed.targetSdk===String(approval.targetSdkVersion),label:observed.label===plan.appName,noUpdaterPermission:!badging.includes('REQUEST_INSTALL_PACKAGES')};
  return {checks,observed};
 }
+// Keep diagnostics bounded and omit raw URLs, credentials and arbitrary logs.
+// Only retry an explicitly transient transport failure, never a trust or
+// dependency identity failure. The same isolated cache and inputs are reused.
+export function inspectGradleFailure(output){
+ const text=String(output);
+ const http=[...new Set([...text.matchAll(/(?:status code|HTTP(?: error)?)[: ]+([45]\d{2})\b/gi)].map(m=>Number(m[1])))].sort();
+ const hosts=[...new Set([...text.matchAll(/https?:\/\/([a-zA-Z0-9.-]+)(?=[:/ \r\n'"<>]|$)/g)].map(m=>m[1]).filter(h=>['dl.google.com','maven.google.com','repo.maven.apache.org','repo1.maven.org','plugins.gradle.org','services.gradle.org','downloads.gradle.org','github.com','release-assets.githubusercontent.com'].includes(h)))].sort();
+ const coordinates=[...new Set([...text.matchAll(/Could not (?:resolve|find) ((?:[A-Za-z0-9_-]+\.)+[A-Za-z0-9_-]+:[A-Za-z0-9_.-]+:[0-9][A-Za-z0-9_.+-]{0,60})(?=[\s.]|$)/g)].map(m=>m[1].replace(/\.$/,'')))].slice(0,8);
+ const flags={resolution:/Could not (?:resolve|find|download|get resource)/i.test(text),timeout:/Read timed out|Connect timed out|Connection timed out|SocketTimeoutException/i.test(text),connection:/Connection reset|Connection refused|Temporary failure in name resolution/i.test(text),trust:/checksum|certificate|PKIX|SSLHandshake|dependency verification|signature verification|authentication|authorization|unauthorized|forbidden/i.test(text),missing:/Could not find |No matching variant|Could not select/i.test(text)};
+ const transient=flags.resolution&&!flags.trust&&!flags.missing&&!http.some(n=>n!==408&&n!==429&&n<500)&&(flags.timeout||flags.connection||http.some(n=>n===408||n===429||n>=500));
+ return {http,hosts,coordinates,flags,transient};
+}
 export async function compileDisposableUnsignedLab({stage,generation,approval,plan,javaHome,androidSdk,assets,env}){
  verifyCompileGate({approval,generation,plan});
  if(!javaHome||!androidSdk||!isAbsolute(javaHome)||!isAbsolute(androidSdk))throw Error('Explicit Java and Android SDK required');
@@ -57,7 +69,14 @@ export async function compileDisposableUnsignedLab({stage,generation,approval,pl
  await writeFile(wrapper,properties);
  console.log('CONNECTED_COMPILE_INPUTS_PASS',JSON.stringify({javaVersion,gradle:approval.distributionUrl,buildTools:approval.buildTools}));
  // No signing arguments, no gradle init scripts, no persistent caches.
- run('/bin/bash',['./gradlew','--no-daemon','--console=plain',':app:assembleRelease'],{timeout:900000});
+ const gradleArgs=['./gradlew','--no-daemon','--console=plain',':app:assembleRelease'];
+ for(let attempt=1;attempt<=2;attempt++){
+  const result=run('/bin/bash',gradleArgs,{timeout:600000,allowFailure:true});
+  if(result.status===0){console.log('CONNECTED_GRADLE_COMPILE_PASS',JSON.stringify({attempt}));break;}
+  const diagnostic=inspectGradleFailure(String(result.stderr||'')+'\n'+String(result.stdout||''));
+  console.log('CONNECTED_GRADLE_RESOLUTION_DIAGNOSTIC',JSON.stringify({attempt,status:result.status,...diagnostic}));
+  if(attempt===2||!diagnostic.transient)throw Error('Gradle compilation failed; no further retry');
+ }
  const apk=join(android,'app/build/outputs/apk/release/app-release-unsigned.apk');
  if(!(await lstat(apk)).isFile())throw Error('Expected unsigned release APK missing');
  console.log('CONNECTED_UNSIGNED_APK_COMPILED',JSON.stringify({apkBytes:(await lstat(apk)).size,apkSha256:sha(await readFile(apk)),approved:false}));
