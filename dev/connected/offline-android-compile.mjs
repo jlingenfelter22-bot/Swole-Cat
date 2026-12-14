@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 export function verifyCompileGate({approval:a,generation:g,plan:p}){
  if(a?.version!==1||a.approvedForDisposableUnsignedCompile!==true||!/^([a-f0-9]{40})$/.test(a.reviewedGenerationCommit)||!p||p.approvedForDeviceBuild!==false||p.providerOrigin!==null||p.providerPublishableKey!==null||p.googleWebClientId!==null||p.featuresDefaultOff!==true||p.updaterEnabled!==false||p.androidBackupEnabled!==false||g.applicationId!==p.applicationId||g.nativeProjectGenerated!==true||g.gradleCompiled!==false||g.apkBuilt!==false||g.connectedMounted!==false)throw Error('Unsigned compilation gate locked');
- if(a.lockSha256!==g.lockSha256||a.bundleSha256!==g.bundleSha256||a.javaMajor!==21||a.buildTools!=='35.0.0'||!/^([a-f0-9]{64})$/.test(a.distributionSha256))throw Error('Compilation inputs differ');
+ if(a.lockSha256!==g.lockSha256||a.bundleSha256!==g.bundleSha256||a.javaMajor!==21||a.javaVersion!=='21.0.13'||a.javaBuild!==9||a.buildTools!=='35.0.0'||!/^([a-f0-9]{64})$/.test(a.distributionSha256))throw Error('Compilation inputs differ');
  for(const k of ['distributionUrl','wrapperJarSha256','wrapperScriptSha256','rootBuildSha256','appBuildSha256','variablesSha256','androidGradlePlugin','minSdkVersion','compileSdkVersion','targetSdkVersion'])if(a[k]!==g.toolchain?.[k])throw Error('Generated toolchain drift: '+k);
  if(g.toolchain.distributionSha256Sum!==null&&g.toolchain.distributionSha256Sum!==a.distributionSha256)throw Error('Existing distribution checksum differs');
  return true;
@@ -29,7 +29,9 @@ export async function compileDisposableUnsignedLab({stage,generation,approval,pl
  };
  const java=run(join(javaHome,'bin','java'),['-version']);
  const javaVersion=(String(java.stderr)+String(java.stdout)).match(/version "([^"]+)"/)?.[1];
- if(!javaVersion||!javaVersion.startsWith(approval.javaMajor+'.'))throw Error('Unexpected Java version');
+ const javaOutput=String(java.stderr)+'\n'+String(java.stdout);
+ const runtimeBuild=javaOutput.match(/Runtime Environment[^\n]*\(build ([^\s)]+)\)/)?.[1];
+ if(javaVersion!==approval.javaVersion||!runtimeBuild||!new RegExp('^'+approval.javaVersion.replaceAll('.','\\.')+'\\+'+approval.javaBuild+'(?:-LTS)?$').test(runtimeBuild)||!javaOutput.includes('Temurin'))throw Error('Unexpected Java runtime version or vendor');
  for(const f of [join(androidSdk,'platforms','android-'+approval.compileSdkVersion,'android.jar'),join(sdk,'aapt2'),join(sdk,'apksigner')])if(!(await lstat(f)).isFile())throw Error('Required SDK component missing');
  const wrapper=join(android,'gradle/wrapper/gradle-wrapper.properties');
  let properties=await readFile(wrapper,'utf8');
