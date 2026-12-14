@@ -1,0 +1,24 @@
+# D235 private development and public distribution handoff
+
+Decision: prefer separate private development and existing public distribution over encrypted public Lab artifacts. User authorized the architecture direction; repository creation, billing changes, visibility changes and live release cutover have not occurred. Do not push further Connected feature development to the public repository after the private handoff is verified.
+
+## Verified existing dependencies (2026-12-14)
+
+- Existing public repository jlingenfelter22-bot/Swole-Cat must remain reachable. README identifies the live PWA at https://jlingenfelter22-bot.github.io/Swole-Cat/.
+- Main Testing update manifest is https://raw.githubusercontent.com/jlingenfelter22-bot/Swole-Cat/main/updates/testing.json; current manifest version 0.94.1, code 147, points to a release APK in the same repository.
+- Beta updater references https://raw.githubusercontent.com/jlingenfelter22-bot/Swole-Cat/beta/updates/beta.json. Preserve beta branch, public manifests, release assets, package IDs and signing certificates.
+- Observed public main a0fe70a1dba0fbb9a0ae44f85969756d07ac8a92; beta 1a3a04670b1f0bfb991b28d845a6f53ae7ccc2d2; stabilization f509820fbdc7ec640802292ed389d49671381834; Connected cumulative 7039d64c137dd9f4bf691bcbdfba4605cfca7cc4.
+- D234 cumulative 49423644870, provider 49423644826 and locked retention 49423644936 all success: eleven jobs passed; locked workflow skipped artifact generation and upload, zero artifacts. This is not a real retention approval.
+- Optional encrypted delivery prototype stays isolated at 4569113838a54a4b893558e07bf8d7e99cc253ca; do not promote merely to solve public artifact distribution.
+
+## Migration sequence
+
+1. Owner creates an empty separate PRIVATE repository named Swole-Cat-Dev under the same account, no initial README, license or gitignore. Disable Actions in the destination before importing existing workflows. Confirm private visibility and owner; grant ChatGPT GitHub integration access to that repo. No paid plan, visibility change to existing repo or credentials shared in chat.
+2. Copy Git branches and tags with a fresh local bare clone and explicit branch/tag refspecs to the empty private destination, without force or deletion. Verify source/destination branch and tag object IDs, exact four heads above (recheck source if changed), and git fsck. Existing GitHub issues, PRs, Actions runs, artifacts, release assets and secrets are not copied by Git; preserve old public records. Retain existing public release artifacts and updater contracts. Do not copy live deployment credentials, signing keys or production database secrets into the new repo by default.
+3. Before enabling Actions, adapt workflow repository identity, run IDs, branch triggers, artifact access and explicit approval controls to the new private repository. Old public runs remain historical evidence, not new private run approvals. Disable normal publication workflows in the new development repo; review all jobs before enabling them. Keep retention and device gates locked until exact new private validation is successful.
+4. Establish a cost ceiling before enabling private hosted CI. GitHub Free private Actions includes 500 MB artifact storage and a monthly compute allowance (verify current account usage and pricing). Consolidate repetitive proof runs and use local checks where practical; never auto-purchase or authorize overages. If needed, use a dedicated isolated local runner only after reviewing trust boundaries; never run untrusted pull requests on the user's personal machine.
+5. For first offline Lab APK, use private Actions artifact or an isolated local build with the exact reviewed pipeline. Verify private access and artifact hash before separate device approval; no persistent signer or provider credentials yet.
+6. For later public releases, publish only approved built PWA assets, update manifests and signed APKs to the existing public repo. Preserve existing PWA URL and update feed paths. Review exact publish allowlist, release integrity and rollback; public output is inspectable by users. Do not mirror private source or development history back to public.
+7. Validate installed Testing and Beta updates and PWA availability before any release transition. The original public Git history remains public; moving development does not retroactively hide past source or copies. Any future historical source cleanup is a separate deliberate operation, not part of this migration.
+
+Current blocker: available GitHub integration can read/write existing repos but exposes no create-repository action. Owner must create empty private destination and grant access. No visibility, billing, deployment, production database, Testing, Beta or public distribution changes made. D235 handoff is documentation only on isolated branch.
