@@ -330,7 +330,6 @@ jobs:
     timeout-minutes: 12
     permissions:
       contents: read
-      actions: read
     steps:
       - name: Checkout exact Connected head without credentials
         uses: actions/checkout@v4
@@ -341,20 +340,24 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22.23.5"
-      - name: Download exact reviewed minimal dependency candidate
-        uses: actions/download-artifact@v4
-        with:
-          name: connected-minimal-lock-review
-          run-id: 49189688495
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: ${{ runner.temp }}/connected-reviewed-evidence
+      - name: Verify permanently archived reviewed dependency bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dev/connected/native-dependencies/reviewed
+          sha256sum --check <<'EOF'
+          ab91e28a6f1b4e59205b4139c41b242acbbbcdbc664e504cb0813fa4b74f4052  package.json
+          bb25346730b81618e502a2f5dedd685d97451e7e646f29ba2aaa85edcacdb066  package-lock.json
+          1b54620b9e4f59999746a249ec79a54697865cce9d3cc31008edf9b5604ab222  audit.json
+          0bb2ede8eb775b1483909c40e6703973ab330de08ac427621f17eaf9be7b60e7  report.json
+          EOF
       - name: Generate disposable Android project without compiling
         shell: bash
         run: |
           set -euo pipefail
           test ! -e android
           test ! -e package-lock.json
-          node dev/connected/offline-native-generation.mjs "$RUNNER_TEMP/connected-reviewed-evidence" | tee "$RUNNER_TEMP/connected-native-generation-report.txt"
+          node dev/connected/offline-native-generation.mjs "$GITHUB_WORKSPACE/dev/connected/native-dependencies/reviewed" | tee "$RUNNER_TEMP/connected-native-generation-report.txt"
           test ! -e android
           test ! -e package-lock.json
           git diff --exit-code
@@ -372,7 +375,6 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
-      actions: read
     steps:
       - name: Checkout exact Connected head without credentials
         uses: actions/checkout@v4
@@ -394,100 +396,33 @@ jobs:
           test -f "$ANDROID_HOME/platforms/android-36/android.jar"
           test -x "$ANDROID_HOME/build-tools/35.0.0/aapt2"
           test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
-      - name: Download exact reviewed dependency candidate
-        uses: actions/download-artifact@v4
-        with:
-          name: connected-minimal-lock-review
-          run-id: 49189688495
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: ${{ runner.temp }}/connected-reviewed-evidence
-      - name: Compile and inspect disposable unsigned Lab APK
+          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
+      - name: Verify permanently archived reviewed dependency bytes
         shell: bash
         run: |
           set -euo pipefail
-          test ! -e android
-          test ! -e package-lock.json
-          node dev/connected/offline-native-generation.mjs "$RUNNER_TEMP/connected-reviewed-evidence" --compile-unsigned | tee "$RUNNER_TEMP/connected-unsigned-compile-report.txt"
-          test ! -e android
-          test ! -e package-lock.json
-          git diff --exit-code
-      - name: Upload inspection report only, never APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: connected-unsigned-compile-report
-          path: ${{ runner.temp }}/connected-unsigned-compile-report.txt
-          if-no-files-found: error
-          retention-days: 14
-
-  disposable-android-signing-rehearsal:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Checkout exact Connected head without credentials
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - name: Set up reviewed Node toolchain
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22.23.5"
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21.0.13+9.0.LTS"
-      - name: Verify runner SDK components
-        run: |
-          set -euo pipefail
-          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt2"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
-      - name: Download exact reviewed dependency candidate
-        uses: actions/download-artifact@v4
-        with:
-          name: connected-minimal-lock-review
-          run-id: 49189688495
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: ${{ runner.temp }}/connected-reviewed-evidence
-      - name: Export exact reviewed public dependency evidence for permanent repository archival
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/connected-reviewed-evidence"
+          cd dev/connected/native-dependencies/reviewed
           sha256sum --check <<'EOF'
           ab91e28a6f1b4e59205b4139c41b242acbbbcdbc664e504cb0813fa4b74f4052  package.json
           bb25346730b81618e502a2f5dedd685d97451e7e646f29ba2aaa85edcacdb066  package-lock.json
           1b54620b9e4f59999746a249ec79a54697865cce9d3cc31008edf9b5604ab222  audit.json
           0bb2ede8eb775b1483909c40e6703973ab330de08ac427621f17eaf9be7b60e7  report.json
           EOF
-          python3 - <<'PY'
-          import base64
-          from pathlib import Path
-          for name in ('package.json','package-lock.json','audit.json','report.json'):
-              data=base64.b64encode(Path(name).read_bytes()).decode('ascii')
-              parts=[data[i:i+768] for i in range(0,len(data),768)]
-              for i,part in enumerate(parts):
-                  print(f"CONNECTED_REVIEWED_EVIDENCE_B64 {name} {i+1}/{len(parts)} {part}")
-          PY
-      - name: Compile, sign and inspect disposable Lab APK
+      - name: Compile, verify unsigned APK, then rehearse disposable signing
         shell: bash
         run: |
           set -euo pipefail
           test ! -e android
           test ! -e package-lock.json
-          node dev/connected/offline-native-generation.mjs "$RUNNER_TEMP/connected-reviewed-evidence" --rehearse-signing | tee "$RUNNER_TEMP/connected-disposable-signing-report.txt"
+          node dev/connected/offline-native-generation.mjs "$GITHUB_WORKSPACE/dev/connected/native-dependencies/reviewed" --rehearse-signing | tee "$RUNNER_TEMP/connected-disposable-signing-report.txt"
           test ! -e android
           test ! -e package-lock.json
           git diff --exit-code
-      - name: Upload signing inspection report only, never APK or key
+      - name: Upload unsigned and signing proof report only, never APK or key
         uses: actions/upload-artifact@v4
         with:
           name: connected-disposable-signing-report
           path: ${{ runner.temp }}/connected-disposable-signing-report.txt
           if-no-files-found: error
           retention-days: 14
+
