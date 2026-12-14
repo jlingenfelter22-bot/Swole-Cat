@@ -466,3 +466,64 @@ jobs:
           path: ${{ runner.temp }}/connected-maven-upstream-report.json
           if-no-files-found: warn
           retention-days: 14
+
+  maven-strict-rehearsal:
+    needs: maven-upstream-review
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact Connected head without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up reviewed Node toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21.0.13+9.0.LTS"
+      - name: Download exact candidate metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: connected-maven-inventory-candidate
+          path: ${{ runner.temp }}/connected-strict-maven
+      - name: Download exact upstream review
+        uses: actions/download-artifact@v4
+        with:
+          name: connected-maven-upstream-review-report
+          path: ${{ runner.temp }}/connected-strict-maven
+      - name: Generate exact pinned verification metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/connected-strict-maven"
+          python3 scripts/connected-maven-verification-metadata.py "$dir/connected-maven-candidate.json" "$dir/connected-maven-upstream-report.json" "$dir/verification-metadata.xml"
+          echo "14a73df5ef2b6808a64efc33abe3f7c5f17d0bd39e12ce4c9f5db28db41dca8d  $dir/verification-metadata.xml" | sha256sum -c -
+      - name: Compile isolated unsigned APK with strict dependency verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e android
+          test ! -e package-lock.json
+          dir="$RUNNER_TEMP/connected-strict-maven"
+          node dev/connected/offline-native-generation.mjs "$GITHUB_WORKSPACE/dev/connected/native-dependencies/reviewed" --rehearse-strict-maven "$dir/strict-inventory.json" "$dir/verification-metadata.xml" | tee "$dir/strict-build-report.txt"
+          test ! -e android
+          test ! -e package-lock.json
+          git diff --exit-code
+      - name: Upload strict verification metadata and report only
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-maven-strict-review
+          path: |
+            ${{ runner.temp }}/connected-strict-maven/verification-metadata.xml
+            ${{ runner.temp }}/connected-strict-maven/strict-inventory.json
+            ${{ runner.temp }}/connected-strict-maven/strict-build-report.txt
+          if-no-files-found: error
+          retention-days: 14
