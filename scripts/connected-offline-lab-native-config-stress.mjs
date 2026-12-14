@@ -83,6 +83,32 @@ try{
   assert.equal(run(dir).status,0,'Repeated transformed configuration failed');
   assert.deepEqual(await verify(dir),once,'Native configuration must be idempotent');
  }
+ // Exercise the exact transformed configurator on alternate literal
+ // Groovy declarations and compact generated-project formatting.
+ for(const [name,sourceText] of [
+  ['compact-assignment',`android { namespace = '${id}'; defaultConfig { applicationId = '${id}'; versionCode = 1; versionName = '0.0'; } }`],
+  ['compact-method',`android { namespace("${id}"); defaultConfig { applicationId("${id}"); versionCode(1); versionName("0.0"); } }`]
+ ]){
+  const dir=await createFixture(name);
+  await writeFile(join(dir,gradle),sourceText);
+  const result=run(dir);assert.equal(result.status,0,result.stderr);
+  const once=await verify(dir);
+  assert.equal(run(dir).status,0);
+  assert.deepEqual(await verify(dir),once);
+ }
+ for(const [name,sourceText] of [
+  ['duplicate-package',`android { namespace "${id}"; namespace "${id}"; defaultConfig { applicationId "${id}"; versionCode 1; versionName "0.0"; } }`],
+  ['foreign-assignment',`android { namespace = "${normal}"; defaultConfig { applicationId = "${id}"; versionCode = 1; versionName = "0.0"; } }`],
+  ['dynamic-version',`android { namespace "${id}"; defaultConfig { applicationId "${id}"; versionCode 1+2; versionName "0.0"; } }`],
+  ['dynamic-package',`android { namespace "${id}"; defaultConfig { applicationId "${id}" + ".other"; versionCode 1; versionName "0.0"; } }`]
+ ]){
+  const dir=await createFixture(name);
+  await writeFile(join(dir,gradle),sourceText);
+  const result=run(dir);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/Unexpected Lab native (package|version declaration)/);
+  assert.equal(await readFile(join(dir,gradle),'utf8'),sourceText);
+ }
  const wrongPackage=await createFixture('wrong-package');
  const wrongGradle=(await readFile(join(wrongPackage,gradle),'utf8')).replace('applicationId "'+id+'"','applicationId "'+normal+'"');
  await writeFile(join(wrongPackage,gradle),wrongGradle);
