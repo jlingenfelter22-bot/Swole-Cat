@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connected Friends functional preview</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#10151e;color:#eef4fa}
+body{max-width:520px;margin:auto;padding:20px}section{border:1px solid #435365;padding:12px;margin:12px 0;border-radius:8px}button,input,select{font:inherit;min-height:44px;margin:4px;padding:6px}button{cursor:pointer}button:disabled{opacity:.5}label{display:block}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #63e5ef}p{overflow-wrap:anywhere}#error{color:#ffcaab}.peer{border-top:1px solid #435365;padding:8px 0}[hidden]{display:none!important}
+</style></head><body>
+<h1>Connected Friends</h1><p>Functional developer preview. Synthetic accounts only; reload resets all data. No network, real accounts or workout invitations.</p>
+<label for="account">Test account</label><select id="account"><option value="">Signed out</option><option value="A">Alpha (@alpha)</option><option value="B">Bravo (@bravo)</option><option value="C">Charlie (@charlie, hidden)</option></select><button id="refresh">Refresh</button>
+<p id="status" role="status" aria-live="polite"></p><p id="error" role="alert"></p>
+<section id="social" hidden><form id="search"><label for="handle">Exact username</label><input id="handle" autocomplete="off" required><button>Find</button></form><div id="result"></div>
+<h2>Connections</h2><div id="rows"></div><h2>Blocked</h2><div id="blocks"></div>
+<h2>Eligible training partners</h2><div id="picker"></div><p>Picker only. Actual session invites follow in Phase 03.</p></section>
+<script type="module">
+import {createFriendsFlow} from '../../src/connected/friends-flow.mjs';
+import {createMockFriendsTransport} from '../../src/connected/mock-friends-transport.mjs';
+const el=id=>document.getElementById(id);let selected=null,generation=0,last=null;
+const getIdentity=()=>selected&&{...selected};
+const transport=createMockFriendsTransport({getIdentity,accounts:[
+{ownerId:'A',publicId:'public-a',handle:'alpha',discoverable:true},
+{ownerId:'B',publicId:'public-b',handle:'bravo',discoverable:true},
+{ownerId:'C',publicId:'public-c',handle:'charlie',discoverable:false}
+]});
+const flow=createFriendsFlow({getIdentity,transport});
+function line(container,text){const p=document.createElement('p');p.textContent=text;container.append(p);return p}
+function action(container,label,fn,disabled){const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=disabled;b.addEventListener('click',fn);container.append(b)}
+function item(container,p){const div=document.createElement('div');div.className='peer';line(div,'@'+p.handle);container.append(div);return div}
+flow.subscribe(s=>{
+ if(last!==selected?.generation){el('handle').value='';last=selected?.generation}
+ el('status').textContent=s.busy?'Loading…':s.phase==='ready'?'Ready':s.phase==='refresh-required'?'Refresh required':s.phase==='signed-out'?'Select an account':'Refresh to load';
+ el('error').textContent=s.error??'';el('refresh').disabled=!selected||s.busy;el('social').hidden=s.phase!=='ready';
+ for(const node of el('search').elements)node.disabled=s.busy;
+ for(const id of ['result','rows','blocks','picker'])el(id).replaceChildren();
+ if(s.searched&&!s.result)line(el('result'),'No matching profile.');
+ if(s.result){const p=s.result,d=item(el('result'),p);if(!s.rows.some(r=>r.profile.publicId===p.publicId))action(d,'Add',()=>flow.add(p.publicId,s.view),s.busy);else line(d,'Already connected or requested.');}
+ if(!s.rows.length)line(el('rows'),'No connections.');
+ for(const r of s.rows){const d=item(el('rows'),r.profile);line(d,r.status==='accepted'?'Friends':r.direction==='incoming'?'Incoming request':'Requested');
+ const actions=r.status==='accepted'?['remove']:r.direction==='incoming'?['accept','decline']:['cancel'];
+ for(const a of actions)action(d,a,()=>{if(a!=='remove'||confirm('Remove this friend?'))flow.respond(r.requestId,a,s.view)},s.busy);
+ action(d,'Block',()=>{if(confirm('Block this account?'))flow.block(r.profile.publicId,s.view)},s.busy);}
+ if(!s.blocked.length)line(el('blocks'),'No blocked users.');
+ for(const p of s.blocked)action(item(el('blocks'),p),'Unblock',()=>flow.unblock(p.publicId,s.view),s.busy);
+ for(const p of flow.invitationCandidates())line(el('picker'),'@'+p.handle);
+});
+el('account').addEventListener('change',()=>{const ownerId=el('account').value;selected=ownerId?{ownerId,generation:String(++generation)}:null;flow.identityChanged();if(selected)flow.refresh()});
+el('refresh').addEventListener('click',()=>flow.refresh());
+el('search').addEventListener('submit',e=>{e.preventDefault();flow.search(el('handle').value,flow.getState().view)});
+</script></body></html>

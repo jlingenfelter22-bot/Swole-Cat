@@ -1,0 +1,32 @@
+{
+  "filename": "20261211182120_connected_friends_foundation.sql",
+  "sha256": "5683dbede8e04c68374770c701e1696809d1317b19e2bd4a6e998272d9452642",
+  "parents": [
+    {
+      "filename": "20261208210755_connected_identity_foundation.sql",
+      "sha256": "034b595c8ba26b4dda7f309faca8c62bbf55e951cf61524c763302098895fff2"
+    },
+    {
+      "filename": "20261211172747_connected_reverse_block_index.sql",
+      "sha256": "1bee4d73fb60d02c103283915605aae332689d1ecfebdc506f3701db4c97787b"
+    }
+  ],
+  "sources": [
+    {
+      "filename": "connected-friends-read-candidate.sql",
+      "sha256": "5017305f5dbe4339d2463355283e91517509ee7f6f7161543c7a0e1982213244"
+    },
+    {
+      "filename": "connected-friends-requests-candidate.sql",
+      "sha256": "bf04e0b95b7a514840394604815a9a05d08b3187b992bc697fb47140f9806d50"
+    },
+    {
+      "filename": "connected-friends-privacy-candidate.sql",
+      "sha256": "5bc93cdec3722335886a46c40c66203d5622b30e02070ef11dcf12e45fc8a4bc"
+    }
+  ],
+  "artifact_id": 16555792054,
+  "archive_sha256": "aa027d8c079f6acf4f4850a72b178bc9940e4585b00dc48715c40a8f6f67fc8a",
+  "provider_run": 48845948296,
+  "status": "pinned candidate; hosted deployment gated"
+}

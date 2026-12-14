@@ -1,0 +1,26 @@
+[
+  {
+    "source": "20261004150339_phase_8_2_cloud_backup.sql",
+    "target": "20261004150339_phase_8_2_cloud_backup.sql",
+    "hosted": "recorded",
+    "overlay": null
+  },
+  {
+    "source": "20261005_phase_8_3_sync_foundation.sql",
+    "target": "20261005000000_phase_8_3_sync_foundation.sql",
+    "hosted": "missing ledger; synthetic canonical date-based version, proposed only",
+    "overlay": "sync"
+  },
+  {
+    "source": "20261006153500_phase_8_4_cloud_plan_sharing.sql",
+    "target": "20261006155045_phase_8_4_cloud_plan_sharing.sql",
+    "hosted": "recorded, equivalent SQL",
+    "overlay": null
+  },
+  {
+    "source": "20261006155300_phase_8_4_plan_shares_explicit_deny.sql",
+    "target": "20261006155143_phase_8_4_plan_shares_explicit_deny.sql",
+    "hosted": "recorded, equivalent SQL",
+    "overlay": null
+  }
+]

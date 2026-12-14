@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "approvedForDisposableSigningRehearsal": true,
+  "reviewedUnsignedCommit": "a0457c48bd1af2743129327e1f318132cf794861",
+  "reviewedUnsignedRun": 49310856600,
+  "reviewedUnsignedJob": 151727696667,
+  "applicationId": "com.jlingenfelter.swolecat.connectedlab",
+  "unsignedApkSha256": "51e8a3c7e9ce27ce5bd2ed2dfc458a39f5d999dd486b605cf61057f22efac743",
+  "unsignedApkBytes": 3693417,
+  "lockSha256": "bb25346730b81618e502a2f5dedd685d97451e7e646f29ba2aaa85edcacdb066",
+  "bundleSha256": "8a33e7444ba6c0f51013a2499331fd599e02d97dd94c6d78122e687d08fa3d2f",
+  "verifiedAssets": 9,
+  "signingMode": "ephemeral-discarded",
+  "deviceApproved": false
+}

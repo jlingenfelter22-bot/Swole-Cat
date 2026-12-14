@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "approvedForArtifactRetention": false,
+  "deviceApproved": false,
+  "signingMode": "ephemeral-discarded",
+  "applicationId": "com.jlingenfelter.swolecat.connectedlab",
+  "reviewedCommit": null,
+  "reviewedCumulativeRun": null,
+  "reviewedProviderRun": null
+}

@@ -1,0 +1,28 @@
+{
+  "name": "swole-cat",
+  "version": "0.95.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "swoleCat": {
+    "androidVersionCode": 149
+  },
+  "dependencies": {
+    "@capacitor/android": "8.5.2",
+    "@capacitor/core": "8.5.2",
+    "@capacitor/app": "8.0.0",
+    "@capacitor/keyboard": "8.0.0",
+    "@capacitor/status-bar": "8.0.0",
+    "@capacitor/filesystem": "8.0.0",
+    "@capacitor/share": "8.0.0",
+    "@capacitor-community/speech-recognition": "7.0.1",
+    "@capacitor/browser": "8.0.5"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.1"
+  },
+  "overrides": {
+    "tar": "8.0.2"
+  }
+}

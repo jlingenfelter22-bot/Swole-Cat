@@ -1,0 +1,10 @@
+{
+  "filename": "20261211172747_connected_reverse_block_index.sql",
+  "sha256": "1bee4d73fb60d02c103283915605aae332689d1ecfebdc506f3701db4c97787b",
+  "foundation_filename": "20261208210755_connected_identity_foundation.sql",
+  "foundation_sha256": "034b595c8ba26b4dda7f309faca8c62bbf55e951cf61524c763302098895fff2",
+  "artifact_id": 16551708085,
+  "archive_sha256": "c551d1c56d697803372e27a4f220a5c6d409c242476e5e530f99421d57451c7c",
+  "provider_run": 48836109783,
+  "status": "pinned reviewed candidate; hosted deployment gated"
+}

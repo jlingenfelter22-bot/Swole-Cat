@@ -248,6 +248,7 @@ async function cloudReauthenticateWithGoogle(){
 async function cloudDeleteAccount(){
   const current=cloudIdentitySnapshot();
   if(!current.signedIn||!current.user?.id)throw new Error('No cloud account is signed in.');
+  connectedWorkspaceBeforeReplacement('cloud-account-delete');
   await ensureCloudIdentityProvider();
   setCloudIdentityState({status:'deleting_account',lastError:''});
   try{

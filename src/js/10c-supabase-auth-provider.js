@@ -221,6 +221,32 @@ const swoleCatSupabaseIdentityProvider={
   }
 };
 
+// Connected is not bundled or enabled here. This narrow adapter only reads
+// the already-existing Auth client for a matching current account and origin.
+async function readExistingSwoleCatConnectedSession({ownerId,providerUrl,publishableKey}={}){
+  function canonical(value){
+    try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&u.pathname==='/'&&!u.search&&!u.hash?u.origin:null}catch{return null}
+  }
+  const expected=canonical(providerUrl);
+  const client=swoleCatSupabaseClient;
+  function check(){
+    const c=SwoleCatRuntime.getService('cloudConfig')?.read?.();
+    const a=SwoleCatRuntime.getService('identity')?.snapshot?.();
+    if(!expected||typeof publishableKey!=='string'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey)||
+       typeof ownerId!=='string'||!ownerId||!client||client!==swoleCatSupabaseClient||
+       c?.configured!==true||c.provider!=='supabase'||canonical(c.supabaseUrl)!==expected||c.supabasePublishableKey!==publishableKey||
+       canonical(client.supabaseUrl)!==expected||client.supabaseKey!==publishableKey||
+       a?.status!=='signed_in'||a.signedIn!==true||a.configured!==true||a.providerReady!==true||a.user?.id!==ownerId||
+       typeof client.auth?.getSession!=='function')throw new Error('Connected session unavailable.');
+  }
+  check();
+  const {data,error}=await client.auth.getSession();
+  check();
+  const session=data?.session;
+  if(error||session?.user?.id!==ownerId||typeof session.access_token!=='string')throw new Error('Connected session unavailable.');
+  return {user:{id:ownerId},access_token:session.access_token};
+}
+
 async function ensureSupabaseIdentityProviderReady(){
   if(swoleCatSupabaseProviderRegistered)return true;
   await loadPinnedSupabaseJs();
@@ -232,7 +258,8 @@ async function ensureSupabaseIdentityProviderReady(){
 SwoleCatRuntime.registerService('identityProviderLoader',{
   ensureReady:ensureSupabaseIdentityProviderReady,
   provider:'supabase',
-  sdkVersion:SWOLE_CAT_SUPABASE_JS_VERSION
+  sdkVersion:SWOLE_CAT_SUPABASE_JS_VERSION,
+  readConnectedSession:readExistingSwoleCatConnectedSession
 });
 
 function isSwoleCatAndroidAuthUrl(rawUrl){

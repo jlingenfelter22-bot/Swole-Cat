@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {joinDropin} from '../src/connected/dropin-handoff.mjs';
+import {encodePlanSlot} from '../src/connected/measurement.mjs';
+const context={ownerId:'B',generation:'b1'},request={lobbyId:'session-1',revision:2,operationId:'join-1'};
+let selected={...context},active=false,calls=0,afterJoin=null,afterSnapshot=null;
+const receipt={sessionId:'session-1',participantId:'member-b',remoteWorkoutId:'remote-b'};
+const slots=[encodePlanSlot({slotId:'new-machine',exerciseId:'machine',loadType:'external',measurement:'reps',workingSets:3,min:8,max:12,valueUnit:'reps'})];
+const snap={sessionId:'session-1',revision:2,planRevision:1,status:'active',slots,viewer:{ownerId:'B',participantId:'member-b',workoutId:'remote-b',role:'participant',status:'active',authorityRevision:2}};
+const transport={async join(t,p){calls++;assert.deepEqual(t,context);assert.deepEqual(p,request);afterJoin?.();return structuredClone(receipt)},async snapshot(){afterSnapshot?.();return structuredClone(snap)}};
+const run=()=>joinDropin({context,request,getIdentity:()=>selected,hasActiveWorkout:()=>active,transport});
+active=true;assert.deepEqual(await run(),{status:'active-workout'});assert.equal(calls,0);
+active=false;const joined=await run();assert.equal(joined.status,'ready');assert.deepEqual(joined.handoff.snapshot.slots,slots);
+afterJoin=()=>{active=true};assert.equal((await run()).status,'joined-needs-recovery');afterJoin=null;active=false;
+afterSnapshot=()=>{active=true};assert.equal((await run()).status,'joined-needs-recovery');afterSnapshot=null;active=false;
+afterJoin=()=>{selected={ownerId:'B',generation:'b2'}};assert.equal((await run()).status,'stale-owner');afterJoin=null;selected={...context};
+afterSnapshot=()=>{snap.viewer.ownerId='A'};await assert.rejects(run(),/Invalid guest membership/);afterSnapshot=null;snap.viewer.ownerId='B';
+snap.slots=[{...slots[0],loadMg:123}];await assert.rejects(run(),/Unknown field/);
+console.log('CONNECTED_DROPIN_HANDOFF_PASS');
