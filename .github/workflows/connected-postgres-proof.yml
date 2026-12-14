@@ -296,6 +296,7 @@ jobs:
           )
           node dev/connected/native-lock-inspection.mjs "$stage/package.json" "$stage/package-lock.json" "$stage/report.json" "$source_sha"
           node -e 'const r=require(process.argv[1]);if(r.packagesWithInstallScripts!==0||r.legacyIntegrity!==0)throw Error("Unexpected minimal lifecycle or legacy integrity")' "$stage/report.json"
+          node -e 'const p=require(process.argv[1]).packages;const tar=Object.entries(p).filter(([n])=>n.endsWith("/node_modules/tar")||n==="node_modules/tar");if(p["node_modules/@capacitor/cli"]?.version!=="8.7.1"||!tar.length||tar.some(([,v])=>v.version!=="8.0.2"))throw Error("Security candidate versions differ");console.log("CONNECTED_LAB_TOOLCHAIN_CANDIDATE",JSON.stringify({cli:p["node_modules/@capacitor/cli"].version,tar:tar.map(([,v])=>v.version)}))' "$stage/package-lock.json"
           out="$RUNNER_TEMP/connected-minimal-lock-review"
           mkdir "$out"
           cp "$stage/package.json" "$stage/package-lock.json" "$stage/report.json" "$out/"
