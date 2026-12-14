@@ -9,6 +9,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {inspectNativeLock} from './native-lock-inspection.mjs';
 import {createMinimalNativePackage} from './minimal-native-package.mjs';
 import {withOfflineLabWeb} from './offline-lab-web-rehearsal.mjs';
+import {inspectAndroidToolchain} from './android-toolchain-inspection.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const digest=x=>createHash('sha256').update(x).digest('hex');
 const hex=(x,n)=>typeof x==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(x);
@@ -94,7 +95,7 @@ export async function rehearseNativeGeneration(evidenceDir){
   // not infer a package identifier from a partial text match.
   const beforeGradle=await text('android/app/build.gradle');
   const fields=Object.fromEntries(['namespace','applicationId','versionCode','versionName'].map(key=>{
-   const lines=beforeGradle.split(/\\r?\\n/).filter(line=>new RegExp('^\\\\s*'+key+'\\\\b').test(line));
+   const lines=beforeGradle.split(/\r?\n/).filter(line=>new RegExp('^\\s*'+key+'\\b').test(line));
    return [key,{count:lines.length,assignment:lines.some(line=>line.includes('='))}];
   }));
   const tokens=Object.fromEntries(['namespace','applicationId','versionCode','versionName'].map(key=>{
@@ -121,23 +122,9 @@ export async function rehearseNativeGeneration(evidenceDir){
   // Record the actual generated Gradle/JDK/SDK requirements before any
   // compilation is authorized. Read files only; do not launch the wrapper.
   const wrapper=await text('android/gradle/wrapper/gradle-wrapper.properties');
-  const distribution=wrapper.split(/\r?\n/).filter(line=>line.startsWith('distributionUrl='));
-  if(distribution.length!==1)throw Error('Unexpected Gradle distribution declaration');
-  const distributionUrl=distribution[0].slice('distributionUrl='.length).replaceAll('\\:',':');
-  if(!/^https:\/\/services\.gradle\.org\/distributions\/gradle-[0-9]+(?:\.[0-9]+){1,2}-(?:bin|all)\.zip$/.test(distributionUrl))throw Error('Unexpected Gradle distribution URL');
-  const wrapperChecksum=wrapper.split(/\r?\n/).filter(line=>line.startsWith('distributionSha256Sum='));
-  if(wrapperChecksum.length>1||wrapperChecksum.some(line=>!/^distributionSha256Sum=[a-f0-9]{64}$/.test(line)))throw Error('Invalid Gradle distribution checksum declaration');
-  const variables=await text('android/variables.gradle');
-  const sdk={};
-  for(const field of ['minSdkVersion','compileSdkVersion','targetSdkVersion']){
-   const matches=[...variables.matchAll(new RegExp('^\\s*'+field+'\\s*=\\s*([0-9]+)\\s*$','gm'))];
-   if(matches.length!==1)throw Error('Unexpected SDK requirement: '+field);
-   sdk[field]=Number(matches[0][1]);
-  }
-  const buildGradle=await text('android/build.gradle');
-  const agp=[...buildGradle.matchAll(/com\.android\.tools\.build:gradle:([0-9]+(?:\.[0-9]+){1,2})['"]/g)];
-  if(agp.length!==1)throw Error('Unexpected Android Gradle plugin declaration');
-  const toolchain=Object.freeze({distributionUrl,distributionSha256Sum:wrapperChecksum[0]?.split('=')[1]??null,wrapperJarSha256:digest(await readFile(path('android/gradle/wrapper/gradle-wrapper.jar'))),wrapperScriptSha256:digest(await readFile(path('android/gradlew'))),androidGradlePlugin:agp[0][1],...sdk,rootBuildSha256:digest(buildGradle),appBuildSha256:digest(gradle),variablesSha256:digest(variables),compileAuthorized:false});
+  const variables=await text('android/variables.gradle'),buildGradle=await text('android/build.gradle');
+  const requirements=inspectAndroidToolchain({wrapper,variables,buildGradle});
+  const toolchain=Object.freeze({...requirements,wrapperJarSha256:digest(await readFile(path('android/gradle/wrapper/gradle-wrapper.jar'))),wrapperScriptSha256:digest(await readFile(path('android/gradlew'))),rootBuildSha256:digest(buildGradle),appBuildSha256:digest(gradle),variablesSha256:digest(variables),compileAuthorized:false});
   const nativeConfig=JSON.parse(await text(app+'/src/main/assets/capacitor.config.json'));
   if(nativeConfig.appId!==id||nativeConfig.server?.url||nativeConfig.server?.hostname!=='localhost'||nativeConfig.server?.androidScheme!=='https')throw Error('Native packaged config mismatch');
   return Object.freeze({applicationId:id,lockSha256:verified.lockSha256,bundleSha256:web.bundleSha256,verifiedAssets:Object.keys(assets).length,capacitorVersion:cli.version,toolchain,nativeProjectGenerated:true,gradleCompiled:false,apkBuilt:false,artifactRetained:false,connectedMounted:false});
