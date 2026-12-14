@@ -41,6 +41,41 @@ export function inspectGradleFailure(output){
  const transient=flags.resolution&&!flags.trust&&!flags.missing&&!http.some(n=>n!==408&&n!==429&&n<500)&&(flags.timeout||flags.connection||http.some(n=>n===408||n===429||n>=500));
  return {http,hosts,coordinates,flags,transient};
 }
+// Inspect compiled AAPT2 xmltree attributes within their owning elements.
+// Modern dumps use full namespace URIs and boolean literals; legacy dumps
+// use the android prefix and typed hexadecimal booleans.
+export function inspectMergedManifest(tree,plan){
+ const nodes=[],stack=[];
+ for(const line of tree.split(/\r?\n/)){
+  const element=line.match(/^([ \t]*)E: ([A-Za-z][A-Za-z0-9_-]*)(?:\s|$)/);
+  if(element){
+   const depth=element[1].length;
+   while(stack.length&&stack.at(-1).depth>=depth)stack.pop();
+   const node={name:element[2],depth,parent:stack.at(-1)??null,attrs:[]};
+   nodes.push(node);stack.push(node);continue;
+  }
+  const attr=line.match(/^([ \t]*)A:\s+(.+?)=(.*)$/);
+  if(attr&&stack.length&&attr[1].length>stack.at(-1).depth)stack.at(-1).attrs.push({name:attr[2].trim(),value:attr[3].trim()});
+ }
+ const androidAttr=(n,key)=>n.attrs.filter(a=>new RegExp('^(?:android:|http://schemas\\.android\\.com/apk/res/android:)'+key+'(?:\\(0x[0-9a-fA-F]{8}\\))?$').test(a.name));
+ const literal=(a,expected)=>{
+  if(a.length!==1)return false;
+  const value=a[0].value;
+  return value===expected||value==='"'+expected+'"'||value==='"'+expected+'" (Raw: "'+expected+'")';
+ };
+ const manifests=nodes.filter(n=>n.name==='manifest'&&!n.parent);
+ const root=manifests.length===1?manifests[0]:null;
+ const apps=nodes.filter(n=>n.name==='application'&&n.parent===root);
+ const app=root&&apps.length===1?apps[0]:null;
+ const backups=app?androidAttr(app,'allowBackup'):[];
+ const backupDisabled=backups.length===1&&/^(?:false|\(type 0x12\)0x0{1,8})$/.test(backups[0].value);
+ const activities=app?nodes.filter(n=>n.name==='activity'&&n.parent===app&&(literal(androidAttr(n,'name'),'.MainActivity')||literal(androidAttr(n,'name'),plan.applicationId+'.MainActivity'))):[];
+ const filters=activities.length===1?nodes.filter(n=>n.name==='intent-filter'&&n.parent===activities[0]):[];
+ const data=nodes.filter(n=>n.name==='data'&&filters.includes(n.parent));
+ const callbacks=data.filter(n=>literal(androidAttr(n,'scheme'),plan.applicationId)&&literal(androidAttr(n,'host'),'auth')&&literal(androidAttr(n,'pathPrefix'),'/callback'));
+ const checks={package:!!root&&literal(root.attrs.filter(a=>a.name==='package'),plan.applicationId),backupDisabled,callback:callbacks.length===1,legacyExcluded:!/REQUEST_INSTALL_PACKAGES|SwoleCatUpdateReceiver|com\.jlingenfelter\.swolecat\.testing/.test(tree)};
+ return {checks,observed:{applicationCount:apps.length,backupCount:backups.length,backupFormat:backups.length!==1?'missing-or-duplicate':backupDisabled?'explicit-false':/^(?:true|\(type 0x12\)0x[fF]{8})$/.test(backups[0].value)?'explicit-true':'unrecognized',mainActivityCount:activities.length,callbackCount:callbacks.length,elementCount:nodes.length}};
+}
 export async function compileDisposableUnsignedLab({stage,generation,approval,plan,javaHome,androidSdk,assets,env}){
  verifyCompileGate({approval,generation,plan});
  if(!javaHome||!androidSdk||!isAbsolute(javaHome)||!isAbsolute(androidSdk))throw Error('Explicit Java and Android SDK required');
@@ -85,7 +120,9 @@ export async function compileDisposableUnsignedLab({stage,generation,approval,pl
  console.log('CONNECTED_APK_BADGING_CHECKS',JSON.stringify({checks,observed}));
  if(Object.values(checks).some(v=>!v))throw Error('APK badging isolation failed: '+Object.keys(checks).filter(k=>!checks[k]).join(','));
  const manifest=run(join(sdk,'aapt2'),['dump','xmltree',apk,'--file','AndroidManifest.xml']).stdout;
- if(!/android:allowBackup[^\n]*0x0\s*(?:\n|$)/.test(manifest)||!manifest.includes(plan.applicationId)||!manifest.includes('/callback')||/REQUEST_INSTALL_PACKAGES|SwoleCatUpdateReceiver|com\.jlingenfelter\.swolecat\.testing/.test(manifest))throw Error('Merged APK manifest isolation failed');
+ const merged=inspectMergedManifest(manifest,plan);
+ console.log('CONNECTED_APK_MANIFEST_CHECKS',JSON.stringify(merged));
+ if(Object.values(merged.checks).some(v=>!v))throw Error('Merged APK manifest isolation failed: '+Object.keys(merged.checks).filter(k=>!merged.checks[k]).join(','));
  const signature=run(join(sdk,'apksigner'),['verify',apk],{allowFailure:true});
  if(signature.error||signature.status===0||!/no (?:signatures|signers)|missing META-INF\/MANIFEST\.MF|DOES NOT VERIFY/i.test(String(signature.stderr)+String(signature.stdout)))throw Error('APK unsigned verification inconclusive');
  for(const [name,digest] of Object.entries(assets)){
