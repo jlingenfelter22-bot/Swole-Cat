@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,symlink,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,symlink,rm,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
@@ -37,6 +37,31 @@ try{
  await symlink(root,rootLink);
  try{await assert.rejects(()=>inventoryMavenCache(rootLink),/Unexpected Gradle Maven cache root/);}
  finally{await rm(rootLink);}
+ assert.deepEqual(await inventoryMavenCache(root),candidate);
+ // Gradle cache keys may omit leading zeroes; both canonical representations
+ // must give identical content evidence, never accept a mismatched digest.
+ let fixture;
+ for(let i=0;i<10000;i++){
+  const value='compact fixture '+i;
+  if(/^0{2}[1-9a-f]/.test(sha('sha1',value))){fixture=value;break;}
+ }
+ assert.ok(fixture);
+ const full=sha('sha1',fixture),compact=full.replace(/^0+/,'');
+ const file=await add('org.compact','lib','1','lib-1.jar',fixture);
+ const fullDir=join(file,'..'),versionDir=join(fullDir,'..'),compactDir=join(versionDir,compact);
+ const padded=await inventoryMavenCache(root);
+ await rename(fullDir,compactDir);
+ assert.deepEqual(await inventoryMavenCache(root),padded);
+ await writeFile(join(compactDir,'lib-1.jar'),'tampered compact');
+ await assert.rejects(()=>inventoryMavenCache(root),/cache identity mismatch/);
+ await writeFile(join(compactDir,'lib-1.jar'),fixture);
+ const noncanonical=join(versionDir,'0'+compact);
+ await rename(compactDir,noncanonical);
+ await assert.rejects(()=>inventoryMavenCache(root),/Unexpected Gradle Maven cache directory/);
+ await rename(noncanonical,compactDir);
+ await add('org.compact','lib','1','lib-1.jar',fixture);
+ await assert.rejects(()=>inventoryMavenCache(root),/Conflicting duplicate/);
+ await rm(join(root,'org.compact'),{recursive:true});
  assert.deepEqual(await inventoryMavenCache(root),candidate);
  console.log('CONNECTED_MAVEN_INVENTORY_PARSER_PASS (fixture only)');
 }finally{await rm(root,{recursive:true,force:true});}
