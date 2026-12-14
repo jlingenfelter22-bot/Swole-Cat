@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "approvedForDisposableUnsignedCompile": true,
+  "reviewedGenerationCommit": "1c15a88b89e2796b08958271ac648df736ad3f2d",
+  "lockSha256": "bb25346730b81618e502a2f5dedd685d97451e7e646f29ba2aaa85edcacdb066",
+  "bundleSha256": "8a33e7444ba6c0f51013a2499331fd599e02d97dd94c6d78122e687d08fa3d2f",
+  "distributionUrl": "https://services.gradle.org/distributions/gradle-8.14.3-all.zip",
+  "distributionSha256": "ed1a8d686605fd7c23bdf62c7fc7add1c5b23b2bbc3721e661934ef4a4911d7c",
+  "wrapperJarSha256": "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172",
+  "wrapperScriptSha256": "b187b4c52e749f5760afdd6fadc31b2a98ad35fb249bf0dff03b72650f320409",
+  "rootBuildSha256": "46ade7db7afeb8049ccea59fce83095dca736ceb8c9acd79cc944e988c3357d9",
+  "appBuildSha256": "f69c3523b3fd9f780d5308d1680b521f77f66610d43aa127785c7c05e8eb155c",
+  "variablesSha256": "83d502c9ed8fcf1dd4791482067abeedbebae49fafe9cd14a8a1f5891deb0d88",
+  "androidGradlePlugin": "8.13.0",
+  "minSdkVersion": 24,
+  "compileSdkVersion": 36,
+  "targetSdkVersion": 36,
+  "javaMajor": 21,
+  "buildTools": "35.0.0"
+}
