@@ -434,3 +434,35 @@ jobs:
           path: ${{ runner.temp }}/connected-maven-candidate.json
           if-no-files-found: error
           retention-days: 14
+
+  maven-upstream-review:
+    needs: unsigned-android-compile-rehearsal
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact Connected head without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Download candidate metadata from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: connected-maven-inventory-candidate
+          path: ${{ runner.temp }}/connected-maven-upstream-review
+      - name: Independently hash repository bytes against pinned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/connected-maven-upstream-review.py "$RUNNER_TEMP/connected-maven-upstream-review/connected-maven-candidate.json" --report "$RUNNER_TEMP/connected-maven-upstream-report.json"
+      - name: Upload upstream review metadata, never dependency binaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-maven-upstream-review-report
+          path: ${{ runner.temp }}/connected-maven-upstream-report.json
+          if-no-files-found: warn
+          retention-days: 14
