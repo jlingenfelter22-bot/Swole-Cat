@@ -53,6 +53,10 @@ export async function finalizeVerifiedLabArtifact(pending){
  if(!pending||pending.metadata?.stageCleanupVerified!==false)throw Error('Expected pending export');
  const output=await regularDirectory(pending.output);
  if(basename(output)!=='connected-lab-retained'||pending.apk!==join(output,apkName)||pending.report!==join(output,reportName))throw Error('Unexpected export paths');
+ // An existing report belongs to an already finalized or foreign export.
+ // Refuse without entering the destructive pending-output cleanup path.
+ try{await lstat(pending.report);throw Error('Retention report already exists');}
+ catch(error){if(error.code!=='ENOENT')throw error;}
  try{
   try{await lstat(pending.stage);throw Error('Disposable stage still exists');}
   catch(error){if(error.code!=='ENOENT')throw error;}
