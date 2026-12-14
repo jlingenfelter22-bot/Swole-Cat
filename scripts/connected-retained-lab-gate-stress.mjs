@@ -91,3 +91,6 @@ try{
  await absent(changedExport.output);
  console.log('CONNECTED_RETAINED_LAB_EXPORT_FIXTURES_PASS synthetic=true cases=8');
 }finally{await rm(sandbox,{recursive:true,force:true});}
+const {rehearseNativeGeneration}=await import('../dev/connected/offline-native-generation.mjs');
+await assert.rejects(()=>rehearseNativeGeneration('/nonexistent-evidence',{compile:true,sign:true,collectMaven:true,verificationMetadata:'/nonexistent-xml',retainLabArtifact:{outputParent:'/nonexistent-output',reviewedRun}}),/Retained Lab build locked/);
+console.log('CONNECTED_REAL_RETENTION_DEFAULT_LOCK_PASS');
