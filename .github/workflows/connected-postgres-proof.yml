@@ -189,6 +189,8 @@ jobs:
         run: node scripts/connected-native-generation-gate-stress.mjs
       - name: Test Android toolchain evidence parser without Gradle
         run: node scripts/connected-android-toolchain-inspection-stress.mjs
+      - name: Test unsigned compile gate without invoking Gradle
+        run: node scripts/connected-unsigned-compile-gate-stress.mjs
       - name: Test offline core saves and saved routine projection
         run: node scripts/connected-offline-core-stress.mjs
       - name: Check explicit guarded session core preview syntax
