@@ -261,3 +261,58 @@ jobs:
           path: ${{ runner.temp }}/connected-native-lock-review/
           if-no-files-found: error
           retention-days: 14
+
+  native-minimal-lock-review:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact Connected head without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+      - name: Resolve minimal candidate and inspect dependency security
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d "$RUNNER_TEMP/connected-minimal.XXXXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/home"
+          touch "$stage/user.npmrc" "$stage/global.npmrc"
+          node dev/connected/minimal-native-package.mjs package.json "$stage/package.json"
+          npm_bin="$(command -v npm)"
+          source_sha="$(git rev-parse HEAD)"
+          (
+            cd "$stage"
+            env -i PATH="$PATH" HOME="$stage/home" CI=true \
+              "$npm_bin" install --package-lock-only --ignore-scripts --no-audit --no-fund \
+              --registry=https://registry.npmjs.org --userconfig="$stage/user.npmrc" --globalconfig="$stage/global.npmrc"
+            test ! -e node_modules
+          )
+          node dev/connected/native-lock-inspection.mjs "$stage/package.json" "$stage/package-lock.json" "$stage/report.json" "$source_sha"
+          node -e 'const r=require(process.argv[1]);if(r.packagesWithInstallScripts!==0||r.legacyIntegrity!==0)throw Error("Unexpected minimal lifecycle or legacy integrity")' "$stage/report.json"
+          out="$RUNNER_TEMP/connected-minimal-lock-review"
+          mkdir "$out"
+          cp "$stage/package.json" "$stage/package-lock.json" "$stage/report.json" "$out/"
+          (
+            cd "$stage"
+            env -i PATH="$PATH" HOME="$stage/home" CI=true \
+              "$npm_bin" audit --package-lock-only --ignore-scripts --audit-level=high --json \
+              --registry=https://registry.npmjs.org --userconfig="$stage/user.npmrc" --globalconfig="$stage/global.npmrc" > "$out/audit.json"
+          )
+          test ! -e "$stage/node_modules"
+          cmp "$stage/package-lock.json" "$out/package-lock.json"
+          node -e 'const a=require(process.argv[1]);const v=a.metadata?.vulnerabilities;if(a.error||!v||!Number.isInteger(v.high)||!Number.isInteger(v.critical)||v.high!==0||v.critical!==0)throw Error("Audit not verified");console.log("CONNECTED_MINIMAL_LOCK_AUDIT",JSON.stringify(v))' "$out/audit.json"
+      - name: Upload minimal candidate and audit evidence (not approved)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-minimal-lock-review
+          path: ${{ runner.temp }}/connected-minimal-lock-review/
+          if-no-files-found: warn
+          retention-days: 14
