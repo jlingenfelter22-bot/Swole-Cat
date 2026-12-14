@@ -363,3 +363,56 @@ jobs:
           path: ${{ runner.temp }}/connected-native-generation-report.txt
           if-no-files-found: error
           retention-days: 14
+
+  unsigned-android-compile-rehearsal:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout exact Connected head without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up reviewed Node toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21.0.9+10"
+      - name: Verify runner SDK components
+        run: |
+          set -euo pipefail
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+      - name: Download exact reviewed dependency candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: connected-minimal-lock-review
+          run-id: 49189688495
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/connected-reviewed-evidence
+      - name: Compile and inspect disposable unsigned Lab APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e android
+          test ! -e package-lock.json
+          node dev/connected/offline-native-generation.mjs "$RUNNER_TEMP/connected-reviewed-evidence" --compile-unsigned | tee "$RUNNER_TEMP/connected-unsigned-compile-report.txt"
+          test ! -e android
+          test ! -e package-lock.json
+          git diff --exit-code
+      - name: Upload inspection report only, never APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-unsigned-compile-report
+          path: ${{ runner.temp }}/connected-unsigned-compile-report.txt
+          if-no-files-found: error
+          retention-days: 14
