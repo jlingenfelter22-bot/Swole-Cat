@@ -1,7 +1,7 @@
 // Test the actual compile gate, not a Gradle invocation or device approval.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {verifyCompileGate,compileDisposableUnsignedLab,inspectApkBadging,inspectGradleFailure,inspectMergedManifest} from '../dev/connected/offline-android-compile.mjs';
+import {verifyCompileGate,compileDisposableUnsignedLab,inspectApkBadging,inspectGradleFailure,gradleRetryDelay,inspectMergedManifest} from '../dev/connected/offline-android-compile.mjs';
 const read=async p=>JSON.parse(await readFile(new URL('../dev/connected/'+p,import.meta.url),'utf8'));
 const approval=await read('android-compile-approval.json'),plan=await read('device-lab-plan.json');
 const fields=['distributionUrl','wrapperJarSha256','wrapperScriptSha256','rootBuildSha256','appBuildSha256','variablesSha256','androidGradlePlugin','minSdkVersion','compileSdkVersion','targetSdkVersion'];
@@ -61,6 +61,19 @@ assert.deepEqual(safe.hosts,['dl.google.com']);
 assert.deepEqual(safe.coordinates,['com.android.tools.build:gradle:8.13.0']);
 assert(!JSON.stringify(safe).includes('fixture-secret'));
 console.log('CONNECTED_GRADLE_FAILURE_CLASSIFICATION_PASS (fixture only)');
+const limited=inspectGradleFailure(prefix+'Received status code 429 from server');
+assert.equal(gradleRetryDelay(limited,1),60000);
+assert.equal(gradleRetryDelay(limited,2),null);
+assert.equal(gradleRetryDelay(inspectGradleFailure(prefix+'Read timed out'),1),15000);
+const mixed=inspectGradleFailure(prefix+'Received status code 429 from server; checksum verification failed; PKIX certificate error');
+assert.deepEqual(mixed.trustMarkers,['checksum','certificate']);
+assert.equal(mixed.transient,false);
+assert.equal(gradleRetryDelay(mixed,1),null);
+assert.equal(gradleRetryDelay(inspectGradleFailure(prefix+'Received status code 403 from server'),1),null);
+assert.equal(gradleRetryDelay(inspectGradleFailure(prefix+'Received status code 429 from server; Could not find com.example:fixture:1.0.'),1),null);
+assert.equal(gradleRetryDelay(null,1),null);
+console.log('CONNECTED_GRADLE_RETRY_POLICY_PASS (fixture only)');
+
 
 const ns='http://schemas.android.com/apk/res/android:';
 const xmlTree=[
