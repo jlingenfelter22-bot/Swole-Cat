@@ -1,6 +1,6 @@
 // Actual Capacitor generation rehearsal, only after reviewed lock evidence.
 // Default is generation only. Explicit compile mode requires separate approval; never sign or retain APK.
-import {readFile,writeFile,readdir,lstat,mkdir} from 'node:fs/promises';
+import {readFile,writeFile,readdir,lstat,mkdir,rm} from 'node:fs/promises';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -40,14 +40,18 @@ async function regularTree(dir,base=dir){
  }
  return out;
 }
-export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=false,javaHome,androidSdk,collectMaven=false,verificationMetadata=null}={}){
+export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=false,javaHome,androidSdk,collectMaven=false,verificationMetadata=null,retainLabArtifact=null}={}){
  const read=p=>readFile(join(root,p));
  const approval=JSON.parse(await read('dev/connected/native-generation-approval.json'));
+ const retentionApproval=retainLabArtifact===null?null:JSON.parse(await read('dev/connected/retained-lab-approval.json'));
+ if(retainLabArtifact!==null&&(retentionApproval.approvedForArtifactRetention!==true||!compile||!sign||!collectMaven||verificationMetadata===null||typeof retainLabArtifact.outputParent!=='string'||!retainLabArtifact.reviewedRun))throw Error('Retained Lab build locked');
  if(approval.approvedForOfflineGeneration!==true)throw Error('Native generation approval locked');
  const plan=JSON.parse(await read('dev/connected/device-lab-plan.json')),originalPackage=JSON.parse(await read('package.json'));
  const packageBytes=await readFile(join(evidenceDir,'package.json')),lockBytes=await readFile(join(evidenceDir,'package-lock.json')),auditBytes=await readFile(join(evidenceDir,'audit.json')),report=JSON.parse(await readFile(join(evidenceDir,'report.json')));
  const verified=verifyNativeGenerationEvidence({approval,plan,originalPackage,packageBytes,lockBytes,auditBytes,report});
- return withOfflineLabWeb(async({stage,report:web})=>{
+ let pending=null;
+ try{
+ const result=await withOfflineLabWeb(async({stage,report:web})=>{
   const path=p=>join(stage,p),text=p=>readFile(path(p),'utf8');
   await writeFile(path('package.json'),packageBytes);
   await writeFile(path('package-lock.json'),lockBytes,{flag:'wx'});
@@ -135,9 +139,21 @@ export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=f
   const compileApproval=JSON.parse(await read('dev/connected/android-compile-approval.json'));
   const signingApproval=sign?JSON.parse(await read('dev/connected/android-signing-rehearsal-approval.json')):null;
  const compilation=await compileDisposableUnsignedLab({stage,generation,approval:compileApproval,plan,javaHome,androidSdk,assets,env,signingApproval,collectMaven,verificationMetadata});
-  return Object.freeze({...generation,gradleCompiled:true,apkBuilt:true,compilation});
-
+  const report=Object.freeze({...generation,gradleCompiled:true,apkBuilt:true,compilation});
+  if(retainLabArtifact!==null){
+   const {exportVerifiedLabArtifact}=await import('./retained-lab-export.mjs');
+   pending=await exportVerifiedLabArtifact({stage,outputParent:retainLabArtifact.outputParent,approval:retentionApproval,plan,reviewedRun:retainLabArtifact.reviewedRun,report});
+  }
+  return report;
  });
+ if(pending===null)return result;
+ const {finalizeVerifiedLabArtifact}=await import('./retained-lab-export.mjs');
+ const retained=await finalizeVerifiedLabArtifact(pending);
+ return Object.freeze({...result,artifactRetained:true,retention:retained.metadata});
+ }catch(error){
+  if(pending!==null)await rm(pending.output,{recursive:true,force:true});
+  throw error;
+ }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  const evidenceDir=process.argv[2];
