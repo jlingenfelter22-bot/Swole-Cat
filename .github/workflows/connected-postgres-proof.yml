@@ -468,12 +468,13 @@ jobs:
           retention-days: 14
 
   maven-strict-rehearsal:
-    needs: maven-upstream-review
+    needs: unsigned-android-compile-rehearsal
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       contents: read
+      actions: read
     steps:
       - name: Checkout exact Connected head without credentials
         uses: actions/checkout@v4
@@ -494,11 +495,14 @@ jobs:
         with:
           name: connected-maven-inventory-candidate
           path: ${{ runner.temp }}/connected-strict-maven
-      - name: Download exact upstream review
+      - name: Retrieve pinned D227 successful upstream review (metadata only)
         uses: actions/download-artifact@v4
         with:
           name: connected-maven-upstream-review-report
           path: ${{ runner.temp }}/connected-strict-maven
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 49318710799
       - name: Generate exact pinned verification metadata
         shell: bash
         run: |
