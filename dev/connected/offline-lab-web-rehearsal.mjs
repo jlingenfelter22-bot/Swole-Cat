@@ -19,7 +19,10 @@ async function tree(path){
  const rows=[];for(const n of (await readdir(path)).sort())rows.push(...await tree(join(path,n)));return rows;
 }
 async function snapshot(){const rows=[];for(const input of inputs)rows.push(...await tree(join(root,input)));return JSON.stringify(rows)}
-export async function rehearseOfflineLabWeb(){
+// Trusted caller may inspect/use the verified disposable tree before cleanup.
+// Never expose a persistent destination or accept a caller-controlled stage.
+export async function withOfflineLabWeb(visit){
+ if(typeof visit!=='function')throw Error('Expected trusted Lab stage consumer');
  const original=await snapshot(),stage=await mkdtemp(join(tmpdir(),'swolecat-lab-web-'));
  const read=p=>readFile(join(stage,p),'utf8'),write=(p,s)=>writeFile(join(stage,p),s);
  try{
@@ -54,9 +57,12 @@ export async function rehearseOfflineLabWeb(){
   const syntax=spawnSync(process.execPath,['--check','www/app.js'],{cwd:stage,env:{},stdio:'ignore',timeout:30000});
   if(syntax.error||syntax.status!==0)throw Error('Lab bundled JS syntax failed');
   const generated=await tree(join(stage,'www'));
-  return Object.freeze({applicationId:lab.capacitor.appId,appName:lab.capacitor.appName,bundleSha256:hash(app),generatedFiles:generated.length,cloudDisabled:true,updaterDisabled:true,serviceWorkerRegistrationDisabled:true,connectedMounted:false,nativeBuilt:false,artifactRetained:false});
+  const report=Object.freeze({applicationId:lab.capacitor.appId,appName:lab.capacitor.appName,bundleSha256:hash(app),generatedFiles:generated.length,cloudDisabled:true,updaterDisabled:true,serviceWorkerRegistrationDisabled:true,connectedMounted:false,nativeBuilt:false,artifactRetained:false});
+  return await visit({stage,report});
  }finally{
   await rm(stage,{recursive:true,force:true});
   if(await snapshot()!==original)throw Error('Normal source changed during rehearsal');
  }
 }
+
+export function rehearseOfflineLabWeb(){return withOfflineLabWeb(({report})=>report)}
