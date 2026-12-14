@@ -26,8 +26,9 @@ async function readExactFile(path,bytes,digest){
   return raw;
  }finally{await fd.close();}
 }
-export async function exportVerifiedLabArtifact({stage,outputParent,approval,plan,reviewedRun,report}={}){
+export async function exportVerifiedLabArtifact({stage,outputParent,approval,plan,reviewedRun,report,buildIdentity}={}){
  const evidence=verifyRetainedLabGate({approval,plan,reviewedRun,report});
+ if(!buildIdentity||typeof buildIdentity.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(buildIdentity.sourceCommit)||buildIdentity.sourceCommit===approval.reviewedCommit||!Number.isSafeInteger(buildIdentity.runId)||buildIdentity.runId<=0||!Number.isSafeInteger(buildIdentity.runAttempt)||buildIdentity.runAttempt<=0||buildIdentity.job!=='retain-offline-lab')throw Error('Retained build identity differs');
  const root=await regularDirectory(stage),parent=await regularDirectory(outputParent);
  if(!basename(root).startsWith('swolecat-lab-web-')||inside(root,parent)||inside(parent,root))throw Error('Retention directories overlap or stage identity differs');
  const sourceDir=await regularDirectory(join(root,'ephemeral-signing'));
@@ -39,7 +40,7 @@ export async function exportVerifiedLabArtifact({stage,outputParent,approval,pla
   const apk=join(output,apkName);
   await writeFile(apk,bytes,{flag:'wx',mode:0o600});
   await readExactFile(apk,evidence.signedApkBytes,evidence.signedApkSha256);
-  const metadata={version:1,...evidence,reviewedCommit:approval.reviewedCommit,reviewedCumulativeRun:approval.reviewedCumulativeRun,reviewedProviderRun:approval.reviewedProviderRun,strictMavenVerified:true,inventorySha256:report.compilation.maven.inventorySha256,unsignedApkSha256:report.compilation.apkSha256,verifiedAssets:9,v2Verified:true,v3Verified:true,alignmentVerified:true,contentVerified:true,ephemeralKey:true,keyExported:false,artifactRetained:true,stageCleanupVerified:false};
+  const metadata={version:1,...evidence,buildIdentity:{sourceCommit:buildIdentity.sourceCommit,runId:buildIdentity.runId,runAttempt:buildIdentity.runAttempt,job:buildIdentity.job},reviewedCommit:approval.reviewedCommit,reviewedCumulativeRun:approval.reviewedCumulativeRun,reviewedProviderRun:approval.reviewedProviderRun,strictMavenVerified:true,inventorySha256:report.compilation.maven.inventorySha256,unsignedApkSha256:report.compilation.apkSha256,verifiedAssets:9,v2Verified:true,v3Verified:true,alignmentVerified:true,contentVerified:true,ephemeralKey:true,keyExported:false,artifactRetained:true,stageCleanupVerified:false};
   if(JSON.stringify(await readdir(output))!==JSON.stringify([apkName]))throw Error('Unexpected retained output');
   return Object.freeze({stage:root,output,apk,report:join(output,reportName),metadata:Object.freeze(metadata)});
  }catch(error){
