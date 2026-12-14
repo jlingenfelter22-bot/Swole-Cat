@@ -196,7 +196,14 @@ jobs:
       - name: Test exact lost join receipt release
         run: node scripts/connected-join-release-stress.mjs
       - name: Install pinned Chromium browser fixture
-        run: npx playwright install --with-deps chromium
+        run: |
+          set -euo pipefail
+          node node_modules/playwright/cli.js install chromium
+          smoke='const {chromium}=require("playwright"); (async()=>{const b=await chromium.launch({headless:true}); try{const p=await b.newPage(); await p.setContent("<title>Chromium fixture</title>"); if(await p.title()!=="Chromium fixture")throw Error("Browser smoke failed")}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})'
+          if ! node -e "$smoke"; then
+            node node_modules/playwright/cli.js install-deps chromium
+            node -e "$smoke"
+          fi
       - name: Test real Chromium storage, writer lease and recovery
         run: node scripts/connected-browser-storage-stress.mjs
       - name: Test shared preboot writer gate on actual core
@@ -229,6 +236,7 @@ jobs:
           stage="$(mktemp -d "$RUNNER_TEMP/connected-lock.XXXXXXXX")"
           trap 'rm -rf "$stage"' EXIT
           mkdir "$stage/home"
+          touch "$stage/user.npmrc" "$stage/global.npmrc"
           cp package.json "$stage/package.json"
           npm_bin="$(command -v npm)"
           node_bin="$(command -v node)"
@@ -237,7 +245,7 @@ jobs:
             cd "$stage"
             env -i PATH="$PATH" HOME="$stage/home" CI=true \
               "$npm_bin" install --package-lock-only --ignore-scripts --no-audit --no-fund \
-              --registry=https://registry.npmjs.org --userconfig=/dev/null --globalconfig=/dev/null
+              --registry=https://registry.npmjs.org --userconfig="$stage/user.npmrc" --globalconfig="$stage/global.npmrc"
             test ! -e node_modules
           )
           cmp package.json "$stage/package.json"
