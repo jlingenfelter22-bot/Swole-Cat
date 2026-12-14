@@ -14,6 +14,7 @@ async function directories(path,validate){
  return names;
 }
 export async function inventoryMavenCache(cacheRoot){
+ if(!(await lstat(cacheRoot)).isDirectory())throw Error('Unexpected Gradle Maven cache root');
  const artifacts=[],seen=new Set();
  for(const group of await directories(cacheRoot,safeSegment)){
   const groupDir=join(cacheRoot,group);
