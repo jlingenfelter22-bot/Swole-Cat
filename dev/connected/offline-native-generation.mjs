@@ -40,7 +40,7 @@ async function regularTree(dir,base=dir){
  }
  return out;
 }
-export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=false,javaHome,androidSdk,collectMaven=false}={}){
+export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=false,javaHome,androidSdk,collectMaven=false,verificationMetadata=null}={}){
  const read=p=>readFile(join(root,p));
  const approval=JSON.parse(await read('dev/connected/native-generation-approval.json'));
  if(approval.approvedForOfflineGeneration!==true)throw Error('Native generation approval locked');
@@ -129,11 +129,12 @@ export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=f
   if(nativeConfig.appId!==id||nativeConfig.server?.url||nativeConfig.server?.hostname!=='localhost'||nativeConfig.server?.androidScheme!=='https')throw Error('Native packaged config mismatch');
   const generation={applicationId:id,lockSha256:verified.lockSha256,bundleSha256:web.bundleSha256,verifiedAssets:Object.keys(assets).length,capacitorVersion:cli.version,toolchain,nativeProjectGenerated:true,gradleCompiled:false,apkBuilt:false,artifactRetained:false,connectedMounted:false};
   if(sign&&!compile)throw Error('Signing requires compile mode');
+  if(verificationMetadata!==null&&(!compile||sign||!collectMaven))throw Error('Strict Maven rehearsal requires unsigned compile and inventory');
  if(!compile)return Object.freeze(generation);
   const {compileDisposableUnsignedLab}=await import('./offline-android-compile.mjs');
   const compileApproval=JSON.parse(await read('dev/connected/android-compile-approval.json'));
   const signingApproval=sign?JSON.parse(await read('dev/connected/android-signing-rehearsal-approval.json')):null;
- const compilation=await compileDisposableUnsignedLab({stage,generation,approval:compileApproval,plan,javaHome,androidSdk,assets,env,signingApproval,collectMaven});
+ const compilation=await compileDisposableUnsignedLab({stage,generation,approval:compileApproval,plan,javaHome,androidSdk,assets,env,signingApproval,collectMaven,verificationMetadata});
   return Object.freeze({...generation,gradleCompiled:true,apkBuilt:true,compilation});
 
  });
@@ -142,10 +143,12 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
  const evidenceDir=process.argv[2];
  if(!evidenceDir)throw Error('Expected reviewed evidence directory');
  const mode=process.argv[3];
- if(mode!==undefined&&mode!=='--compile-unsigned'&&mode!=='--rehearse-signing')throw Error('Unexpected native mode');
+ if(mode!==undefined&&mode!=='--compile-unsigned'&&mode!=='--rehearse-signing'&&mode!=='--rehearse-strict-maven')throw Error('Unexpected native mode');
  const inventoryPath=process.argv[4];
+ const verificationPath=process.argv[5];
+ if(mode==='--rehearse-strict-maven'?(!inventoryPath||!verificationPath):verificationPath!==undefined)throw Error('Unexpected strict Maven rehearsal arguments');
  if(inventoryPath&&!mode)throw Error('Maven inventory requires compile mode');
- const report=await rehearseNativeGeneration(resolve(evidenceDir),{compile:mode!==undefined,sign:mode==='--rehearse-signing',javaHome:process.env.JAVA_HOME,androidSdk:process.env.ANDROID_HOME,collectMaven:!!inventoryPath});
+ const report=await rehearseNativeGeneration(resolve(evidenceDir),{compile:mode!==undefined,sign:mode==='--rehearse-signing',javaHome:process.env.JAVA_HOME,androidSdk:process.env.ANDROID_HOME,collectMaven:!!inventoryPath,verificationMetadata:verificationPath?resolve(verificationPath):null});
  let summary=report;
  if(inventoryPath){
   const {maven,...compilation}=report.compilation;
