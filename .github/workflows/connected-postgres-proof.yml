@@ -506,17 +506,31 @@ jobs:
           cmp "$dir/connected-maven-candidate.json" "$reviewed/candidate.json"
           cp "$reviewed/verification-metadata.xml" "$dir/verification-metadata.xml"
           echo "14a73df5ef2b6808a64efc33abe3f7c5f17d0bd39e12ce4c9f5db28db41dca8d  $dir/verification-metadata.xml" | sha256sum -c -
-      - name: Compile isolated unsigned APK with strict dependency verification
+      - name: Compile and rehearse disposable signing with strict dependency verification
         shell: bash
         run: |
           set -euo pipefail
           test ! -e android
           test ! -e package-lock.json
           dir="$RUNNER_TEMP/connected-strict-maven"
-          node dev/connected/offline-native-generation.mjs "$GITHUB_WORKSPACE/dev/connected/native-dependencies/reviewed" --rehearse-strict-maven "$dir/strict-inventory.json" "$dir/verification-metadata.xml" | tee "$dir/strict-build-report.txt"
+          node dev/connected/offline-native-generation.mjs "$GITHUB_WORKSPACE/dev/connected/native-dependencies/reviewed" --rehearse-strict-signing "$dir/strict-inventory.json" "$dir/verification-metadata.xml" | tee "$dir/strict-build-report.txt"
           test ! -e android
           test ! -e package-lock.json
           git diff --exit-code
+          python3 - "$dir/strict-build-report.txt" <<'PY'
+          import json, sys
+          from pathlib import Path
+          marker = 'CONNECTED_STRICT_DISPOSABLE_SIGNING_REHEARSAL_PASS '
+          lines = [line[len(marker):] for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith(marker)]
+          if len(lines) != 1:
+              raise SystemExit('Strict signing evidence absent or duplicated')
+          report = json.loads(lines[0])
+          c = report['compilation']
+          signing = c['signing']
+          if not (c['strictMavenVerified'] is True and c['apkSha256'] == '51e8a3c7e9ce27ce5bd2ed2dfc458a39f5d999dd486b605cf61057f22efac743' and c['maven']['artifactCount'] == 871 and c['maven']['inventorySha256'] == '08ef58ef6c3731a93ee798cab76329a60de2cecccbdf34933d64318036c99078' and c['assetHashesVerified'] == 9 and report['connectedMounted'] is False and all(signing[k] is True for k in ('v2Verified','v3Verified','alignmentVerified','contentVerified','ephemeralKey')) and all(signing[k] is False for k in ('keyRetained','artifactRetained','deviceApproved')) and c['deviceApproved'] is False and report['artifactRetained'] is False):
+              raise SystemExit('Strict signing evidence failed')
+          print('CONNECTED_STRICT_SIGNING_REPORT_GATE_PASS')
+          PY
       - name: Upload strict verification metadata and report only
         uses: actions/upload-artifact@v4
         with:
