@@ -42,8 +42,19 @@ export async function compileDisposableUnsignedLab({stage,generation,approval,pl
  run('/bin/bash',['./gradlew','--no-daemon','--console=plain',':app:assembleRelease'],{timeout:900000});
  const apk=join(android,'app/build/outputs/apk/release/app-release-unsigned.apk');
  if(!(await lstat(apk)).isFile())throw Error('Expected unsigned release APK missing');
+ console.log('CONNECTED_UNSIGNED_APK_COMPILED',JSON.stringify({apkBytes:(await lstat(apk)).size,apkSha256:sha(await readFile(apk)),approved:false}));
  const badging=run(join(sdk,'aapt2'),['dump','badging',apk]).stdout;
- if(!badging.includes("package: name='"+plan.applicationId+"'")||!badging.includes("sdkVersion:'"+approval.minSdkVersion+"'")||!badging.includes("targetSdkVersion:'"+approval.targetSdkVersion+"'")||!badging.includes("application-label:'"+plan.appName+"'")||badging.includes('REQUEST_INSTALL_PACKAGES'))throw Error('APK badging isolation failed');
+ const checks={
+  package:badging.includes("package: name='"+plan.applicationId+"'"),
+  minSdk:badging.includes("sdkVersion:'"+approval.minSdkVersion+"'"),
+  targetSdk:badging.includes("targetSdkVersion:'"+approval.targetSdkVersion+"'"),
+  label:badging.includes("application-label:'"+plan.appName+"'"),
+  noUpdaterPermission:!badging.includes('REQUEST_INSTALL_PACKAGES')
+ };
+ // Report only constrained fields, never arbitrary aapt2 output.
+ const observed={package:badging.match(/^package:\s+name='([a-zA-Z0-9._]{1,200})'/m)?.[1]??null,minSdk:badging.match(/^sdkVersion:\s*'([0-9]{1,3})'/m)?.[1]??null,targetSdk:badging.match(/^targetSdkVersion:\s*'([0-9]{1,3})'/m)?.[1]??null,label:badging.match(/^application-label:\s*'([a-zA-Z0-9 ._-]{1,100})'/m)?.[1]??null};
+ console.log('CONNECTED_APK_BADGING_CHECKS',JSON.stringify({checks,observed}));
+ if(Object.values(checks).some(v=>!v))throw Error('APK badging isolation failed: '+Object.keys(checks).filter(k=>!checks[k]).join(','));
  const manifest=run(join(sdk,'aapt2'),['dump','xmltree',apk,'--file','AndroidManifest.xml']).stdout;
  if(!/android:allowBackup[^\n]*0x0\s*(?:\n|$)/.test(manifest)||!manifest.includes(plan.applicationId)||!manifest.includes('/callback')||/REQUEST_INSTALL_PACKAGES|SwoleCatUpdateReceiver|com\.jlingenfelter\.swolecat\.testing/.test(manifest))throw Error('Merged APK manifest isolation failed');
  const signature=run(join(sdk,'apksigner'),['verify',apk],{allowFailure:true});
