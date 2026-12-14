@@ -1,0 +1,131 @@
+name: Connected retained offline Lab APK
+
+on:
+  pull_request:
+    branches: [stabilization-v0.95-updater-audit]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: connected-retained-lab-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  retain-offline-lab:
+    if: github.event.pull_request.number == 106 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CONNECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      CONNECTED_PRIVATE_REPO: ${{ github.event.repository.private }}
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout exact Connected head without persisted credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify retention lock and approval-only source change
+        id: authorization
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+          path = 'dev/connected/retained-lab-approval.json'
+          a = json.loads(Path(path).read_bytes())
+          if a.get('approvedForArtifactRetention') is False:
+              print('CONNECTED_RETAINED_WORKFLOW_LOCKED')
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                  out.write('enabled=false\n')
+              raise SystemExit(0)
+          if a.get('approvedForArtifactRetention') is not True or a.get('deviceApproved') is not False or os.environ.get('CONNECTED_PRIVATE_REPO') != 'true':
+              raise SystemExit('Retention requires explicit authorization and a private repository')
+          head = os.environ['CONNECTED_HEAD_SHA']
+          reviewed = a.get('reviewedCommit')
+          if not isinstance(reviewed, str) or not re.fullmatch('[a-f0-9]{40}', reviewed) or not re.fullmatch('[a-f0-9]{40}', head):
+              raise SystemExit('Invalid reviewed source identity')
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+          if git('rev-parse','HEAD') != head or git('rev-list','--parents','-n','1','HEAD') != head+' '+reviewed or git('diff','--name-only','--no-renames',reviewed,head) != path or git('status','--porcelain','--untracked-files=all'):
+              raise SystemExit('Retention approval commit may only change the approval file')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write('enabled=true\n')
+          PY
+      - name: Verify exact historical successful CI runs
+        if: steps.authorization.outputs.enabled == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/connected-lab-export-input"
+          mkdir "$dir"
+          python3 scripts/connected-retained-lab-ci-evidence.py > "$dir/reviewed-ci.json"
+          test -s "$dir/reviewed-ci.json"
+      - name: Set up reviewed Node
+        if: steps.authorization.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+      - name: Set up reviewed Java
+        if: steps.authorization.outputs.enabled == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21.0.13+9.0.LTS"
+      - name: Verify archived Maven evidence and retain exact isolated signed APK
+        if: steps.authorization.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e android
+          test ! -e package-lock.json
+          python3 scripts/connected-maven-evidence-verify.py dev/connected/native-dependencies/maven-reviewed
+          node scripts/connected-retained-lab-build.mjs
+          test ! -e android
+          test ! -e package-lock.json
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Verify final artifact file set and checksums before upload
+        if: steps.authorization.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          folder = Path(os.environ['RUNNER_TEMP']) / 'connected-lab-export-input' / 'connected-lab-retained'
+          apk = folder / 'SwoleCat-Connected-Lab.apk'
+          report = folder / 'retained-lab-report.json'
+          if folder.is_symlink() or not folder.is_dir() or {x.name for x in folder.iterdir()} != {apk.name, report.name} or any(x.is_symlink() or not x.is_file() or x.stat().st_nlink != 1 for x in (apk, report)):
+              raise SystemExit('Unexpected retained files')
+          if not 0 < apk.stat().st_size <= 64*1024**2 or not 0 < report.stat().st_size <= 16384:
+              raise SystemExit('Unexpected retained file sizes')
+          data = json.loads(report.read_bytes())
+          expected_identity = {'sourceCommit': os.environ['CONNECTED_HEAD_SHA'], 'runId': int(os.environ['GITHUB_RUN_ID']), 'runAttempt': int(os.environ['GITHUB_RUN_ATTEMPT']), 'job': 'retain-offline-lab'}
+          if data.get('buildIdentity') != expected_identity or data.get('applicationId') != 'com.jlingenfelter.swolecat.connectedlab' or data.get('signedApkBytes') != apk.stat().st_size or data.get('signedApkSha256') != hashlib.sha256(apk.read_bytes()).hexdigest():
+              raise SystemExit('Retained artifact identity mismatch')
+          if not all(data.get(k) is True for k in ('stageCleanupVerified','artifactRetained','strictMavenVerified','v2Verified','v3Verified','alignmentVerified','contentVerified','ephemeralKey')) or not all(data.get(k) is False for k in ('keyExported','deviceApproved','releaseApproved')):
+              raise SystemExit('Retained approval evidence mismatch')
+          print('CONNECTED_RETAINED_ARTIFACT_UPLOAD_GATE_PASS')
+          PY
+      - name: Retain verified offline Lab APK and report only
+        if: steps.authorization.outputs.enabled == 'true' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-offline-lab-apk-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/connected-lab-export-input/connected-lab-retained/SwoleCat-Connected-Lab.apk
+            ${{ runner.temp }}/connected-lab-export-input/connected-lab-retained/retained-lab-report.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Remove retained staging files from runner
+        if: always() && steps.authorization.outputs.enabled == 'true'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/connected-lab-export-input"
