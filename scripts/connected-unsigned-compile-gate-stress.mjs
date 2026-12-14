@@ -1,0 +1,36 @@
+// Test the actual compile gate, not a Gradle invocation or device approval.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {verifyCompileGate,compileDisposableUnsignedLab} from '../dev/connected/offline-android-compile.mjs';
+const read=async p=>JSON.parse(await readFile(new URL('../dev/connected/'+p,import.meta.url),'utf8'));
+const approval=await read('android-compile-approval.json'),plan=await read('device-lab-plan.json');
+const fields=['distributionUrl','wrapperJarSha256','wrapperScriptSha256','rootBuildSha256','appBuildSha256','variablesSha256','androidGradlePlugin','minSdkVersion','compileSdkVersion','targetSdkVersion'];
+const generation={applicationId:plan.applicationId,lockSha256:approval.lockSha256,bundleSha256:approval.bundleSha256,nativeProjectGenerated:true,gradleCompiled:false,apkBuilt:false,connectedMounted:false,toolchain:{...Object.fromEntries(fields.map(k=>[k,approval[k]])),distributionSha256Sum:null}};
+const evidence={approval,plan,generation};
+assert.equal(verifyCompileGate(evidence),true);
+for(const field of fields){
+ const changed={...generation,toolchain:{...generation.toolchain,[field]:'different'}};
+ assert.throws(()=>verifyCompileGate({...evidence,generation:changed}),/toolchain drift/);
+}
+for(const override of [
+ {approval:{...approval,approvedForDisposableUnsignedCompile:false}},
+ {approval:{...approval,javaVersion:'21.0.0'}},
+ {approval:{...approval,javaBuild:0}},
+ {approval:{...approval,distributionSha256:'invalid'}},
+ {plan:{...plan,approvedForDeviceBuild:true}},
+ {plan:{...plan,providerOrigin:'https://fixture.invalid'}},
+ {plan:{...plan,providerPublishableKey:'fixture'}},
+ {plan:{...plan,googleWebClientId:'fixture'}},
+ {plan:{...plan,featuresDefaultOff:false}},
+ {plan:{...plan,updaterEnabled:true}},
+ {plan:{...plan,androidBackupEnabled:true}},
+ {generation:{...generation,applicationId:'com.jlingenfelter.swolecat.testing'}},
+ {generation:{...generation,connectedMounted:true}},
+ {generation:{...generation,apkBuilt:true}},
+ {generation:{...generation,lockSha256:'changed'}},
+ {generation:{...generation,bundleSha256:'changed'}},
+ {generation:{...generation,toolchain:{...generation.toolchain,distributionSha256Sum:'changed'}}}
+])assert.throws(()=>verifyCompileGate({...evidence,...override}));
+await assert.rejects(()=>compileDisposableUnsignedLab({...evidence,javaHome:null,androidSdk:null}),/Explicit Java and Android SDK required/);
+await assert.rejects(()=>compileDisposableUnsignedLab({...evidence,plan:{...plan,approvedForDeviceBuild:true}}),/gate locked/);
+console.log('CONNECTED_UNSIGNED_COMPILE_GATE_PASS (synthetic evidence only)');
