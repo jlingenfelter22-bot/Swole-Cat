@@ -6,6 +6,7 @@ import concurrent.futures
 import hashlib
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -60,7 +61,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch_one(x):
+def fetch_one(x, origin=None):
     path = '/'.join(urllib.parse.quote(s, safe='') for s in (*x['group'].split('.'), x['module'], x['version'], x['file']))
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     # This exact JAR was independently matched at Maven Central in D227.
@@ -68,7 +69,8 @@ def fetch_one(x):
     # request the previously matched repository directly instead.
     kotlin_compiler = ('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.2.20', 'kotlin-compiler-embeddable-2.2.20.jar')
     coordinate = tuple(x[k] for k in FIELDS[:4])
-    bases = (BASES[1],) if coordinate == kotlin_compiler else BASES
+    require(origin is None or origin in BASES, 'Unapproved repository')
+    bases = (origin,) if origin is not None else ((BASES[1],) if coordinate == kotlin_compiler else BASES)
     for base in bases:
         try:
             with opener.open(urllib.request.Request(base + path, headers={'Accept-Encoding': 'identity', 'User-Agent': 'SwoleCat-Maven-Review/1'}), timeout=30) as response:
@@ -87,6 +89,62 @@ def fetch_one(x):
     raise ValueError('Artifact not found in allowed repositories')
 
 
+
+def reviewed_origins(artifacts):
+    path = Path(__file__).resolve().parents[1] / 'dev/connected/native-dependencies/maven-reviewed/review.json'
+    raw = path.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == 'be5e9dbc4307509ed7f3bcea0a05bb9da0f2b6714f79f299a48cc5af7370f23d', 'Reviewed origins digest mismatch')
+    report = json.loads(raw, object_pairs_hook=unique_pairs)
+    require(report['candidateSha256'] == PIN and report['matched'] == report['artifactCount'] == len(artifacts) and report['failed'] == 0 and report['publisherApproval'] is False and report['releaseApproved'] is False, 'Reviewed origins incomplete')
+    require(len(report['artifacts']) == len(artifacts), 'Reviewed origins count mismatch')
+    origins = []
+    for x, matched in zip(artifacts, report['artifacts']):
+        origin = matched.get('repository')
+        require(origin in BASES and matched == {**x, 'repository': origin, 'result': 'matched'}, 'Reviewed origin entry differs')
+        origins.append(origin)
+    return origins
+
+
+def review_origin(entries, origin, fetch=fetch_one, sleep=time.sleep):
+    # One serial request stream per approved origin, one cooldown per stream.
+    # A repeated 429 opens a circuit: remaining entries are explicitly failed.
+    # Never follow redirects, substitute origins, or accept unverified bytes.
+    require(origin in BASES, 'Unapproved repository')
+    cooled = False
+    blocked = False
+    results = []
+    for index, x in entries:
+        if blocked:
+            results.append((index, {**x, 'result': 'failed', 'error': 'Repository rate-limit circuit open; not fetched'}))
+            continue
+        while True:
+            try:
+                result = fetch(x, origin)
+                break
+            except urllib.error.HTTPError as error:
+                if error.code == 429 and not cooled:
+                    cooled = True
+                    retry_after = error.headers.get('Retry-After', '') if error.headers else ''
+                    # Respect numeric server delays up to the bounded budget.
+                    # For longer delays or unrecognized nonempty values, stop.
+                    if retry_after and (not retry_after.isascii() or not retry_after.isdecimal() or len(retry_after) > 4 or int(retry_after) > 120):
+                        blocked = True
+                    else:
+                        delay = max(60, int(retry_after or '0'))
+                        print(f'CONNECTED_MAVEN_ORIGIN_BACKOFF origin={origin} seconds={delay}', flush=True)
+                        sleep(delay)
+                        continue
+                if error.code == 429:
+                    blocked = True
+                result = {**x, 'result': 'failed', 'error': f'HTTP Error {error.code}'}
+                break
+            except Exception as error:
+                result = {**x, 'result': 'failed', 'error': str(error)[:200]}
+                break
+        results.append((index, result))
+    return results
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('candidate', type=Path)
@@ -98,13 +156,13 @@ def main():
     if args.validate_only:
         return
     require(args.report is not None, 'Report path required')
-    def review(x):
-        try:
-            return fetch_one(x)
-        except Exception as error:
-            return {**x, 'result': 'failed', 'error': str(error)[:200]}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        results = list(pool.map(review, artifacts))
+    origins = reviewed_origins(artifacts)
+    groups = {base: [(i, x) for i, x in enumerate(artifacts) if origins[i] == base] for base in BASES}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(review_origin, groups[base], base) for base in BASES]
+        indexed = [entry for future in futures for entry in future.result()]
+    require(sorted(i for i, _ in indexed) == list(range(len(artifacts))), 'Review coverage mismatch')
+    results = [item for _, item in sorted(indexed)]
     failures = sum(x['result'] != 'matched' for x in results)
     report = {'version': 1, 'candidateSha256': PIN, 'artifactCount': len(results), 'matched': len(results)-failures, 'failed': failures, 'publisherApproval': False, 'releaseApproved': False, 'artifacts': results}
     with args.report.open('x', encoding='utf-8') as out:
