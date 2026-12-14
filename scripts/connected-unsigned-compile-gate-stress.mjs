@@ -1,7 +1,7 @@
 // Test the actual compile gate, not a Gradle invocation or device approval.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {verifyCompileGate,compileDisposableUnsignedLab,inspectApkBadging,inspectGradleFailure} from '../dev/connected/offline-android-compile.mjs';
+import {verifyCompileGate,compileDisposableUnsignedLab,inspectApkBadging,inspectGradleFailure,inspectMergedManifest} from '../dev/connected/offline-android-compile.mjs';
 const read=async p=>JSON.parse(await readFile(new URL('../dev/connected/'+p,import.meta.url),'utf8'));
 const approval=await read('android-compile-approval.json'),plan=await read('device-lab-plan.json');
 const fields=['distributionUrl','wrapperJarSha256','wrapperScriptSha256','rootBuildSha256','appBuildSha256','variablesSha256','androidGradlePlugin','minSdkVersion','compileSdkVersion','targetSdkVersion'];
@@ -61,3 +61,38 @@ assert.deepEqual(safe.hosts,['dl.google.com']);
 assert.deepEqual(safe.coordinates,['com.android.tools.build:gradle:8.13.0']);
 assert(!JSON.stringify(safe).includes('fixture-secret'));
 console.log('CONNECTED_GRADLE_FAILURE_CLASSIFICATION_PASS (fixture only)');
+
+const ns='http://schemas.android.com/apk/res/android:';
+const xmlTree=[
+ '  E: manifest (line=2)',
+ '    A: package="'+plan.applicationId+'"',
+ '    E: application (line=8)',
+ '      A: '+ns+'allowBackup(0x01010280)=false',
+ '      E: activity (line=12)',
+ '        A: '+ns+'name(0x01010003)="'+plan.applicationId+'.MainActivity"',
+ '        E: intent-filter (line=15)',
+ '          E: data (line=18)',
+ '            A: '+ns+'scheme(0x01010027)="'+plan.applicationId+'"',
+ '            A: '+ns+'host(0x01010028)="auth"',
+ '            A: '+ns+'pathPrefix(0x0101002b)="/callback"'
+].join('\n');
+const legacyTree=xmlTree.replaceAll(ns,'android:').replace('=false','=(type 0x12)0x0');
+for(const fixture of [xmlTree,legacyTree,xmlTree.replace('="/callback"','="/callback" (Raw: "/callback")')])assert(Object.values(inspectMergedManifest(fixture,plan).checks).every(Boolean));
+for(const fixture of [
+ xmlTree.replace('=false','=true'),
+ xmlTree.replace('=false','=(type 0x12)0xffffffff'),
+ xmlTree.replace('=false','=(type 0x10)0x0'),
+ xmlTree.replace('=false','="false"'),
+ xmlTree.replace('=false','=false trailing'),
+ xmlTree.replace('      A: '+ns+'allowBackup(0x01010280)=false\n',''),
+ xmlTree.replace('      A: '+ns+'allowBackup(0x01010280)=false','      A: '+ns+'allowBackup(0x01010280)=false\n      A: android:allowBackup(0x01010280)=true'),
+ xmlTree.replace(ns+'allowBackup','custom:allowBackup'),
+ xmlTree.replace('="/callback"','="/elsewhere"'),
+ xmlTree.replace('="auth"','="wrong"'),
+ xmlTree.replace('scheme(0x01010027)="'+plan.applicationId+'"','scheme(0x01010027)="com.fixture.other"'),
+ xmlTree.replace('            A: '+ns+'host','          E: data (line=19)\n            A: '+ns+'host'),
+ xmlTree.replace('      A: '+ns+'allowBackup(0x01010280)=false\n','').replace('        A: '+ns+'name','        A: '+ns+'allowBackup(0x01010280)=false\n        A: '+ns+'name'),
+ xmlTree+'\n    E: uses-permission (line=30)\n      A: '+ns+'name="android.permission.REQUEST_INSTALL_PACKAGES"',
+ xmlTree.replace('A: package="'+plan.applicationId+'"','A: package="com.fixture.other"')
+])assert(Object.values(inspectMergedManifest(fixture,plan).checks).some(v=>!v));
+console.log('CONNECTED_MERGED_MANIFEST_PARSER_PASS (fixture only)');
