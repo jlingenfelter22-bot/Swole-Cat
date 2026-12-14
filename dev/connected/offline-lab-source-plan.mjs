@@ -30,9 +30,20 @@ export function prepareOfflineLabSources({capacitor,cloud,auth,updater,native}){
  // Refuse a mismatched native project before the normal configurator
  // writes Gradle, manifest, or generated Java files.
  native=replace(native,"let gradle = await readFile(gradleUrl, 'utf8');",`let gradle = await readFile(gradleUrl, 'utf8');
-for(const key of ['namespace','applicationId']){
- const values=[...gradle.matchAll(new RegExp('\\\\b'+key+'\\\\s+["\\\']([^"\\\']+)["\\\']','g'))].map(m=>m[1]);
- if(values.length!==1||values[0]!=='${LAB}')throw Error('Unexpected Lab native package');
+// Accept literal Groovy property syntax, assignment syntax and method
+// syntax. Reject nonliteral or duplicate declarations before normalizing.
+for(const key of ['namespace','applicationId','versionCode','versionName']){
+ const tokens=[...gradle.matchAll(new RegExp('(?:^|[\\\\s;{}])('+key+')\\\\b','g'))];
+ const value=key==='versionCode'?'(\\\\d+)':'(["\\\'])([^"\\\'\\\\r\\\\n]+)\\\\1';
+ const direct=new RegExp('^'+key+'(?:[ \\\\t]*=[ \\\\t]*|[ \\\\t]+)'+value+'(?=[ \\\\t]*(?:[;}]|\\\\r?\\\\n|$|//))');
+ const call=new RegExp('^'+key+'[ \\\\t]*\\\\([ \\\\t]*'+value+'[ \\\\t]*\\\\)(?=[ \\\\t]*(?:[;}]|\\\\r?\\\\n|$|//))');
+ if(tokens.length!==1)throw Error(key==='namespace'||key==='applicationId'?'Unexpected Lab native package':'Unexpected Lab native version declaration');
+ const at=tokens[0].index+tokens[0][0].lastIndexOf(key),tail=gradle.slice(at),m=direct.exec(tail)||call.exec(tail);
+ if(!m)throw Error(key==='namespace'||key==='applicationId'?'Unexpected Lab native package':'Unexpected Lab native version declaration');
+ const v=key==='versionCode'?m[1]:m[2];
+ if((key==='namespace'||key==='applicationId')&&v!=='${LAB}')throw Error('Unexpected Lab native package');
+ if(key==='versionName'&&!/^[0-9]+(?:[.][0-9]+)*$/.test(v))throw Error('Unexpected Lab native version declaration');
+ gradle=gradle.slice(0,at)+key+' '+(key==='versionCode'?v:'"'+v+'"')+gradle.slice(at+m[0].length);
 }
 if(gradle.includes('signingConfigs')||gradle.includes('applicationIdSuffix'))throw Error('Fresh unsigned Lab Gradle project required');
 const initialManifest=await readFile(manifestUrl,'utf8');
