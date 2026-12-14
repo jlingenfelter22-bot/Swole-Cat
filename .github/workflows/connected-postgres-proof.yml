@@ -319,3 +319,45 @@ jobs:
           path: ${{ runner.temp }}/connected-minimal-lock-review/
           if-no-files-found: warn
           retention-days: 14
+
+  native-generation-rehearsal:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout exact Connected head without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up reviewed Node toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+      - name: Download exact reviewed minimal dependency candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: connected-minimal-lock-review
+          run-id: 49189688495
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/connected-reviewed-evidence
+      - name: Generate disposable Android project without compiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e android
+          test ! -e package-lock.json
+          node dev/connected/offline-native-generation.mjs "$RUNNER_TEMP/connected-reviewed-evidence" | tee "$RUNNER_TEMP/connected-native-generation-report.txt"
+          test ! -e android
+          test ! -e package-lock.json
+          git diff --exit-code
+      - name: Upload generation report only
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-native-generation-report
+          path: ${{ runner.temp }}/connected-native-generation-report.txt
+          if-no-files-found: error
+          retention-days: 14
