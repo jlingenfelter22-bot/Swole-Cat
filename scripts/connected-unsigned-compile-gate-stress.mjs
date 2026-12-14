@@ -1,7 +1,7 @@
 // Test the actual compile gate, not a Gradle invocation or device approval.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {verifyCompileGate,compileDisposableUnsignedLab,inspectApkBadging} from '../dev/connected/offline-android-compile.mjs';
+import {verifyCompileGate,compileDisposableUnsignedLab,inspectApkBadging,inspectGradleFailure} from '../dev/connected/offline-android-compile.mjs';
 const read=async p=>JSON.parse(await readFile(new URL('../dev/connected/'+p,import.meta.url),'utf8'));
 const approval=await read('android-compile-approval.json'),plan=await read('device-lab-plan.json');
 const fields=['distributionUrl','wrapperJarSha256','wrapperScriptSha256','rootBuildSha256','appBuildSha256','variablesSha256','androidGradlePlugin','minSdkVersion','compileSdkVersion','targetSdkVersion'];
@@ -51,3 +51,13 @@ for(const text of [
  modern+"\nuses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'"
 ])assert(Object.values(inspectApkBadging(text,plan,approval).checks).some(v=>!v));
 console.log('CONNECTED_APK_BADGING_PARSER_PASS (fixture only)');
+
+const prefix="Could not resolve com.android.tools.build:gradle:8.13.0.\nCould not GET 'https://dl.google.com/dl/android/maven2/example.pom'. ";
+for(const suffix of ['Received status code 503 from server','Received status code 429 from server','Read timed out','Connection reset'])assert.equal(inspectGradleFailure(prefix+suffix).transient,true);
+for(const suffix of ['Received status code 403 from server','Received status code 404 from server','Could not find com.example:fixture:1.0.','PKIX certificate error; Read timed out','Checksum verification failed; Received status code 503 from server','No matching variant','unknown failure'])assert.equal(inspectGradleFailure(prefix+suffix).transient,false);
+const safe=inspectGradleFailure(prefix+'Received status code 503 from server\nhttps://secret.invalid/path?token=fixture-secret');
+assert.deepEqual(safe.http,[503]);
+assert.deepEqual(safe.hosts,['dl.google.com']);
+assert.deepEqual(safe.coordinates,['com.android.tools.build:gradle:8.13.0']);
+assert(!JSON.stringify(safe).includes('fixture-secret'));
+console.log('CONNECTED_GRADLE_FAILURE_CLASSIFICATION_PASS (fixture only)');
