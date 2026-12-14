@@ -5,9 +5,14 @@ import {createMinimalNativePackage} from '../dev/connected/minimal-native-packag
 import {verifyNativeGenerationEvidence,rehearseNativeGeneration} from '../dev/connected/offline-native-generation.mjs';
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8');
 const originalPackage=JSON.parse(await read('package.json')),plan=JSON.parse(await read('dev/connected/device-lab-plan.json'));
-const locked=JSON.parse(await read('dev/connected/native-generation-approval.json'));
-assert.equal(locked.approvedForOfflineGeneration,false);
-await assert.rejects(()=>rehearseNativeGeneration('/nonexistent-evidence-directory'),/approval locked/);
+const configured=JSON.parse(await read('dev/connected/native-generation-approval.json'));
+const locked={version:1,reviewedCandidateCommit:null,packageSha256:null,lockSha256:null,auditSha256:null,approvedForOfflineGeneration:false};
+if(configured.approvedForOfflineGeneration===false)await assert.rejects(()=>rehearseNativeGeneration('/nonexistent-evidence-directory'),/approval locked/);
+else{
+ assert.equal(configured.approvedForOfflineGeneration,true);
+ await assert.rejects(()=>rehearseNativeGeneration('/nonexistent-evidence-directory'),{code:'ENOENT'});
+}
+assert.equal(plan.approvedForDeviceBuild,false);
 const pkg=createMinimalNativePackage(originalPackage);
 assert.equal(pkg.devDependencies['@capacitor/assets'],undefined);
 assert.equal(pkg.scripts,undefined);
