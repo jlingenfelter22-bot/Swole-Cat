@@ -26,3 +26,68 @@ for(const [path,key,value] of rejects){
 }
 assert.throws(()=>verifyRetainedLabGate());
 console.log('CONNECTED_RETAINED_LAB_GATE_FIXTURES_PASS rejected='+String(rejects.length+1)+' synthetic=true');
+
+// Synthetic file lifecycle only. No actual APK or private signing key.
+const {exportVerifiedLabArtifact,finalizeVerifiedLabArtifact}=await import('../dev/connected/retained-lab-export.mjs');
+const {mkdtemp,mkdir,writeFile,readFile,readdir,rm,symlink,lstat,realpath}=await import('node:fs/promises');
+const {tmpdir}=await import('node:os');
+const {join}=await import('node:path');
+const {createHash}=await import('node:crypto');
+const sandbox=await mkdtemp(join(await realpath(tmpdir()),'connected-export-fixtures-'));
+const bytes=Buffer.from('synthetic signed APK bytes');
+const digest=createHash('sha256').update(bytes).digest('hex');
+const fixture=structuredClone(evidence);
+fixture.report.compilation.signing.signedApkSha256=digest;
+fixture.report.compilation.signing.signedApkBytes=bytes.length;
+async function dirs(label){
+ const stage=join(sandbox,'swolecat-lab-web-'+label),outputParent=join(sandbox,'output-'+label);
+ await mkdir(stage);await mkdir(outputParent);await mkdir(join(stage,'ephemeral-signing'));
+ await writeFile(join(stage,'ephemeral-signing','signed.apk'),bytes);
+ await writeFile(join(stage,'ephemeral-signing','disposable.p12'),'synthetic non-exportable fixture');
+ return {stage,outputParent};
+}
+const absent=path=>assert.rejects(()=>lstat(path),{code:'ENOENT'});
+try{
+ const positive=await dirs('positive');
+ const p=await exportVerifiedLabArtifact({...fixture,...positive});
+ assert.deepEqual(await readdir(p.output),['SwoleCat-Connected-Lab.apk']);
+ assert.deepEqual(await readFile(p.apk),bytes);
+ assert.equal(p.metadata.stageCleanupVerified,false);
+ await rm(positive.stage,{recursive:true});
+ const complete=await finalizeVerifiedLabArtifact(p);
+ assert.equal(complete.metadata.stageCleanupVerified,true);
+ assert.equal(complete.metadata.keyExported,false);
+ assert.equal(complete.metadata.deviceApproved,false);
+ assert.deepEqual((await readdir(p.output)).sort(),['SwoleCat-Connected-Lab.apk','retained-lab-report.json'].sort());
+ assert.deepEqual(JSON.parse(await readFile(complete.report,'utf8')),complete.metadata);
+ const locked=await dirs('locked');
+ await assert.rejects(()=>exportVerifiedLabArtifact({...fixture,...locked,approval:{...fixture.approval,approvedForArtifactRetention:false}}),/authorization locked/);
+ await absent(join(locked.outputParent,'connected-lab-retained'));
+ const corrupt=await dirs('corrupt');
+ await writeFile(join(corrupt.stage,'ephemeral-signing','signed.apk'),Buffer.alloc(bytes.length));
+ await assert.rejects(()=>exportVerifiedLabArtifact({...fixture,...corrupt}),/bytes differ/);
+ await absent(join(corrupt.outputParent,'connected-lab-retained'));
+ const linked=await dirs('linked');
+ await rm(join(linked.stage,'ephemeral-signing','signed.apk'));
+ await writeFile(join(linked.stage,'outside.apk'),bytes);
+ await symlink(join(linked.stage,'outside.apk'),join(linked.stage,'ephemeral-signing','signed.apk'));
+ await assert.rejects(()=>exportVerifiedLabArtifact({...fixture,...linked}),/file shape differs/);
+ const existing=await dirs('existing');
+ const output=join(existing.outputParent,'connected-lab-retained');
+ await mkdir(output);await writeFile(join(output,'preserve'),'existing');
+ await assert.rejects(()=>exportVerifiedLabArtifact({...fixture,...existing}),{code:'EEXIST'});
+ assert.equal(await readFile(join(output,'preserve'),'utf8'),'existing');
+ const overlap=await dirs('overlap');
+ await assert.rejects(()=>exportVerifiedLabArtifact({...fixture,...overlap,outputParent:overlap.stage}),/overlap/);
+ const unfinished=await dirs('unfinished');
+ const notClean=await exportVerifiedLabArtifact({...fixture,...unfinished});
+ await assert.rejects(()=>finalizeVerifiedLabArtifact(notClean),/stage still exists/);
+ await absent(notClean.output);
+ const changed=await dirs('changed');
+ const changedExport=await exportVerifiedLabArtifact({...fixture,...changed});
+ await rm(changed.stage,{recursive:true});
+ await writeFile(changedExport.apk,Buffer.alloc(bytes.length));
+ await assert.rejects(()=>finalizeVerifiedLabArtifact(changedExport),/bytes differ/);
+ await absent(changedExport.output);
+ console.log('CONNECTED_RETAINED_LAB_EXPORT_FIXTURES_PASS synthetic=true cases=8');
+}finally{await rm(sandbox,{recursive:true,force:true});}
