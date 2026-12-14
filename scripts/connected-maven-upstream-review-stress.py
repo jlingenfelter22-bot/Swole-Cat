@@ -63,5 +63,55 @@ class OriginTests(unittest.TestCase):
             self.assertTrue(urls[1].startswith(review.BASES[1]))
 
 
+    def test_reviewed_origin_pins(self):
+        path = Path(__file__).resolve().parents[1] / 'dev/connected/native-dependencies/maven-reviewed/candidate.json'
+        artifacts = review.load_candidate(path)
+        origins = review.reviewed_origins(artifacts)
+        self.assertEqual(origins.count(review.BASES[0]), 407)
+        self.assertEqual(origins.count(review.BASES[1]), 464)
+        altered = [{**x} for x in artifacts]
+        altered[0]['bytes'] += 1
+        with self.assertRaisesRegex(ValueError, 'Reviewed origin entry differs'):
+            review.reviewed_origins(altered)
+
+    def test_explicit_origin_never_falls_back(self):
+        with patch.object(review.urllib.request, "build_opener") as build:
+            opener = build.return_value
+            opener.open.side_effect = HTTPError("https://repo.maven.apache.org/", 404, "Missing", {}, None)
+            with self.assertRaisesRegex(ValueError, 'Artifact not found'):
+                review.fetch_one(KOTLIN, review.BASES[1])
+            self.assertEqual(opener.open.call_count, 1)
+
+    def test_bounded_cooldown_and_circuit(self):
+        from unittest.mock import Mock
+        rate = HTTPError("https://repo.maven.apache.org/", 429, "Limited", {"Retry-After": "75"}, None)
+        fetch = Mock(side_effect=[rate, {**KOTLIN, 'result': 'matched'}, rate])
+        sleep = Mock()
+        results = review.review_origin(list(enumerate([KOTLIN]*4)), review.BASES[1], fetch, sleep)
+        sleep.assert_called_once_with(75)
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual([x[1]['result'] for x in results], ['matched', 'failed', 'failed', 'failed'])
+        self.assertIn('not fetched', results[-1][1]['error'])
+
+    def test_long_retry_after_fails_closed(self):
+        from unittest.mock import Mock
+        fetch = Mock(side_effect=HTTPError("https://repo.maven.apache.org/", 429, "Limited", {"Retry-After": "3600"}, None))
+        sleep = Mock()
+        results = review.review_origin(list(enumerate([KOTLIN]*3)), review.BASES[1], fetch, sleep)
+        sleep.assert_not_called()
+        self.assertEqual(fetch.call_count, 1)
+        self.assertTrue(all(x[1]['result'] == 'failed' for x in results))
+
+    def test_redirect_never_retried(self):
+        from unittest.mock import Mock
+        fetch = Mock(side_effect=HTTPError("https://repo.maven.apache.org/", 301, "Moved", {}, None))
+        sleep = Mock()
+        results = review.review_origin([(0, KOTLIN)], review.BASES[1], fetch, sleep)
+        sleep.assert_not_called()
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(results[0][1]['result'], 'failed')
+
+
+
 if __name__ == "__main__":
     unittest.main()
