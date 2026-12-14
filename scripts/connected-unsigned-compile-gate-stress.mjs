@@ -96,3 +96,26 @@ for(const fixture of [
  xmlTree.replace('A: package="'+plan.applicationId+'"','A: package="com.fixture.other"')
 ])assert(Object.values(inspectMergedManifest(fixture,plan).checks).some(v=>!v));
 console.log('CONNECTED_MERGED_MANIFEST_PARSER_PASS (fixture only)');
+
+const {verifySigningGate}=await import('../dev/connected/offline-android-signing.mjs');
+const signApproval=await read('android-signing-rehearsal-approval.json');
+const signGeneration={...generation,verifiedAssets:signApproval.verifiedAssets};
+const signCompilation={applicationId:plan.applicationId,apkSha256:signApproval.unsignedApkSha256,apkBytes:signApproval.unsignedApkBytes,deviceApproved:false,artifactRetained:false,mergedManifestVerified:true,signatureVerificationRejected:true,assetHashesVerified:signApproval.verifiedAssets};
+const signEvidence={approval:signApproval,plan,generation:signGeneration,compilation:signCompilation};
+assert.equal(verifySigningGate(signEvidence),true);
+for(const override of [
+ {approval:{...signApproval,approvedForDisposableSigningRehearsal:false}},
+ {approval:{...signApproval,signingMode:'persistent'}},
+ {approval:{...signApproval,deviceApproved:true}},
+ {plan:{...plan,approvedForDeviceBuild:true}},
+ {plan:{...plan,providerOrigin:'https://fixture.invalid'}},
+ {generation:{...signGeneration,connectedMounted:true}},
+ {generation:{...signGeneration,lockSha256:'changed'}},
+ {compilation:{...signCompilation,apkSha256:'changed'}},
+ {compilation:{...signCompilation,apkBytes:1}},
+ {compilation:{...signCompilation,assetHashesVerified:0}},
+ {compilation:{...signCompilation,mergedManifestVerified:false}},
+ {compilation:{...signCompilation,signatureVerificationRejected:false}},
+ {compilation:{...signCompilation,artifactRetained:true}}
+])assert.throws(()=>verifySigningGate({...signEvidence,...override}));
+console.log('CONNECTED_DISPOSABLE_SIGNING_GATE_PASS (fixture only)');
