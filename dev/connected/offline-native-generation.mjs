@@ -40,7 +40,7 @@ async function regularTree(dir,base=dir){
  }
  return out;
 }
-export async function rehearseNativeGeneration(evidenceDir,{compile=false,javaHome,androidSdk}={}){
+export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=false,javaHome,androidSdk}={}){
  const read=p=>readFile(join(root,p));
  const approval=JSON.parse(await read('dev/connected/native-generation-approval.json'));
  if(approval.approvedForOfflineGeneration!==true)throw Error('Native generation approval locked');
@@ -128,10 +128,12 @@ export async function rehearseNativeGeneration(evidenceDir,{compile=false,javaHo
   const nativeConfig=JSON.parse(await text(app+'/src/main/assets/capacitor.config.json'));
   if(nativeConfig.appId!==id||nativeConfig.server?.url||nativeConfig.server?.hostname!=='localhost'||nativeConfig.server?.androidScheme!=='https')throw Error('Native packaged config mismatch');
   const generation={applicationId:id,lockSha256:verified.lockSha256,bundleSha256:web.bundleSha256,verifiedAssets:Object.keys(assets).length,capacitorVersion:cli.version,toolchain,nativeProjectGenerated:true,gradleCompiled:false,apkBuilt:false,artifactRetained:false,connectedMounted:false};
-  if(!compile)return Object.freeze(generation);
+  if(sign&&!compile)throw Error('Signing requires compile mode');
+ if(!compile)return Object.freeze(generation);
   const {compileDisposableUnsignedLab}=await import('./offline-android-compile.mjs');
   const compileApproval=JSON.parse(await read('dev/connected/android-compile-approval.json'));
-  const compilation=await compileDisposableUnsignedLab({stage,generation,approval:compileApproval,plan,javaHome,androidSdk,assets,env});
+  const signingApproval=sign?JSON.parse(await read('dev/connected/android-signing-rehearsal-approval.json')):null;
+ const compilation=await compileDisposableUnsignedLab({stage,generation,approval:compileApproval,plan,javaHome,androidSdk,assets,env,signingApproval});
   return Object.freeze({...generation,gradleCompiled:true,apkBuilt:true,compilation});
 
  });
@@ -140,7 +142,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
  const evidenceDir=process.argv[2];
  if(!evidenceDir)throw Error('Expected reviewed evidence directory');
  const mode=process.argv[3];
- if(mode!==undefined&&mode!=='--compile-unsigned')throw Error('Unexpected native mode');
- const report=await rehearseNativeGeneration(resolve(evidenceDir),{compile:mode==='--compile-unsigned',javaHome:process.env.JAVA_HOME,androidSdk:process.env.ANDROID_HOME});
- console.log(mode?'CONNECTED_UNSIGNED_COMPILE_REHEARSAL_PASS':'CONNECTED_NATIVE_GENERATION_REHEARSAL_PASS',JSON.stringify(report));
+ if(mode!==undefined&&mode!=='--compile-unsigned'&&mode!=='--rehearse-signing')throw Error('Unexpected native mode');
+ const report=await rehearseNativeGeneration(resolve(evidenceDir),{compile:mode!==undefined,sign:mode==='--rehearse-signing',javaHome:process.env.JAVA_HOME,androidSdk:process.env.ANDROID_HOME});
+ console.log(mode==='--rehearse-signing'?'CONNECTED_DISPOSABLE_SIGNING_REHEARSAL_PASS':mode?'CONNECTED_UNSIGNED_COMPILE_REHEARSAL_PASS':'CONNECTED_NATIVE_GENERATION_REHEARSAL_PASS',JSON.stringify(report));
 }
