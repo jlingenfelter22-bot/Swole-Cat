@@ -453,6 +453,8 @@ jobs:
         with:
           name: connected-maven-inventory-candidate
           path: ${{ runner.temp }}/connected-maven-upstream-review
+      - name: Test pinned origin and rejection rules
+        run: python3 scripts/connected-maven-upstream-review-stress.py
       - name: Independently hash repository bytes against pinned candidate
         shell: bash
         run: |
@@ -531,3 +533,64 @@ jobs:
             ${{ runner.temp }}/connected-strict-maven/strict-build-report.txt
           if-no-files-found: error
           retention-days: 14
+
+  maven-reviewed-evidence-export:
+    needs: maven-strict-rehearsal
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'connected-phase-00-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - file: connected-maven-candidate.json
+            name: connected-maven-inventory-candidate
+            source: ${{ github.run_id }}
+            sha: a4b154d59382c92083dc1bcf1ab46ebd1a6740284d8f9dd29709e2f5b72d402b
+          - file: connected-maven-upstream-report.json
+            name: connected-maven-upstream-review-report
+            source: 49318710799
+            sha: be5e9dbc4307509ed7f3bcea0a05bb9da0f2b6714f79f299a48cc5af7370f23d
+          - file: verification-metadata.xml
+            name: connected-maven-strict-review
+            source: ${{ github.run_id }}
+            sha: 14a73df5ef2b6808a64efc33abe3f7c5f17d0bd39e12ce4c9f5db28db41dca8d
+    steps:
+      - name: Retrieve pinned public metadata only
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ runner.temp }}/connected-reviewed-export
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ matrix.source }}
+      - name: Verify exact evidence digest and export bounded base64 chunks
+        env:
+          EVIDENCE_FILE: ${{ matrix.file }}
+          EVIDENCE_SHA: ${{ matrix.sha }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, os
+          from pathlib import Path
+          expected = {
+              'connected-maven-candidate.json': 'a4b154d59382c92083dc1bcf1ab46ebd1a6740284d8f9dd29709e2f5b72d402b',
+              'connected-maven-upstream-report.json': 'be5e9dbc4307509ed7f3bcea0a05bb9da0f2b6714f79f299a48cc5af7370f23d',
+              'verification-metadata.xml': '14a73df5ef2b6808a64efc33abe3f7c5f17d0bd39e12ce4c9f5db28db41dca8d',
+          }
+          name = os.environ['EVIDENCE_FILE']
+          digest = os.environ['EVIDENCE_SHA']
+          path = Path(os.environ['RUNNER_TEMP']) / 'connected-reviewed-export' / name
+          if expected.get(name) != digest or not path.is_file() or path.is_symlink() or not 0 < path.stat().st_size <= 1024**2:
+              raise SystemExit('Unexpected export input')
+          raw = path.read_bytes()
+          if hashlib.sha256(raw).hexdigest() != digest:
+              raise SystemExit('Export digest mismatch')
+          encoded = base64.b64encode(raw).decode('ascii')
+          chunks = [encoded[i:i+2048] for i in range(0,len(encoded),2048)]
+          print(f'CONNECTED_MAVEN_ARCHIVE_EXPORT {name} {digest} {len(raw)} {len(chunks)}',flush=True)
+          for i, chunk in enumerate(chunks):
+              print(f'CONNECTED_MAVEN_ARCHIVE_CHUNK {i+1}/{len(chunks)} {chunk}',flush=True)
+          PY
