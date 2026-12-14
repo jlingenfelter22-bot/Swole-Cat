@@ -40,10 +40,27 @@ export async function exportVerifiedLabArtifact({stage,outputParent,approval,pla
   await writeFile(apk,bytes,{flag:'wx',mode:0o600});
   await readExactFile(apk,evidence.signedApkBytes,evidence.signedApkSha256);
   const metadata={version:1,...evidence,reviewedCommit:approval.reviewedCommit,reviewedCumulativeRun:approval.reviewedCumulativeRun,reviewedProviderRun:approval.reviewedProviderRun,strictMavenVerified:true,inventorySha256:report.compilation.maven.inventorySha256,unsignedApkSha256:report.compilation.apkSha256,verifiedAssets:9,v2Verified:true,v3Verified:true,alignmentVerified:true,contentVerified:true,ephemeralKey:true,keyExported:false,artifactRetained:true,stageCleanupVerified:false};
+  if(JSON.stringify(await readdir(output))!==JSON.stringify([apkName]))throw Error('Unexpected retained output');
+  return Object.freeze({stage:root,output,apk,report:join(output,reportName),metadata:Object.freeze(metadata)});
+ }catch(error){
+  await rm(output,{recursive:true,force:true});
+  throw error;
+ }
+}
+
+export async function finalizeVerifiedLabArtifact(pending){
+ if(!pending||pending.metadata?.stageCleanupVerified!==false)throw Error('Expected pending export');
+ const output=await regularDirectory(pending.output);
+ if(basename(output)!=='connected-lab-retained'||pending.apk!==join(output,apkName)||pending.report!==join(output,reportName))throw Error('Unexpected export paths');
+ try{
+  try{await lstat(pending.stage);throw Error('Disposable stage still exists');}
+  catch(error){if(error.code!=='ENOENT')throw error;}
+  const metadata=Object.freeze({...pending.metadata,stageCleanupVerified:true});
+  await readExactFile(pending.apk,metadata.signedApkBytes,metadata.signedApkSha256);
   const raw=JSON.stringify(metadata,null,2)+'\n';
-  await writeFile(join(output,reportName),raw,{flag:'wx',mode:0o600});
-  if(await readFile(join(output,reportName),'utf8')!==raw||JSON.stringify((await readdir(output)).sort())!==JSON.stringify([apkName,reportName].sort()))throw Error('Unexpected retained output');
-  return Object.freeze({output,apk,report:join(output,reportName),metadata:Object.freeze(metadata)});
+  await writeFile(pending.report,raw,{flag:'wx',mode:0o600});
+  if(await readFile(pending.report,'utf8')!==raw||JSON.stringify((await readdir(output)).sort())!==JSON.stringify([apkName,reportName].sort()))throw Error('Unexpected finalized output');
+  return Object.freeze({output,apk:pending.apk,report:pending.report,metadata});
  }catch(error){
   await rm(output,{recursive:true,force:true});
   throw error;
