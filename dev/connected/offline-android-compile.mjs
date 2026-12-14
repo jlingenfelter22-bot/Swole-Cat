@@ -130,6 +130,7 @@ export async function compileDisposableUnsignedLab({stage,generation,approval,pl
   if(sha(bytes)!==digest)throw Error('Packaged asset mismatch');
  }
  const compilation=Object.freeze({apkSha256:sha(await readFile(apk)),apkBytes:(await lstat(apk)).size,applicationId:plan.applicationId,javaVersion,mergedManifestVerified:true,assetHashesVerified:Object.keys(assets).length,signatureVerificationRejected:true,artifactRetained:false,deviceApproved:false});
+ console.log('CONNECTED_UNSIGNED_APK_INSPECTION_PASS',JSON.stringify(compilation));
  if(signingApproval===null)return compilation;
  const {rehearseDisposableSigning}=await import('./offline-android-signing.mjs');
  const signing=await rehearseDisposableSigning({approval:signingApproval,plan,generation,compilation,stage,apk,javaHome,sdk,env:cleanEnv,verifySignedContent:async signed=>{
