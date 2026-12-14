@@ -63,7 +63,13 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def fetch_one(x):
     path = '/'.join(urllib.parse.quote(s, safe='') for s in (*x['group'].split('.'), x['module'], x['version'], x['file']))
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-    for base in BASES:
+    # This exact JAR was independently matched at Maven Central in D227.
+    # Google Maven now redirects this coordinate. Never follow a redirect;
+    # request the previously matched repository directly instead.
+    kotlin_compiler = ('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.2.20', 'kotlin-compiler-embeddable-2.2.20.jar')
+    coordinate = tuple(x[k] for k in FIELDS[:4])
+    bases = (BASES[1],) if coordinate == kotlin_compiler else BASES
+    for base in bases:
         try:
             with opener.open(urllib.request.Request(base + path, headers={'Accept-Encoding': 'identity', 'User-Agent': 'SwoleCat-Maven-Review/1'}), timeout=30) as response:
                 require(response.status == 200 and response.headers.get('Content-Encoding', 'identity') == 'identity', 'Unexpected response')
