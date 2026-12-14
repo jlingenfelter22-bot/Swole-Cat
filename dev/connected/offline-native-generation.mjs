@@ -142,7 +142,7 @@ export async function rehearseNativeGeneration(evidenceDir,{compile=false,sign=f
   const report=Object.freeze({...generation,gradleCompiled:true,apkBuilt:true,compilation});
   if(retainLabArtifact!==null){
    const {exportVerifiedLabArtifact}=await import('./retained-lab-export.mjs');
-   pending=await exportVerifiedLabArtifact({stage,outputParent:retainLabArtifact.outputParent,approval:retentionApproval,plan,reviewedRun:retainLabArtifact.reviewedRun,report});
+   pending=await exportVerifiedLabArtifact({stage,outputParent:retainLabArtifact.outputParent,approval:retentionApproval,plan,reviewedRun:retainLabArtifact.reviewedRun,report,buildIdentity:retainLabArtifact.buildIdentity});
   }
   return report;
  });
