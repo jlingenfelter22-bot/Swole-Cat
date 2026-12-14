@@ -16,6 +16,10 @@ PIN = '08ef58ef6c3731a93ee798cab76329a60de2cecccbdf34933d64318036c99078'
 BASES = ('https://dl.google.com/dl/android/maven2/', 'https://repo.maven.apache.org/maven2/')
 FIELDS = ('group', 'module', 'version', 'file', 'bytes', 'sha256')
 MAX_BYTES = 512 * 1024**2
+CENTRAL_CANONICAL = 'https://repo1.maven.org/maven2/'
+KOTLIN_COMPILER = ('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.2.20', 'kotlin-compiler-embeddable-2.2.20.jar')
+KOTLIN_BYTES = 56907103
+KOTLIN_SHA256 = '1c6c3f810bfe6a41abcbc34b3a2ef639f1e3f4aeed3a953a4b0974eea4f41889'
 
 
 def require(condition, message):
@@ -64,13 +68,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def fetch_one(x, origin=None):
     path = '/'.join(urllib.parse.quote(s, safe='') for s in (*x['group'].split('.'), x['module'], x['version'], x['file']))
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-    # This exact JAR was independently matched at Maven Central in D227.
-    # Google Maven now redirects this coordinate. Never follow a redirect;
-    # request the previously matched repository directly instead.
-    kotlin_compiler = ('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.2.20', 'kotlin-compiler-embeddable-2.2.20.jar')
     coordinate = tuple(x[k] for k in FIELDS[:4])
     require(origin is None or origin in BASES, 'Unapproved repository')
-    bases = (origin,) if origin is not None else ((BASES[1],) if coordinate == kotlin_compiler else BASES)
+    # Directly select the other documented HTTPS endpoint of Maven Central
+    # for the exact reviewed JAR only. Never use a redirect Location or switch
+    # hosts after a 429. Keep this request in the Central serial worker.
+    # https://central.sonatype.org/faq/ssl/
+    if origin == BASES[1] and coordinate == KOTLIN_COMPILER:
+        require(x['bytes'] == KOTLIN_BYTES and x['sha256'] == KOTLIN_SHA256,
+                'Kotlin compiler pin differs')
+        bases = (CENTRAL_CANONICAL,)
+    else:
+        bases = (origin,) if origin is not None else ((BASES[1],) if coordinate == KOTLIN_COMPILER else BASES)
     for base in bases:
         try:
             with opener.open(urllib.request.Request(base + path, headers={'Accept-Encoding': 'identity', 'User-Agent': 'SwoleCat-Maven-Review/1'}), timeout=30) as response:
@@ -108,7 +117,7 @@ def reviewed_origins(artifacts):
 def review_origin(entries, origin, fetch=fetch_one, sleep=time.sleep):
     # One serial request stream per approved origin, one cooldown per stream.
     # A repeated 429 opens a circuit: remaining entries are explicitly failed.
-    # Never follow redirects, substitute origins, or accept unverified bytes.
+    # Never follow redirects, change origin after a failure, or accept unverified bytes.
     require(origin in BASES, 'Unapproved repository')
     cooled = False
     blocked = False
