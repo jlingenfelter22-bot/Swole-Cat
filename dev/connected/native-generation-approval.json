@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "reviewedCandidateCommit": null,
-  "packageSha256": null,
-  "lockSha256": null,
-  "auditSha256": null,
-  "approvedForOfflineGeneration": false
+  "reviewedCandidateCommit": "8725e149c0d168b9d7b7f87ed54bbe2dd54efff2",
+  "packageSha256": "ab91e28a6f1b4e59205b4139c41b242acbbbcdbc664e504cb0813fa4b74f4052",
+  "lockSha256": "bb25346730b81618e502a2f5dedd685d97451e7e646f29ba2aaa85edcacdb066",
+  "auditSha256": "1b54620b9e4f59999746a249ec79a54697865cce9d3cc31008edf9b5604ab222",
+  "approvedForOfflineGeneration": true
 }
