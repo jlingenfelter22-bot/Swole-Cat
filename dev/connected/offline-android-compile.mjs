@@ -39,7 +39,13 @@ export function inspectGradleFailure(output){
  const coordinates=[...new Set([...text.matchAll(/Could not (?:resolve|find) ((?:[A-Za-z0-9_-]+\.)+[A-Za-z0-9_-]+:[A-Za-z0-9_.-]+:[0-9][A-Za-z0-9_.+-]{0,60})(?=[\s.]|$)/g)].map(m=>m[1].replace(/\.$/,'')))].slice(0,8);
  const flags={resolution:/Could not (?:resolve|find|download|get resource)/i.test(text),timeout:/Read timed out|Connect timed out|Connection timed out|SocketTimeoutException/i.test(text),connection:/Connection reset|Connection refused|Temporary failure in name resolution/i.test(text),trust:/checksum|certificate|PKIX|SSLHandshake|dependency verification|signature verification|authentication|authorization|unauthorized|forbidden/i.test(text),missing:/Could not find |No matching variant|Could not select/i.test(text)};
  const transient=flags.resolution&&!flags.trust&&!flags.missing&&!http.some(n=>n!==408&&n!==429&&n<500)&&(flags.timeout||flags.connection||http.some(n=>n===408||n===429||n>=500));
- return {http,hosts,coordinates,flags,transient};
+ const trustMarkers=[['checksum',/checksum/i],['certificate',/certificate|PKIX|SSLHandshake/i],['dependency-verification',/dependency verification/i],['signature-verification',/signature verification/i],['authorization',/authentication|authorization|unauthorized|forbidden/i]].filter(([,pattern])=>pattern.test(text)).map(([label])=>label);
+ return {http,hosts,coordinates,flags,transient,trustMarkers};
+}
+// Rate-limit mitigation does not relax the existing failure classifier.
+export function gradleRetryDelay(diagnostic,attempt){
+ if(attempt!==1||diagnostic?.transient!==true||diagnostic.flags?.trust!==false||diagnostic.flags?.missing!==false)return null;
+ return diagnostic.http.includes(429)?60000:15000;
 }
 // Inspect compiled AAPT2 xmltree attributes within their owning elements.
 // Modern dumps use full namespace URIs and boolean literals; legacy dumps
@@ -112,13 +118,16 @@ export async function compileDisposableUnsignedLab({stage,generation,approval,pl
   await writeFile(join(android,'gradle/verification-metadata.xml'),metadata,{flag:'wx'});
   console.log('CONNECTED_MAVEN_STRICT_METADATA_PASS',JSON.stringify({sha256:sha(metadata)}));
  }
- const gradleArgs=['./gradlew','--no-daemon','--console=plain',...(strictMaven?['--dependency-verification=strict']:[]),':app:assembleRelease'];
+ const gradleArgs=['./gradlew','--no-daemon','--console=plain','--max-workers=2','--no-parallel',...(strictMaven?['--dependency-verification=strict']:[]),':app:assembleRelease'];
  for(let attempt=1;attempt<=2;attempt++){
   const result=run('/bin/bash',gradleArgs,{timeout:600000,allowFailure:true});
   if(result.status===0){console.log('CONNECTED_GRADLE_COMPILE_PASS',JSON.stringify({attempt}));break;}
   const diagnostic=inspectGradleFailure(String(result.stderr||'')+'\n'+String(result.stdout||''));
   console.log('CONNECTED_GRADLE_RESOLUTION_DIAGNOSTIC',JSON.stringify({attempt,status:result.status,...diagnostic}));
-  if(attempt===2||!diagnostic.transient)throw Error('Gradle compilation failed; no further retry');
+  const delayMs=gradleRetryDelay(diagnostic,attempt);
+  if(delayMs===null)throw Error('Gradle compilation failed; no further retry');
+  console.log('CONNECTED_GRADLE_RETRY_BACKOFF',JSON.stringify({attempt,delayMs}));
+  await new Promise(resolve=>setTimeout(resolve,delayMs));
  }
  const apk=join(android,'app/build/outputs/apk/release/app-release-unsigned.apk');
  if(!(await lstat(apk)).isFile())throw Error('Expected unsigned release APK missing');
