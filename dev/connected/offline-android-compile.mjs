@@ -76,7 +76,7 @@ export function inspectMergedManifest(tree,plan){
  const checks={package:!!root&&literal(root.attrs.filter(a=>a.name==='package'),plan.applicationId),backupDisabled,callback:callbacks.length===1,legacyExcluded:!/REQUEST_INSTALL_PACKAGES|SwoleCatUpdateReceiver|com\.jlingenfelter\.swolecat\.testing/.test(tree)};
  return {checks,observed:{applicationCount:apps.length,backupCount:backups.length,backupFormat:backups.length!==1?'missing-or-duplicate':backupDisabled?'explicit-false':/^(?:true|\(type 0x12\)0x[fF]{8})$/.test(backups[0].value)?'explicit-true':'unrecognized',mainActivityCount:activities.length,callbackCount:callbacks.length,elementCount:nodes.length}};
 }
-export async function compileDisposableUnsignedLab({stage,generation,approval,plan,javaHome,androidSdk,assets,env,signingApproval=null,collectMaven=false}){
+export async function compileDisposableUnsignedLab({stage,generation,approval,plan,javaHome,androidSdk,assets,env,signingApproval=null,collectMaven=false,verificationMetadata=null}){
  verifyCompileGate({approval,generation,plan});
  if(!javaHome||!androidSdk||!isAbsolute(javaHome)||!isAbsolute(androidSdk))throw Error('Explicit Java and Android SDK required');
  const android=join(stage,'android'),sdk=join(androidSdk,'build-tools',approval.buildTools);
@@ -104,7 +104,15 @@ export async function compileDisposableUnsignedLab({stage,generation,approval,pl
  await writeFile(wrapper,properties);
  console.log('CONNECTED_COMPILE_INPUTS_PASS',JSON.stringify({javaVersion,gradle:approval.distributionUrl,buildTools:approval.buildTools}));
  // No signing arguments, no gradle init scripts, no persistent caches.
- const gradleArgs=['./gradlew','--no-daemon','--console=plain',':app:assembleRelease'];
+ const strictMaven=verificationMetadata!==null;
+ if(strictMaven){
+  if(!collectMaven||!isAbsolute(verificationMetadata)||!(await lstat(verificationMetadata)).isFile())throw Error('Strict Maven verification inputs missing');
+  const metadata=await readFile(verificationMetadata);
+  if(sha(metadata)!=='14a73df5ef2b6808a64efc33abe3f7c5f17d0bd39e12ce4c9f5db28db41dca8d')throw Error('Reviewed Gradle verification metadata differs');
+  await writeFile(join(android,'gradle/verification-metadata.xml'),metadata,{flag:'wx'});
+  console.log('CONNECTED_MAVEN_STRICT_METADATA_PASS',JSON.stringify({sha256:sha(metadata)}));
+ }
+ const gradleArgs=['./gradlew','--no-daemon','--console=plain',...(strictMaven?['--dependency-verification=strict']:[]),':app:assembleRelease'];
  for(let attempt=1;attempt<=2;attempt++){
   const result=run('/bin/bash',gradleArgs,{timeout:600000,allowFailure:true});
   if(result.status===0){console.log('CONNECTED_GRADLE_COMPILE_PASS',JSON.stringify({attempt}));break;}
@@ -133,7 +141,11 @@ export async function compileDisposableUnsignedLab({stage,generation,approval,pl
  console.log('CONNECTED_UNSIGNED_APK_INSPECTION_PASS',JSON.stringify(compilation));
  const maven=collectMaven?await (await import('./android-maven-inventory.mjs')).inventoryMavenCache(join(gradleHome,'caches/modules-2/files-2.1')):null;
  if(maven)console.log('CONNECTED_MAVEN_INVENTORY_CANDIDATE',JSON.stringify({artifactCount:maven.artifactCount,inventorySha256:maven.inventorySha256,independentlyVerified:false}));
- const result=maven?{...compilation,maven}:compilation;
+ if(strictMaven){
+  if(maven?.inventorySha256!=='08ef58ef6c3731a93ee798cab76329a60de2cecccbdf34933d64318036c99078'||compilation.apkSha256!=='51e8a3c7e9ce27ce5bd2ed2dfc458a39f5d999dd486b605cf61057f22efac743')throw Error('Strict rehearsal output differs from reviewed build');
+  console.log('CONNECTED_MAVEN_STRICT_BUILD_PASS',JSON.stringify({inventorySha256:maven.inventorySha256,apkSha256:compilation.apkSha256,artifactRetained:false,deviceApproved:false}));
+ }
+ const result=maven?{...compilation,maven,...(strictMaven?{strictMavenVerified:true}: {})}:compilation;
  if(signingApproval===null)return result;
  const {rehearseDisposableSigning}=await import('./offline-android-signing.mjs');
  const signing=await rehearseDisposableSigning({approval:signingApproval,plan,generation,compilation,stage,apk,javaHome,sdk,env:cleanEnv,verifySignedContent:async signed=>{
