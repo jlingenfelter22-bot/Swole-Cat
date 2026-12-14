@@ -75,12 +75,49 @@ class OriginTests(unittest.TestCase):
             review.reviewed_origins(altered)
 
     def test_explicit_origin_never_falls_back(self):
+        fixture = {**KOTLIN, "version": "2.2.21", "file": "kotlin-compiler-embeddable-2.2.21.jar"}
         with patch.object(review.urllib.request, "build_opener") as build:
             opener = build.return_value
             opener.open.side_effect = HTTPError("https://repo.maven.apache.org/", 404, "Missing", {}, None)
             with self.assertRaisesRegex(ValueError, 'Artifact not found'):
-                review.fetch_one(KOTLIN, review.BASES[1])
+                review.fetch_one(fixture, review.BASES[1])
             self.assertEqual(opener.open.call_count, 1)
+
+    def test_exact_pinned_kotlin_uses_canonical_endpoint(self):
+        pinned = {**KOTLIN, 'bytes': review.KOTLIN_BYTES, 'sha256': review.KOTLIN_SHA256}
+        with patch.object(review.urllib.request, 'build_opener') as build:
+            opener = build.return_value
+            opener.open.side_effect = HTTPError('https://repo1.maven.org/', 301, 'Moved', {'Location': 'https://untrusted.invalid/'}, None)
+            with self.assertRaises(HTTPError):
+                review.fetch_one(pinned, review.BASES[1])
+            self.assertEqual(opener.open.call_args.args[0].full_url, review.CENTRAL_CANONICAL + 'org/jetbrains/kotlin/kotlin-compiler-embeddable/2.2.20/kotlin-compiler-embeddable-2.2.20.jar')
+            self.assertEqual(opener.open.call_count, 1)
+
+    def test_exact_kotlin_pin_required(self):
+        pinned = {**KOTLIN, 'bytes': review.KOTLIN_BYTES, 'sha256': review.KOTLIN_SHA256}
+        for changed in ({**pinned, 'bytes': 1}, {**pinned, 'sha256': '0'*64}):
+            with patch.object(review.urllib.request, 'build_opener') as build:
+                with self.assertRaisesRegex(ValueError, 'Kotlin compiler pin differs'):
+                    review.fetch_one(changed, review.BASES[1])
+                build.return_value.open.assert_not_called()
+
+    def test_canonical_endpoint_does_not_accept_different_bytes(self):
+        pinned = {**KOTLIN, 'bytes': review.KOTLIN_BYTES, 'sha256': review.KOTLIN_SHA256}
+        with patch.object(review.urllib.request, 'build_opener') as build:
+            build.return_value.open.return_value = Response(PAYLOAD)
+            with self.assertRaisesRegex(ValueError, 'Upstream content mismatch'):
+                review.fetch_one(pinned, review.BASES[1])
+            self.assertEqual(build.return_value.open.call_count, 1)
+
+    def test_canonical_endpoint_not_available_to_other_coordinates(self):
+        fixture = {**KOTLIN, "version": "2.2.21", "file": "kotlin-compiler-embeddable-2.2.21.jar"}
+        with patch.object(review.urllib.request, 'build_opener') as build:
+            with self.assertRaisesRegex(ValueError, 'Unapproved repository'):
+                review.fetch_one(fixture, review.CENTRAL_CANONICAL)
+            build.return_value.open.assert_not_called()
+            build.return_value.open.return_value = Response(PAYLOAD)
+            result = review.fetch_one(fixture, review.BASES[1])
+            self.assertEqual(result['repository'], review.BASES[1])
 
     def test_bounded_cooldown_and_circuit(self):
         from unittest.mock import Mock
